@@ -126,6 +126,11 @@ sealed interface Screen: NavKey {
     ): DeviceScreen
 
     @Serializable
+    data class CallAndButtonSettings(
+        override val macAddress: MacAddress
+    ): DeviceScreen
+
+    @Serializable
     data object ReleaseNotes: Screen {
         override val showTopBar: Boolean = false
     }

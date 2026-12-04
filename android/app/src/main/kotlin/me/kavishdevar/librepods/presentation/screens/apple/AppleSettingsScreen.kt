@@ -104,6 +104,7 @@ fun AppleSettingsRoute(
     navigateToVersion: () -> Unit,
     navigateToCallControlScreen: (action: String) -> Unit,
     navigateToMicrophoneSettings: () -> Unit,
+    navigateToCallAndButtonSettings: () -> Unit = {},
     navigateToRecordingScreen: () -> Unit,
     navigateToDebugScreen: () -> Unit,
     navigateToHeartRateScreen: () -> Unit,
@@ -148,6 +149,7 @@ fun AppleSettingsRoute(
         navigateToVersion = navigateToVersion,
         navigateToCallControlScreen = navigateToCallControlScreen,
         navigateToMicrophoneSettings = navigateToMicrophoneSettings,
+        navigateToCallAndButtonSettings = navigateToCallAndButtonSettings,
         navigateToRecordingScreen = navigateToRecordingScreen,
         navigateToHeartRateScreen = navigateToHeartRateScreen,
         navigateToDebugScreen = navigateToDebugScreen,
@@ -200,6 +202,7 @@ fun AppleSettingsScreen(
     navigateToVersion: () -> Unit,
     navigateToCallControlScreen: (action: String) -> Unit,
     navigateToMicrophoneSettings: () -> Unit,
+    navigateToCallAndButtonSettings: () -> Unit = {},
     navigateToRecordingScreen: () -> Unit,
     navigateToHeartRateScreen: () -> Unit,
     navigateToDebugScreen: () -> Unit,
@@ -492,6 +495,16 @@ fun AppleSettingsScreen(
                     onClick = navigateToMicrophoneSettings,
                     enabled = !dongle || canWriteControl(id),
                 )
+            }
+
+            if (!dongle) {
+                item(key = "spacer_call_and_button") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "call_and_button") {
+                    StyledListItem(
+                        contentText = stringResource(R.string.call_and_button_settings),
+                        onClick = navigateToCallAndButtonSettings,
+                    )
+                }
             }
 
             if (baseCapabilities.contains(BaseCapability.SLEEP_DETECTION)) {

@@ -37,6 +37,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.SpatialCalibrationRou
 import me.kavishdevar.librepods.presentation.screens.apple.HearingAidAdjustmentsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HearingAidScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HearingProtectionScreen
+import me.kavishdevar.librepods.presentation.screens.apple.CallAndButtonSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.HeartRateRoute
 import me.kavishdevar.librepods.presentation.screens.apple.LongPress
 import me.kavishdevar.librepods.presentation.screens.apple.MicrophoneSettingsRoute
@@ -164,6 +165,7 @@ fun RenderScreenContent(
                 navigateToVersion = { navigate(Screen.VersionInfo(screen.macAddress)) },
                 navigateToCallControlScreen = { navigate(Screen.CallControl(screen.macAddress, it)) },
                 navigateToMicrophoneSettings = { navigate(Screen.MicrophoneSettings(screen.macAddress)) },
+                navigateToCallAndButtonSettings = { navigate(Screen.CallAndButtonSettings(screen.macAddress)) },
                 navigateToRecordingScreen = { navigate(Screen.Recording(screen.macAddress)) },
                 navigateToHeartRateScreen = { navigate(Screen.HeartRate(screen.macAddress)) },
                 navigateToDebugScreen = { navigate(Screen.Debug(screen.macAddress)) }
@@ -416,6 +418,19 @@ fun RenderScreenContent(
                 factory = factory
             )
             MicrophoneSettingsRoute(
+                viewModel = appleViewModel,
+                navigateBack = navigateBack
+            )
+        }
+
+        is Screen.CallAndButtonSettings -> {
+            val device = devices[screen.macAddress] as? AppleDevice ?: return
+            val factory = createAppleViewModelFactory(device, appDataRepository, recordingRepository, heartRateRepository)
+            val appleViewModel: AppleViewModel = viewModel(
+                key = "${screen.macAddress.value}:${device.connectionNumber}",
+                factory = factory
+            )
+            CallAndButtonSettingsRoute(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack
             )
