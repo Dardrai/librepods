@@ -489,4 +489,11 @@
     <string name="accommodations_select_destination">Select Phone or Media.</string>
     <string name="accommodations_read_only">Changes are unavailable on this connection.</string>
     <string name="accommodations_unavailable">These settings are unavailable on this connection.</string>
+    <string name="call_and_button_settings">Calls &amp; Buttons</string>
+    <string name="call_and_siri_description">Settings are shown once the AirPods report them.</string>
+    <string name="auto_answer_calls">Automatically answer calls</string>
+    <string name="system_siri">System Siri</string>
+    <string name="button_settings_description">Not every AirPods model or firmware supports these settings.</string>
+    <string name="disable_button_input">Disable button input</string>
+    <string name="extended_hold_and_release">Extended press and hold</string>
 </resources>
