@@ -426,8 +426,10 @@ once. The commented-out predecessor service has been removed.
   Authenticated paired-device batteries and islands bypass this invitation gate.
   RSSI is a proximity heuristic; the threshold is not a distance measurement.
 - Company-filtered BLE scanning delivers individual reports with no batching.
-  While the screen is on, the service temporarily uses low-latency scanning;
-  screen-off scanning uses the configured mode. The preference is not changed.
+  While paired AirPods are connected for media, the service uses low-power scanning
+  for case updates. Otherwise it uses the configured mode. Balanced mode briefly
+  switches to low latency for up to ten seconds on startup, after a settled screen
+  wake or when the AirPods disconnect while the phone is awake. Locking ends the boost.
 - Public lid reports display a model invitation without waiting for Classic
   discovery, an audio connection or AACP initialization. The first card explains
   the model's double-tap or setup-button gesture until the light flashes white,

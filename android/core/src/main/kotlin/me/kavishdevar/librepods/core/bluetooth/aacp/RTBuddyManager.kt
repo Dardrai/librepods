@@ -40,6 +40,7 @@ internal class RTBuddyManager(
     private val sourceTiming: MotionSourceTiming? = null,
     private val onReadFinished: (Boolean) -> Unit = {},
     private val sourceClockNanos: LongSupplier = LongSupplier(System::nanoTime),
+    private val directedMotionAllowed: () -> Boolean = { false },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val frames = SensorFrames()
@@ -56,6 +57,8 @@ internal class RTBuddyManager(
     private var motionAppliedIntervalUs: Int? = null
     private var motionNative = false
     private var motionRemote = false
+    private var directedMotion = false
+    private var motionFifoAck: Job? = null
     private var motionStopping = false
     private var stopRetry = false
     private var remoteService: Int? = null
@@ -133,6 +136,7 @@ internal class RTBuddyManager(
                 batch.motionMappingChanged, batch.heartRateMappingChanged, sourceClockNanos.asLong)
             if (batch.motionMappingChanged) {
                 sourceTiming?.motionStopped()
+                cancelMotionFifoAck()
                 // The previous address can now name another sensor; never send it a delayed Stop.
                 motionLive = null
                 motionAppliedIntervalUs = null
@@ -147,8 +151,13 @@ internal class RTBuddyManager(
                 if (heartWanted) onHeartRateState(BuddyState.WAITING)
             }
             if (batch.motionMappingChanged && motionWanted && !suspended) startMotion()
+            if (!batch.motionMappingChanged && motionFifoAck != null && data.hasStartAck() &&
+                data.startAck.serviceValue == motionLive) {
+                cancelMotionFifoAck()
+                startMotionInterval(requireNotNull(motionLive))
+            }
             if (suspended) continue
-            if (motionWanted && !motionStopping && batch.motions.isNotEmpty()) {
+            if (motionWanted && !motionStopping && motionFifoAck == null && batch.motions.isNotEmpty()) {
                 lastMotion = now()
                 timed(MotionSourceTiming.Stage.ACTIVE_CALLBACK) { onMotionState(BuddyState.ACTIVE) }
                 for (motion in batch.motions) {
@@ -316,17 +325,31 @@ internal class RTBuddyManager(
         motionLive = service
         motionNative = native
         motionRemote = false
-        if (native && !command(service, 1, report = 4)) {
-            clearMotionRequest()
-            stopMotion()
-            onMotionState(BuddyState.INACTIVE)
+        directedMotion = native && service == SensorServiceType.DEVMOTION6.number && directedMotionAllowed()
+        if (native && !motionCommand(service, 1, report = 4)) {
+            failMotionStart()
             return
         }
+        if (directedMotion) {
+            motionFifoAck = scope.launch {
+                delay(DIRECTED_FIFO_ACK_TIMEOUT_MS)
+                synchronized(this@RTBuddyManager) {
+                    if (closed || !isCurrent() || motionFifoAck !== coroutineContext[Job]) return@synchronized
+                    motionFifoAck = null
+                    directedMotion = false
+                    if (motionCommand(service, 1, report = 4)) startMotionInterval(service)
+                    else failMotionStart()
+                }
+            }
+            return
+        }
+        startMotionInterval(service)
+    }
+
+    private fun startMotionInterval(service: Int) {
         val period = interval(motionNative)
-        if (!command(service, period)) {
-            clearMotionRequest()
-            stopMotion()
-            onMotionState(BuddyState.INACTIVE)
+        if (!motionCommand(service, period)) {
+            failMotionStart()
             return
         }
         motionAppliedIntervalUs = period
@@ -334,20 +357,32 @@ internal class RTBuddyManager(
         motionSince = now()
     }
 
+    private fun failMotionStart() {
+        clearMotionRequest()
+        stopMotion()
+        onMotionState(BuddyState.INACTIVE)
+    }
+
     private fun stopMotion(retry: Boolean = false) {
+        cancelMotionFifoAck()
         sourceTiming?.motionStopped()
         remoteRequested = false
         val service = motionLive ?: return
         val sent = if (motionRemote) {
             !remoteAllowed() || service != remoteService || sendRaw(RemoteHid.feature(nextSequence(), service, 1, 0))
         } else if (service == (reports.motionService ?: legacyMotion())) {
-            val fifo = !motionNative || command(service, 10, report = 4)
-            command(service, 0) && fifo
+            val fifo = !motionNative || motionCommand(service, 10, report = 4)
+            motionCommand(service, 0) && fifo
         } else true
         motionStopping = !sent
         if (sent) { motionLive = null; motionAppliedIntervalUs = null; stopRetry = false }
         else if (!retry) stopRetry = true
         lastMotion = 0
+    }
+
+    private fun cancelMotionFifoAck() {
+        motionFifoAck?.cancel()
+        motionFifoAck = null
     }
 
     private fun clearMotionRequest() {
@@ -365,12 +400,12 @@ internal class RTBuddyManager(
 
     private fun applyMotionInterval(): Boolean {
         val service = motionLive ?: return true
-        if (suspended) return true
+        if (suspended || motionFifoAck != null) return true
         if (motionStopping) return false
         val period = if (motionRemote) motionIntervalUs ?: 40_000 else interval(motionNative)
         if (period == motionAppliedIntervalUs) return true
         val sent = if (motionRemote) sendRaw(RemoteHid.feature(nextSequence(), service, 1, period))
-            else command(service, period)
+            else motionCommand(service, period)
         if (sent) {
             motionAppliedIntervalUs = period
             sourceTiming?.motionIntervalChanged(period, sourceClockNanos.asLong)
@@ -406,9 +441,9 @@ internal class RTBuddyManager(
                     }
                     if (!wanted() || !sendRaw(byteArrayOf(4, 0, 4, 0, 9, 0, 0x30, 1, 0, 0, 0))) return@launch
                     delay(120)
-                    if (!wanted() || !command(84, 1_000_000, heart = true)) return@launch
+                    if (!wanted() || !command(84, 1_000_000, logType = 2)) return@launch
                     delay(120)
-                    if (!wanted() || !command(19, 1_000_000, heart = true)) return@launch
+                    if (!wanted() || !command(19, 1_000_000, logType = 2)) return@launch
                     val started = now()
                     while (wanted()) {
                         val last = synchronized(this@RTBuddyManager) { lastHeart }
@@ -431,19 +466,22 @@ internal class RTBuddyManager(
     }
 
     private fun stopHeartWire() {
-        command(84, 0, heart = true)
-        command(19, 0, heart = true)
+        command(84, 0, logType = 2)
+        command(19, 0, logType = 2)
         if (!closed && isCurrent()) sendRaw(byteArrayOf(4, 0, 4, 0, 9, 0, 0x30, 2, 0, 0, 0))
         lastHeart = 0
     }
 
+    private fun motionCommand(service: Int, value: Int, report: Int = 1): Boolean =
+        if (directedMotion) command(service or DIRECTED_MOTION_BIT, value, report, logType = 2)
+        else command(service, value, report)
+
     @Synchronized
-    private fun command(service: Int, value: Int, report: Int = 1, heart: Boolean = false): Boolean {
+    private fun command(service: Int, value: Int, report: Int = 1, logType: Int = 0): Boolean {
         if (closed || !isCurrent() || service !in 1..127 || value < 0) return false
         val setting = SensorServiceSetting.newBuilder().setServiceValue(service).setSetting(2)
             .setConfiguration(ByteString.copyFrom(byteArrayOf(report.toByte()) + ByteArray(4) { (value ushr (it * 8)).toByte() }))
-        val data = SensorDataWX.newBuilder().setServiceSettings(setting)
-        if (heart) data.setLogType(2)
+        val data = SensorDataWX.newBuilder().setServiceSettings(setting).setLogType(logType)
         return sendSensorData(data.build())
     }
 
@@ -464,6 +502,7 @@ internal class RTBuddyManager(
     override fun close() {
         if (closed) return
         closed = true
+        cancelMotionFifoAck()
         sourceTiming?.motionStopped()
         scope.cancel()
         if (sharedMotionOwners == null) motionOwners.clear()
@@ -474,6 +513,8 @@ internal class RTBuddyManager(
     }
 
     companion object {
+        private const val DIRECTED_MOTION_BIT = 0x40
+        private const val DIRECTED_FIFO_ACK_TIMEOUT_MS = 350L
         private fun now() = System.nanoTime() / 1_000_000
         private val HEART_INIT = listOf(
             byteArrayOf(0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0) to 180L,

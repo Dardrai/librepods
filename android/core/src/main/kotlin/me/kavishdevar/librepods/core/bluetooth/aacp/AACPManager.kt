@@ -215,6 +215,11 @@ class AACPManager(private val device: AppleDevice,
                 }
             },
             remoteAllowed = { device.metadata.value.model == AirPodsModel.AIRPODS_3 },
+            directedMotionAllowed = {
+                val metadata = device.metadata.value
+                metadata.model == AirPodsModel.AIRPODS_PRO_3 && metadata.publicFirmware == "9B47" &&
+                    Log.isLoggable("LibrePodsMotionRoute", Log.DEBUG)
+            },
             motionIntervalUs = device.settings.value.takeIf { it.headTrackingIntervalConfigured }
                 ?.headTrackingInterval?.inWholeMicroseconds?.takeIf { it in 20_000..1_000_000 && it % 1000 == 0L }?.toInt(),
             sharedMotionOwners = motionOwners,

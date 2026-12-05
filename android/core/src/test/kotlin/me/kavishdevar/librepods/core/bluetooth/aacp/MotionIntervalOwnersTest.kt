@@ -21,6 +21,45 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
 class MotionIntervalOwnersTest {
+    @Test fun directedMotionStartsAfterTheBaseServiceAcknowledgesFifo() {
+        Fixture(directedMotion = true).use { fixture ->
+            val owner = Any()
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner))
+            assertEquals(listOf(4 to 1), fixture.commands())
+            fixture.manager.feed(startAck(20))
+            fixture.manager.feed(motionFrame(16, 1))
+            assertTrue(fixture.motionReports.isEmpty())
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner, 10.milliseconds))
+            assertEquals(listOf(4 to 1), fixture.commands())
+            fixture.manager.feed(startAck(16))
+            fixture.manager.feed(motionFrame(16, 2))
+            assertEquals(listOf(4 to 1, 1 to 10_000), fixture.commands())
+            assertEquals(1, fixture.motionReports.size)
+            assertTrue(fixture.manager.setHeadTrackingEnabled(false, owner))
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner))
+            assertTrue(fixture.manager.setHeadTrackingEnabled(false, owner))
+            fixture.manager.feed(startAck(16))
+            assertEquals(listOf(4 to 1, 1 to 10_000, 4 to 10, 1 to 0, 4 to 1, 4 to 10, 1 to 0),
+                fixture.commands())
+            assertTrue(fixture.writes.map(::settingsEnvelope).all {
+                it.logType == 2 && it.serviceSettings.serviceValue == 0x50
+            })
+        }
+    }
+
+    @Test fun missingDirectedFifoAcknowledgementUsesOrdinaryMotionOnce() {
+        Fixture(directedMotion = true).use { fixture ->
+            val fallback = CountDownLatch(1)
+            fixture.accept = { if (it == (1 to 20_000)) fallback.countDown(); true }
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true))
+            assertTrue(fallback.await(5, TimeUnit.SECONDS))
+            fixture.manager.feed(startAck(16))
+            assertEquals(listOf(4 to 1, 4 to 1, 1 to 20_000), fixture.commands())
+            assertEquals(listOf(2 to 0x50, 0 to 0x10, 0 to 0x10), fixture.writes.map(::settingsEnvelope)
+                .map { it.logType to it.serviceSettings.serviceValue })
+        }
+    }
+
     @Test fun inboundControlMetadataIsObservedWithoutSensorReportsOrNewCommands() {
         val fixture = Fixture()
         try {
@@ -366,6 +405,7 @@ class MotionIntervalOwnersTest {
         val owners: MotionOwners = MotionOwners(),
         baselineUs: Int? = null,
         announceMotion: Boolean = true,
+        directedMotion: Boolean = false,
     ) : AutoCloseable {
         val writes = CopyOnWriteArrayList<AACPPacket>()
         val motionStates = CopyOnWriteArrayList<BuddyState>()
@@ -375,18 +415,25 @@ class MotionIntervalOwnersTest {
         @Volatile var accept: (Pair<Int, Int>) -> Boolean = { true }
         val manager = RTBuddyManager({ writes += it; accept(command(it)) }, { true }, { true }, { 9 },
             { report, _ -> motionReports += report }, {}, { motionStates += it }, {}, motionIntervalUs = baselineUs,
-            sharedMotionOwners = owners, sourceTiming = sourceTiming, sourceClockNanos = { clock })
+            sharedMotionOwners = owners, sourceTiming = sourceTiming, sourceClockNanos = { clock },
+            directedMotionAllowed = { directedMotion })
         init {
-            if (announceMotion) manager.feed(announcement(3, 27))
+            if (announceMotion) manager.feed(announcement(3, if (directedMotion) 16 else 27))
         }
         fun commands() = writes.map(::command)
         override fun close() = manager.close()
     }
 
     companion object {
+        private fun settingsEnvelope(packet: AACPPacket): SensorDataWX =
+            ((packet as RTBuddyPacket).rtBuddyPayload as SensorDataWxBuddyPayload).data
+
+        private fun startAck(service: Int): ByteArray =
+            RTBuddyPacket.create(SensorDataWxBuddyPayload(SensorDataWX.newBuilder().setLogType(3)
+                .setStartAck(SensorTypeAck.newBuilder().setServiceValue(service)).build())).rawPacket
+
         private fun command(packet: AACPPacket): Pair<Int, Int> {
-            val bytes = ((packet as RTBuddyPacket).rtBuddyPayload as SensorDataWxBuddyPayload)
-                .data.serviceSettings.configuration.toByteArray()
+            val bytes = settingsEnvelope(packet).serviceSettings.configuration.toByteArray()
             val value = (1..4).fold(0) { result, index -> result or ((bytes[index].toInt() and 255) shl ((index - 1) * 8)) }
             return bytes[0].toInt() to value
         }

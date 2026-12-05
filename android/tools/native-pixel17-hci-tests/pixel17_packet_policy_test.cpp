@@ -23,8 +23,71 @@ Pixel17HciOwner owner() {
 void init(Pixel17PacketPolicy& p,uint16_t baseline=0xcc18) {
     radio=&p; sent.clear(); connected(p); changed(p,baseline);
 }
+int forwarded=0, callbacks=0;
+uint16_t observed_opcode=0;
+uint8_t observed_length=0;
+uint8_t* observed_payload=nullptr;
+Pixel17StockCallback completion=nullptr;
+void native_vendor(uint16_t opcode,uint8_t length,uint8_t* payload,Pixel17StockCallback callback) {
+    ++forwarded; observed_opcode=opcode; observed_length=length; observed_payload=payload; completion=callback;
+}
+void stock_callback(Pixel17VendorReply*) { ++callbacks; }
+void stock_hook_preserves_android_commands() {
+    Pixel17PacketBindings b;
+    b.event_name=kPixel17PacketEvent; b.send=send;
+    b.view_size=[](const void*) -> size_t { return 0; };
+    b.view_byte=[](const void*,size_t) -> uint8_t { return 0; };
+    assert(pixel17_packet_prepare(b));
+    const auto& hook=pixel17_stock_priority_hook_spec();
+    *hook.original=reinterpret_cast<void*>(&native_vendor);
+    auto invoke=reinterpret_cast<decltype(&native_vendor)>(hook.replacement);
+    auto& p=pixel17_packet_policy(); connected(p);
+    uint8_t data[]={0x34,2,0xf6}, status=0;
+    Pixel17VendorReply reply{kPixel17AclPriorityOpcode,1,&status};
+    invoke(0xfc56,3,data,stock_callback);
+    assert(forwarded==1 && completion==stock_callback);
+    invoke(kPixel17AclPriorityOpcode,2,data,stock_callback);
+    assert(forwarded==2 && completion==stock_callback && !p.stock_priority(owner()).submitted);
+    invoke(0x57,3,data,stock_callback);
+    assert(forwarded==3 && observed_opcode==0x57 && observed_length==3 &&
+        observed_payload==data && data[2]==0xf6 && completion && completion!=stock_callback);
+    const auto first=completion;
+    const auto first_order=p.stock_priority(owner()).submitted;
+    const auto ours=p.priority_dispatch(owner());
+    data[2]=0; invoke(kPixel17AclPriorityOpcode,3,data,nullptr);
+    const auto second=p.stock_priority(owner());
+    assert(forwarded==4 && first_order && first_order<ours && ours<second.submitted &&
+        second.epoch && second.pending && !second.requested && !second.accepted);
+    completion(&reply);
+    assert(!callbacks && p.stock_priority(owner()).pending && !p.stock_priority(owner()).current);
+    first(&reply);
+    const auto final=p.stock_priority(owner());
+    assert(callbacks==1 && !final.pending && !final.unknown &&
+        final.accepted==second.submitted && final.settled==second.submitted);
+    data[2]=0xf6; invoke(kPixel17AclPriorityOpcode,3,data,nullptr);
+    status=0x0c; completion(&reply);
+    assert(p.stock_priority(owner()).accepted==second.submitted);
+    invoke(kPixel17AclPriorityOpcode,3,data,stock_callback);
+    const auto old_completion=completion;
+    event(p,{5,4,0,0x34,2,0x13}); connected(p);
+    old_completion(&reply);
+    assert(callbacks==2 && !p.stock_priority(owner()).accepted && !p.stock_priority(owner()).pending);
+    invoke(kPixel17AclPriorityOpcode,3,data,nullptr);
+    reply.length=2; completion(&reply);
+    assert(p.stock_priority(owner()).unknown && !p.priority_dispatch(owner()));
+}
 }
 int main() {
+    stock_hook_preserves_android_commands();
+    {
+        Pixel17PacketPolicy p; connected(p);
+        for(size_t i=0;i<kPixel17StockCallbacks;++i)
+            assert(p.stock_begin(0x234,0xf6,nullptr)==i);
+        assert(p.stock_begin(0x234,0,nullptr)==kPixel17StockCallbacks);
+        assert(p.stock_priority(owner()).unknown && !p.priority_dispatch(owner()));
+        auto wrong=owner(); wrong.peer[0]++;
+        assert(!p.stock_priority(wrong).epoch && !p.priority_dispatch(wrong));
+    }
     {
         Pixel17PacketPolicy p; radio=&p;
         assert(!p.begin(owner(),100,1,send)); // No guessed baseline.

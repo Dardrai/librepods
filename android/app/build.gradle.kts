@@ -6,12 +6,10 @@ val gamePacketPairTrial = providers.gradleProperty("pixelGamePacketPairTrial").o
 val shortMotionTrial = providers.gradleProperty("pixelShortMotionTrial").orNull == "true"
 val releaseVersionName = rootProject.extra["appVersionName"] as String
 val appVersionName = when {
-    shortMotionTrial -> releaseVersionName.substringBeforeLast("-pixel") + "-pixel181"
     gamePacketPairTrial -> releaseVersionName.substringBeforeLast("-pixel") + "-pixel179"
     else -> releaseVersionName
 }
 val appVersionCode = when {
-    shortMotionTrial -> 200000266
     gamePacketPairTrial -> 200000264
     else -> rootProject.extra["appVersionCode"] as Int
 }
@@ -20,8 +18,9 @@ require(gameReceiverTargetMs in 15..60) { "Game Mode receiver target must be 15â
 val keepGameFlushBaseline = providers.gradleProperty("pixelGameMacFlush").orNull != "true"
 val robustGamePackets = providers.gradleProperty("pixelGameRobustPackets").orNull == "true"
 val rtpTrial = providers.gradleProperty("pixelRtpTrial").orNull == "true"
-val lockGameTarget = gamePacketPairTrial || shortMotionTrial
-require(!lockGameTarget || gameReceiverTargetMs == 60 && !keepGameFlushBaseline && robustGamePackets && !rtpTrial) {
+val adjustableShortMotionTarget = providers.gradleProperty("pixelAdjustableShortMotionTarget").orNull == "true"
+val lockGameTarget = gamePacketPairTrial || (shortMotionTrial && !adjustableShortMotionTarget)
+require(!(gamePacketPairTrial || shortMotionTrial) || gameReceiverTargetMs == 60 && !keepGameFlushBaseline && robustGamePackets && !rtpTrial) {
     "The motion trials require the 60 ms receiver target, Mac flush and packet settings, and ordinary RTP"
 }
 require(!(gamePacketPairTrial && shortMotionTrial)) { "The short-motion trial requires single-AU packets" }

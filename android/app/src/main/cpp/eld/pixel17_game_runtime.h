@@ -37,7 +37,9 @@ struct Pixel17GameStatus {
 // passed admission, before installing observer hooks. Failure affects Game only.
 bool pixel17_game_runtime_prepare(Pixel17MainBindings main, Pixel17HciBindings hci,
                                  Pixel17PacketPolicy* packets = nullptr,
-                                 void (*send_packets)(uint16_t,uint16_t) = nullptr);
+                                 void (*send_packets)(uint16_t,uint16_t) = nullptr,
+                                 bool use_acl_priority = false);
+bool pixel17_game_enable_acl_priority();
 bool pixel17_game_refresh();
 // Returns a new monotonic native serial, or0 on refusal. Querying status never
 // reads platform state. All admission/command steps execute on native BT main.

@@ -49,6 +49,15 @@ target_include_directories(pixel17_game_packet_baseline_runtime_test PRIVATE "${
 target_compile_definitions(pixel17_game_packet_baseline_runtime_test PRIVATE
     ELD_PIXEL17_GAME_RUNTIME_TESTING ELD_KEEP_GAME_FLUSH_BASELINE=1 ELD_KEEP_GAME_PACKET_BASELINE=1)
 target_compile_options(pixel17_game_packet_baseline_runtime_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+foreach(profile pixel17_game_runtime_test pixel17_game_packet_baseline_runtime_test)
+    foreach(scenario priority-normal priority-rejected priority-cancel-enter priority-cancel-rejected
+            priority-stock-unknown priority-stock-missing priority-stock-start-idle priority-stock-inflight-idle priority-stock-idle priority-stock-pending
+            priority-stock-f6-release priority-stock-rejected priority-stock-resume priority-stock-reassert-rejected
+            priority-timeout-accepted priority-timeout-rejected priority-reconnect priority-media-mask priority-media-closed priority-expiry priority-binder priority-late-restore priority-retry)
+        add_test(NAME "${profile}_${scenario}" COMMAND ${profile} "${scenario}")
+        set_tests_properties("${profile}_${scenario}" PROPERTIES TIMEOUT 10)
+    endforeach()
+endforeach()
 add_test(NAME pixel17_game_packets-stock-policy COMMAND pixel17_game_packet_baseline_runtime_test packets-stock-policy)
 set_tests_properties(pixel17_game_packets-stock-policy PROPERTIES TIMEOUT 10)
 foreach(profile pixel17_game_runtime_test pixel17_game_baseline_runtime_test)

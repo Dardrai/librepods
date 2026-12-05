@@ -9,6 +9,7 @@ constexpr bool keep_flush_baseline=ELD_KEEP_GAME_FLUSH_BASELINE!=0;
 constexpr uint16_t target_slots(uint16_t baseline) { return keep_flush_baseline?baseline:96; }
 eld::Pixel17GameHostState route;
 size_t refreshes=0;
+bool refresh_available=true;
 std::function<void()> during_refresh;
 eld::EncoderClockStatus mock_clock;
 uint64_t next_clock=100;
@@ -83,7 +84,7 @@ bool pixel17_game_host_is_event_thread() noexcept { return Radio::self && Radio:
 bool pixel17_game_host_refresh_on_event_thread() {
     assert(pixel17_game_host_is_event_thread()); ++refreshes;
     if(during_refresh) during_refresh();
-    return true;
+    return refresh_available;
 }
 Pixel17GameHostState pixel17_game_host_snapshot() { return route; }
 void pixel17_game_runtime_tick_for_test();
@@ -94,22 +95,165 @@ int main(int argc,char** argv) {
     dispatcher_tests(); decoder_tests(); hci_tests();
     Loop loop; Radio radio; init_route();
     const std::string scenario=argv[1];
-    const bool with_packets=scenario.rfind("packets-",0)==0;
+    const bool priority=scenario.rfind("priority-",0)==0;
+    const bool with_packets=priority || scenario.rfind("packets-",0)==0;
     if(with_packets) {
         const auto o=expected();
         packet_event({3,11,0,uint8_t(o.acl_handle),uint8_t(o.acl_handle>>8),
             o.peer[5],o.peer[4],o.peer[3],o.peer[2],o.peer[1],o.peer[0],1,0});
-        if(scenario!="packets-no-baseline") packet_changed(scenario=="packets-no-change"?0xee1c:0xcc18);
+        if(scenario!="packets-no-baseline") packet_changed((priority && scenario!="priority-media-mask") || scenario=="packets-no-change"?0xee1c:0xcc18);
     }
     const auto bindings=Pixel17MainBindings{&loop,Loop::construct,Loop::post,Loop::destroy,now,nullptr};
     assert(pixel17_game_runtime_prepare(bindings,radio.bindings(),
         with_packets?&packet_policy:nullptr,with_packets?send_packet_type:nullptr));
+    if(priority) assert(pixel17_game_enable_acl_priority());
     assert(!pixel17_game_runtime_prepare(bindings,radio.bindings()));
     const auto submit=[&](Pixel17GameOperation op) {
         return pixel17_game_submit(op,42,expected(),(clock_us+5000000)*1000);
     };
     assert(pixel17_game_status().supported);
     assert(pixel17_game_refresh()); loop.run(); assert(refreshes==1);
+    if(priority) {
+        const auto serial=submit(Pixel17GameOperation::Prepare); assert(serial); loop.run();
+        const auto tick=[&]{ pixel17_game_runtime_monitor_for_test(); loop.run(); };
+        const auto reply=[&](uint8_t status){ radio.reply({0x0e,4,1,0x57,0xfc,status}); loop.run(); };
+        const auto sent=[&](uint8_t value){
+            assert(radio.command[8]==0x57 && radio.command[9]==0xfc && radio.command[13]==value);
+        };
+        const auto stock_begin=[&](uint8_t value) {
+            const auto slot=packet_policy.stock_begin(expected().acl_handle,value,nullptr);
+            assert(slot<kPixel17StockCallbacks); return slot;
+        };
+        const auto stock_end=[&](size_t slot,uint8_t status=0) {
+            Pixel17VendorReply result{kPixel17AclPriorityOpcode,1,&status};
+            packet_policy.stock_complete(slot,&result); pixel17_game_packet_changed();
+        };
+        assert(!pixel17_game_enable_acl_priority());
+        radio.reply(read_event(96)); loop.run(); radio.reply(write_event()); loop.run();
+        if(scenario=="priority-stock-start-idle") stock_end(stock_begin(0));
+        else if(scenario!="priority-stock-missing") stock_end(stock_begin(0xf6));
+        radio.reply(read_event(96)); loop.run();
+        if(scenario=="priority-stock-start-idle" || scenario=="priority-stock-missing") {
+            tick(); assert(radio.transmissions==3 && !pixel17_game_status().holding);
+            stock_end(stock_begin(0xf6),0x0c); tick(); assert(radio.transmissions==3);
+            stock_end(stock_begin(0xf6)); route.streaming=false;
+            tick(); assert(radio.transmissions==3);
+            route.streaming=true; tick();
+        }
+        if(scenario=="priority-media-mask" && !packet_commands.empty()) {
+            assert(packet_commands==std::vector<uint16_t>{0xee1c});
+            packet_event({0x0f,4,0,1,0x0f,4});
+            packet_changed(0xee1c); tick();
+        }
+        sent(0xf3);
+        assert(!pixel17_game_status().holding && pixel17_game_status().restore_pending && radio.transmissions==4);
+        if(scenario=="priority-stock-inflight-idle") {
+            // Stock idled the ACL after F3 was dispatched, before its success reaches BT main.
+            stock_end(stock_begin(0)); reply(0); tick();
+            assert(!pixel17_game_status().holding && !pixel17_game_status().restore_pending && radio.transmissions==4);
+            pixel17_game_cancel_owner(42); tick(); assert(radio.transmissions==4); return 0;
+        }
+        if(scenario=="priority-timeout-rejected" || scenario=="priority-timeout-accepted") {
+            // Complete is queued on BT main before the timeout, then delivered after the deadline.
+            const bool rejected=scenario=="priority-timeout-rejected";
+            radio.reply({0x0e,4,1,0x57,0xfc,static_cast<uint8_t>(rejected ? 0x0c : 0)});
+            clock_us+=1000001; loop.run(); tick();
+            if(rejected) { assert(!pixel17_game_status().restore_pending && radio.transmissions==4); return 0; }
+            sent(0xf6); assert(pixel17_game_status().restore_pending);
+            reply(0x0c); tick();
+            // The late F3 success cannot settle a rejected F6.
+            assert(pixel17_game_status().restore_pending && !pixel17_game_status().busy);
+            assert(pixel17_game_restore(42,serial)); tick(); sent(0xf6);
+            reply(0); tick(); assert(!pixel17_game_status().restore_pending && radio.transmissions==6); return 0;
+        }
+        if(scenario=="priority-rejected") {
+            reply(0x0c);
+            assert(!pixel17_game_status().restore_pending && !pixel17_game_status().holding && radio.transmissions==4);
+            return 0;
+        }
+        if(scenario=="priority-cancel-enter" || scenario=="priority-cancel-rejected") {
+            pixel17_game_cancel_owner(42); tick();
+            assert(radio.transmissions==4 && pixel17_game_status().restore_pending);
+            reply(scenario=="priority-cancel-rejected"?0x0c:0); tick();
+            if(scenario=="priority-cancel-rejected") {
+                assert(radio.transmissions==4 && !pixel17_game_status().restore_pending); return 0;
+            }
+        } else {
+            reply(0);
+            assert(pixel17_game_status().holding && pixel17_game_status().restore_pending);
+            if(scenario=="priority-stock-unknown") {
+                packet_policy.stock_complete(stock_begin(0),nullptr); pixel17_game_packet_changed(); tick();
+                const auto state=pixel17_game_status();
+                assert(!state.holding && !state.busy && state.restore_pending && state.error==Pixel17HciStatus::Malformed);
+                assert(radio.transmissions==4);
+                packet_event({5,4,0,uint8_t(route.acl_handle),uint8_t(route.acl_handle>>8),0x13}); tick();
+                assert(!pixel17_game_status().restore_pending && radio.transmissions==4); return 0;
+            }
+            if(scenario=="priority-stock-idle" || scenario=="priority-stock-pending" ||
+               scenario=="priority-stock-f6-release" || scenario=="priority-stock-rejected") {
+                const auto slot=stock_begin(scenario=="priority-stock-f6-release" ? 0xf6 : 0);
+                if(scenario!="priority-stock-pending") stock_end(slot,scenario=="priority-stock-rejected" ? 0x0c : 0);
+                assert(pixel17_game_restore(42,serial)); tick();
+                if(scenario=="priority-stock-pending") {
+                    assert(radio.transmissions==4 && pixel17_game_status().restore_pending);
+                    stock_end(slot); tick();
+                }
+                if(scenario!="priority-stock-rejected") {
+                    assert(radio.transmissions==4 && !pixel17_game_status().busy && !pixel17_game_status().restore_pending);
+                    return 0;
+                }
+                sent(0xf6); reply(0); tick(); assert(radio.transmissions==5 && !pixel17_game_status().restore_pending); return 0;
+            }
+            if(scenario=="priority-stock-resume" || scenario=="priority-stock-reassert-rejected") {
+                // Outlive Prepare's initial deadline while the actual Game lease stays healthy.
+                for(unsigned i=0;i<3;++i) { clock_us+=2000000; assert(pixel17_game_heartbeat(42,serial)); tick(); }
+                stock_end(stock_begin(0)); tick(); tick();
+                assert(radio.transmissions==4 && !pixel17_game_status().restore_pending);
+                const auto slot=stock_begin(0xf6); tick(); assert(radio.transmissions==4);
+                stock_end(slot); tick(); tick(); sent(0xf3);
+                assert(radio.transmissions==5 && pixel17_game_status().holding);
+                reply(scenario=="priority-stock-reassert-rejected" ? 0x0c : 0); tick(); tick();
+                if(scenario=="priority-stock-reassert-rejected") {
+                    assert(!pixel17_game_status().holding && !pixel17_game_status().restore_pending && radio.transmissions==5);
+                    return 0;
+                }
+                assert(pixel17_game_status().holding && pixel17_game_status().restore_pending && radio.transmissions==5);
+                assert(pixel17_game_restore(42,serial)); tick(); sent(0xf6);
+                reply(0); tick(); assert(radio.transmissions==6 && !pixel17_game_status().restore_pending); return 0;
+            }
+            if(scenario=="priority-reconnect") {
+                const auto o=expected();
+                packet_event({3,11,0,uint8_t(o.acl_handle),uint8_t(o.acl_handle>>8),
+                    o.peer[5],o.peer[4],o.peer[3],o.peer[2],o.peer[1],o.peer[0],1,0});
+                tick();
+                const auto state=pixel17_game_status();
+                assert(!state.holding && !state.restore_pending && radio.transmissions==4); return 0;
+            }
+            if(scenario=="priority-media-mask") {
+                ++route.media_generation;
+                assert(pixel17_game_restore(42,serial)); tick(); sent(0xf6); reply(0); tick();
+                const auto s=pixel17_game_status();
+                assert(!s.holding && !s.busy && packet_commands.size()<=1);
+                assert(s.restore_pending==!packet_commands.empty()); return 0;
+            }
+            if(scenario=="priority-media-closed") refresh_available=false;
+            if(scenario=="priority-expiry") { clock_us+=3000001; tick(); }
+            else if(scenario=="priority-binder") { pixel17_game_cancel_owner(42); tick(); }
+            else { assert(pixel17_game_restore(42,serial)); tick(); }
+        }
+        sent(0xf6);
+        assert(!pixel17_game_status().holding && pixel17_game_status().restore_pending && radio.transmissions==5);
+        if(scenario=="priority-late-restore") { clock_us+=1000001; tick(); }
+        if(scenario=="priority-retry") {
+            reply(0x0c); tick();
+            assert(!pixel17_game_status().busy && pixel17_game_status().restore_pending);
+            assert(pixel17_game_restore(42,serial)); tick(); sent(0xf6);
+        }
+        reply(0); tick();
+        const auto state=pixel17_game_status();
+        assert(!state.busy && !state.holding && !state.restore_pending);
+        assert(radio.transmissions==(scenario=="priority-retry"?6U:5U)); return 0;
+    }
     if(with_packets) {
         const auto tick=[&] { pixel17_game_runtime_monitor_for_test(); loop.run(); };
         const auto accepted=[&] { packet_event({0x0f,4,0,1,0x0f,4}); tick(); };

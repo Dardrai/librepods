@@ -11,16 +11,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
 class NearbyScanSettingsTest {
-    @Test fun foregroundLidMonitoringDeliversPassiveAdvertisementsImmediately() {
-        val settings = nearbyScanSettings(interactive = true, ScanSettings.SCAN_MODE_BALANCED)
+    @Test fun fastLidMonitoringDeliversPassiveAdvertisementsImmediately() {
+        val settings = nearbyScanSettings(ScanSettings.SCAN_MODE_LOW_LATENCY)
         assertEquals(ScanSettings.SCAN_TYPE_PASSIVE, settings.scanType)
         assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, settings.scanMode)
         assertEquals(0L, settings.reportDelayMillis)
         assertEquals(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, settings.callbackType)
     }
 
-    @Test fun screenOffRetainsTheSelectedModeWithoutBatchingOrWaitingForResponses() {
-        val settings = nearbyScanSettings(interactive = false, ScanSettings.SCAN_MODE_LOW_POWER)
+    @Test fun lowPowerMonitoringStillDeliversIndividualPassiveAdvertisements() {
+        val settings = nearbyScanSettings(ScanSettings.SCAN_MODE_LOW_POWER)
         assertEquals(ScanSettings.SCAN_TYPE_PASSIVE, settings.scanType)
         assertEquals(ScanSettings.SCAN_MODE_LOW_POWER, settings.scanMode)
         assertEquals(0L, settings.reportDelayMillis)
@@ -29,7 +29,7 @@ class NearbyScanSettingsTest {
     @Test
     @Config(sdk = [35])
     fun olderAndroidKeepsImmediateReportsWithoutCallingTheNewScanTypeApi() {
-        val settings = nearbyScanSettings(interactive = true, ScanSettings.SCAN_MODE_BALANCED)
+        val settings = nearbyScanSettings(ScanSettings.SCAN_MODE_LOW_LATENCY)
         assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, settings.scanMode)
         assertEquals(0L, settings.reportDelayMillis)
     }

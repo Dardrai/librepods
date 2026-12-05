@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <utility>
 #ifndef ELD_KEEP_GAME_PACKET_BASELINE
 #define ELD_KEEP_GAME_PACKET_BASELINE 1
 #endif
@@ -21,6 +22,33 @@ Pixel17PacketBindings bindings;
 std::atomic<bool> prepared{false};
 void* command_original=nullptr;
 void* event_original=nullptr;
+void* vendor_original=nullptr;
+static_assert(sizeof(void*)!=8 || (sizeof(Pixel17VendorReply)==16 && offsetof(Pixel17VendorReply,payload)==8));
+template<size_t slot> void vendor_complete(Pixel17VendorReply* reply) {
+    auto callback=policy.stock_complete(slot,reply);
+    if(callback) callback(reply);
+    if(bindings.changed) bindings.changed();
+}
+template<size_t... slot> constexpr auto vendor_callbacks(std::index_sequence<slot...>) {
+    return std::array<Pixel17StockCallback,sizeof...(slot)>{&vendor_complete<slot>...};
+}
+// The stock callback carries no context. Keep each slot until its own physical
+// completion, including after disconnect, so a late reply cannot resolve a new ACL.
+void vendor_hook(uint16_t opcode,uint8_t length,uint8_t* payload,Pixel17StockCallback callback) {
+    auto forward=reinterpret_cast<decltype(&vendor_hook)>(vendor_original);
+    if(!prepared.load(std::memory_order_acquire) || (opcode!=0x57 && opcode!=kPixel17AclPriorityOpcode) ||
+       length!=3 || !payload || le16(payload)>0xeff) {
+        forward(opcode,length,payload,callback);
+        return;
+    }
+    static constexpr auto callbacks=vendor_callbacks(std::make_index_sequence<kPixel17StockCallbacks>{});
+    {
+        std::lock_guard<std::recursive_mutex> dispatch(policy.priority_dispatch_mutex());
+        const auto slot=policy.stock_begin(le16(payload),payload[2],callback);
+        forward(opcode,length,payload,slot<callbacks.size() ? callbacks[slot] : callback);
+    }
+    if(bindings.changed) bindings.changed();
+}
 thread_local bool sending=false;
 void command_hook(const void* self,uint16_t handle,uint16_t mask) {
     if(prepared.load(std::memory_order_acquire)) policy.command(handle,mask,sending);
@@ -46,6 +74,57 @@ void event_hook(void* self,const void* view) {
 Pixel17PacketPolicy::Link* Pixel17PacketPolicy::link(uint16_t handle) {
     for(auto& l:links_) if(l.epoch && l.handle==handle) return &l;
     return nullptr;
+}
+uint64_t Pixel17PacketPolicy::acl_epoch(const Pixel17HciOwner& owner) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto* l=link(owner.acl_handle);
+    return l && !std::memcmp(l->peer,owner.peer,6) ? l->epoch : 0;
+}
+Pixel17StockPriority Pixel17PacketPolicy::stock_priority(const Pixel17HciOwner& owner) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto* l=link(owner.acl_handle);
+    return l && !std::memcmp(l->peer,owner.peer,6) ? l->priority : Pixel17StockPriority{};
+}
+uint64_t Pixel17PacketPolicy::priority_dispatch(const Pixel17HciOwner& owner) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* l=link(owner.acl_handle);
+    if(!l || std::memcmp(l->peer,owner.peer,6) || l->priority.unknown) return 0;
+    if(next_priority_order_==UINT64_MAX) { l->priority.unknown=true; return 0; }
+    return ++next_priority_order_;
+}
+size_t Pixel17PacketPolicy::stock_begin(uint16_t handle,uint8_t value,Pixel17StockCallback callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* l=link(handle);
+    if(!l) return stock_requests_.size();
+    if(next_priority_order_!=UINT64_MAX) {
+        const auto order=++next_priority_order_;
+        l->priority.requested=value; l->priority.submitted=order;
+        for(size_t i=0;i<stock_requests_.size();++i) if(!stock_requests_[i].serial) {
+            stock_requests_[i]={l->epoch,order,handle,value,callback};
+            l->priority.pending=true;
+            return i;
+        }
+    }
+    l->priority.unknown=true;
+    return stock_requests_.size();
+}
+Pixel17StockCallback Pixel17PacketPolicy::stock_complete(size_t slot,const Pixel17VendorReply* reply) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(slot>=stock_requests_.size() || !stock_requests_[slot].serial) return nullptr;
+    const auto request=stock_requests_[slot]; stock_requests_[slot]={};
+    auto* l=link(request.handle);
+    if(l && l->epoch==request.epoch) {
+        auto& p=l->priority;
+        p.settled=std::max(p.settled,request.serial);
+        if(!reply || reply->opcode!=kPixel17AclPriorityOpcode || reply->length!=1 || !reply->payload) {
+            p.unknown=true;
+        } else if(!*reply->payload && request.serial>p.accepted) {
+            p.accepted=request.serial; p.current=request.value;
+        }
+        p.pending=std::any_of(stock_requests_.begin(),stock_requests_.end(),
+            [&](const StockRequest& remaining) { return remaining.epoch==request.epoch; });
+    }
+    return request.callback;
 }
 void Pixel17PacketPolicy::command(uint16_t handle,uint16_t mask,bool owned) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -75,6 +154,7 @@ void Pixel17PacketPolicy::event(const uint8_t* p,size_t size) {
             status_.dirty=false; status_.pending=false;
         }
         *l={}; l->handle=handle; l->epoch=++next_epoch_;
+        l->priority.epoch=l->epoch;
         for(size_t i=0;i<6;++i) l->peer[i]=p[10-i];
         return;
     }
@@ -193,6 +273,10 @@ const Pixel17WireHookSpec* pixel17_packet_hook_specs(size_t* count) {
     return hooks;
 }
 Pixel17PacketPolicy& pixel17_packet_policy() { return policy; }
+const Pixel17WireHookSpec& pixel17_stock_priority_hook_spec() {
+    static const Pixel17WireHookSpec spec{kPixel17VendorCommand,reinterpret_cast<void*>(&vendor_hook),&vendor_original};
+    return spec;
+}
 void pixel17_packet_send(uint16_t handle,uint16_t mask) {
     sending=true; bindings.send(handle,mask); sending=false;
 }

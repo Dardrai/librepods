@@ -49,6 +49,9 @@ struct Pixel17HciOwner {
 };
 bool pixel17_same_hci_owner(const Pixel17HciOwner&, const Pixel17HciOwner&);
 
+inline constexpr uint16_t kPixel17AclPriorityOpcode = 0xfc57;
+enum class Pixel17AclPriority : uint8_t { LowLatency = 0xf3, Streaming = 0xf6 };
+
 enum class Pixel17HciStatus : uint8_t {
     Ok, Malformed, ControllerError, StaleOwner, Timeout, Cancelled,
     DispatchFailed, UnexpectedStatus
@@ -61,6 +64,9 @@ struct Pixel17HciResult {
     uint16_t slots = 0;
     uint8_t controller_status = 0xff;
     bool submitted = false;
+    uint8_t requested_priority = 0;
+    bool native_done = false;
+    bool priority_completion = false;
 };
 using Pixel17HciComplete = void (*)(void*, const Pixel17HciResult&);
 
@@ -82,10 +88,10 @@ struct Pixel17HciBindings {
     // Optional scalar wake signal, possibly on the native callback thread. No
     // platform reads here. Fired after reclaiming an already logically ended HCI
     // request, so its owner can resume same-channel cleanup without polling forever.
-    void (*reclaimed)(void* owner_context) = nullptr;
+    void (*reclaimed)(void* owner_context, const Pixel17HciResult&) = nullptr;
 };
 
-// Fixed READ_AUTO_FLUSH_TIMEOUT / WRITE_AUTO_FLUSH_TIMEOUT only. All public
+// Fixed automatic flush and ACL priority commands only. All public
 // operations below must run on the actual BT main thread (is_main enforces this).
 // One physical command may be outstanding. Timeout/cancel does NOT free a context
 // still held by native HCI: the backend quarantines until the late callback arrives.
@@ -103,6 +109,8 @@ public:
                           Pixel17HciComplete, void*, Pixel17Destroy);
     uint64_t write_on_main(const Pixel17HciOwner&, uint16_t slots,
                            uint64_t deadline_us, Pixel17HciComplete, void*, Pixel17Destroy);
+    uint64_t set_priority_on_main(const Pixel17HciOwner&, Pixel17AclPriority,
+                                  uint64_t deadline_us, Pixel17HciComplete, void*, Pixel17Destroy);
     bool cancel_on_main(uint64_t serial);
     void poll_on_main();
     bool quarantined() const;
@@ -114,10 +122,9 @@ private:
                     Pixel17HciComplete, void*, Pixel17Destroy);
 };
 
-// Pure validation, also used by completion callbacks. A successful read is exactly
-// 10 event bytes, a successful write exactly 8; no H4 type byte is present.
-Pixel17HciResult pixel17_decode_flush_complete(const uint8_t*, size_t,
-                                              uint16_t opcode, uint16_t handle);
+// Command Complete event, excluding the H4 type byte.
+Pixel17HciResult pixel17_decode_hci_complete(const uint8_t*, size_t,
+                                            uint16_t opcode, uint16_t handle);
 
 // Controller baseline is learned from a successful READ, never assumed to be 320.
 // Mark uncertainty BEFORE a write can be submitted. Only a subsequent exact READ

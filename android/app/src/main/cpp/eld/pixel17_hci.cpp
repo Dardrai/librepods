@@ -155,15 +155,25 @@ bool pixel17_same_hci_owner(const Pixel17HciOwner& a, const Pixel17HciOwner& b) 
     return !std::memcmp(a.peer,b.peer,6) && a.media_generation == b.media_generation &&
         a.encoder_generation == b.encoder_generation && a.acl_handle == b.acl_handle;
 }
-Pixel17HciResult pixel17_decode_flush_complete(const uint8_t* p, size_t size,
-                                              uint16_t opcode, uint16_t handle) {
+Pixel17HciResult pixel17_decode_hci_complete(const uint8_t* p, size_t size,
+                                            uint16_t opcode, uint16_t handle) {
     Pixel17HciResult result;
     result.opcode = opcode;
-    if(!p || (opcode != kRead && opcode != kWrite) || handle > 0x0eff ||
+    if(!p || (opcode != kRead && opcode != kWrite && opcode != kPixel17AclPriorityOpcode) || handle > 0x0eff ||
        size < 6 || size > 257 || p[0] != 0x0e || size != size_t(p[1]) + 2 ||
        (uint16_t(p[3]) | uint16_t(p[4]) << 8) != opcode) return result;
+    if(opcode == kPixel17AclPriorityOpcode) {
+        if(size != 6) return result;
+        result.priority_completion = true;
+    }
     result.controller_status = p[5];
     if(p[5]) { result.status = Pixel17HciStatus::ControllerError; return result; }
+    if(opcode == kPixel17AclPriorityOpcode) {
+        // The controller echoes only status. The serialized request identifies the ACL.
+        result.handle = handle;
+        result.status = Pixel17HciStatus::Ok;
+        return result;
+    }
     if(size != (opcode == kRead ? 10U : 8U)) return result;
     result.handle = uint16_t(p[6]) | uint16_t(p[7]) << 8;
     if(result.handle != handle) return result;
@@ -206,20 +216,24 @@ struct Pixel17Hci::State : std::enable_shared_from_this<Pixel17Hci::State> {
         {
             std::lock_guard<std::mutex> lock(mutex);
             if(pending != request) return;
-            reclaimed_late=request->logical_done && request->native_done;
+            result = request->result;
+            reclaimed_late = request->native_done && result.submitted &&
+                (request->logical_done || result.status != status);
             if(!request->logical_done) {
                 request->logical_done = true;
-                request->result.status = status;
-                result = request->result;
                 complete = request->complete; destroy = request->destroy; context = request->context;
                 request->complete = nullptr; request->destroy = nullptr; request->context = nullptr;
             }
             if(request->native_done) { pending.reset(); request->core.reset(); }
         }
-        if(complete) { try { complete(context, result); } catch(...) {} }
+        if(complete) {
+            auto delivered = result;
+            delivered.status = status;
+            try { complete(context, delivered); } catch(...) {}
+        }
         destroy_context(destroy, context);
         if(reclaimed_late && binding.reclaimed) {
-            try { binding.reclaimed(binding.owner_context); } catch(...) {}
+            try { binding.reclaimed(binding.owner_context,result); } catch(...) {}
         }
     }
     void poll() {
@@ -258,6 +272,8 @@ struct Pixel17Hci::State : std::enable_shared_from_this<Pixel17Hci::State> {
             request = core->pending;
             if(!request || request.get() != raw || request->native_done) return;
             result.serial = request->result.serial; result.submitted = true;
+            result.native_done = true;
+            result.requested_priority = request->result.requested_priority;
             request->result = result;
             request->native_done = true;
         }
@@ -284,8 +300,8 @@ struct Pixel17Hci::State : std::enable_shared_from_this<Pixel17Hci::State> {
             if(size >= 6 && size <= 10) {
                 uint8_t event[10]{};
                 for(size_t i = 0; i < size; ++i) event[i] = core->binding.view_byte(view,i);
-                result = pixel17_decode_flush_complete(event,size,request->result.opcode,
-                                                        request->owner.acl_handle);
+                result = pixel17_decode_hci_complete(event,size,request->result.opcode,
+                                                      request->owner.acl_handle);
             }
         } catch(...) {}
         received(request,result);
@@ -293,7 +309,7 @@ struct Pixel17Hci::State : std::enable_shared_from_this<Pixel17Hci::State> {
     static void native_status(uint8_t status, void* command, void* opaque) noexcept {
         auto* request = static_cast<Request*>(opaque);
         auto core = request->core;
-        // Admitted0c27/0c28 never choose this branch. Its foreign BT_HDR ownership
+        // The admitted commands use Command Complete. Foreign BT_HDR ownership
         // is therefore unproven: do not dereference/free it. Stop this backend so
         // at most one such opaque command can remain until Bluetooth exits.
         {
@@ -321,13 +337,13 @@ Pixel17Hci::~Pixel17Hci() {
     // thread. Release caller-owned state, but retain native's pending raw pointer.
     if(request) core->finish(request,Pixel17HciStatus::Cancelled);
 }
-uint64_t Pixel17Hci::submit(const Pixel17HciOwner& owner,uint16_t opcode,uint16_t slots,
+uint64_t Pixel17Hci::submit(const Pixel17HciOwner& owner,uint16_t opcode,uint16_t value,
                            uint64_t deadline,Pixel17HciComplete complete,void* context,
                            Pixel17Destroy destroy) {
     auto core = state_; const auto& b = core->binding;
     if(!core->main || !b.transmit || !b.allocate || !b.release || !b.view_size ||
        !b.view_byte || !b.owner_current || !b.now || !core->on_main() ||
-       !valid_owner(owner) || slots > kMaxSlots || !complete ||
+       !valid_owner(owner) || value > kMaxSlots || !complete ||
        b.now(b.clock_context) >= deadline || deadline - b.now(b.clock_context) > 5000000 ||
        !b.owner_current(b.owner_context,owner)) {
         destroy_context(destroy,context); return 0;
@@ -346,6 +362,7 @@ uint64_t Pixel17Hci::submit(const Pixel17HciOwner& owner,uint16_t opcode,uint16_
         } else {
             request->result.serial = ++core->next;
             request->result.opcode = opcode;
+            if(opcode == kPixel17AclPriorityOpcode) request->result.requested_priority = uint8_t(value);
             request->core = core;
             core->pending = request;
         }
@@ -360,11 +377,12 @@ uint64_t Pixel17Hci::submit(const Pixel17HciOwner& owner,uint16_t opcode,uint16_
         return request->result.serial;
     }
     std::memset(command,0,15);
-    command[2] = opcode == kRead ? 5 : 7;
+    const uint8_t parameter_size = opcode == kRead ? 2 : opcode == kPixel17AclPriorityOpcode ? 3 : 4;
+    command[2] = 3 + parameter_size;
     command[8] = uint8_t(opcode); command[9] = uint8_t(opcode >> 8);
-    command[10] = opcode == kRead ? 2 : 4;
+    command[10] = parameter_size;
     command[11] = uint8_t(owner.acl_handle); command[12] = uint8_t(owner.acl_handle >> 8);
-    command[13] = uint8_t(slots); command[14] = uint8_t(slots >> 8);
+    command[13] = uint8_t(value); command[14] = uint8_t(value >> 8);
     { std::lock_guard<std::mutex> lock(core->mutex); request->result.submitted = true; }
     b.transmit(command,&State::native_complete,&State::native_status,request.get());
     return request->result.serial;
@@ -376,6 +394,14 @@ uint64_t Pixel17Hci::read_on_main(const Pixel17HciOwner& owner,uint64_t deadline
 uint64_t Pixel17Hci::write_on_main(const Pixel17HciOwner& owner,uint16_t slots,uint64_t deadline,
                                   Pixel17HciComplete complete,void* context,Pixel17Destroy destroy) {
     return submit(owner,kWrite,slots,deadline,complete,context,destroy);
+}
+uint64_t Pixel17Hci::set_priority_on_main(const Pixel17HciOwner& owner,Pixel17AclPriority priority,
+                                          uint64_t deadline,Pixel17HciComplete complete,void* context,
+                                          Pixel17Destroy destroy) {
+    if(priority != Pixel17AclPriority::LowLatency && priority != Pixel17AclPriority::Streaming) {
+        destroy_context(destroy,context); return 0;
+    }
+    return submit(owner,kPixel17AclPriorityOpcode,static_cast<uint8_t>(priority),deadline,complete,context,destroy);
 }
 bool Pixel17Hci::cancel_on_main(uint64_t serial) {
     auto core = state_; if(!core->on_main()) return false;

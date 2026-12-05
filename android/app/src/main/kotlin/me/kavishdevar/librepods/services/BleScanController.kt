@@ -18,11 +18,11 @@ import me.kavishdevar.librepods.bluetooth.nearbyScanSettings
 
 private const val TAG = "LibrePodsService"
 private const val NEARBY_SCAN_TAG = "NearbyScan"
+private const val FAST_DISCOVERY_MS = 10_000L
 
 /**
- * Keeps one Apple manufacturer-data BLE scan registered while requested: low latency while the screen is on,
- * the preferred mode once it has been off for 30 s, at most five registrations per rolling 30 s, and a 30 s
- * retry after a failure. Results are delivered on [handler]'s (main) thread.
+ * Monitors Apple advertisements with one scan. The default balanced mode gets a brief discovery
+ * window on wake or disconnect. A local AirPods audio connection only needs low-power monitoring.
  */
 @SuppressLint("MissingPermission")
 internal class BleScanController(
@@ -31,7 +31,6 @@ internal class BleScanController(
     private val destroying: () -> Boolean,
     /** Microphone capture currently blocks BLE work. */
     private val captureBlocked: () -> Boolean,
-    /** The user's scan mode for a non-interactive screen. */
     private val preferredMode: () -> Int,
     /** Nearby-devices permission was revoked; the service stops itself. */
     private val onPermissionLost: () -> Unit,
@@ -48,47 +47,75 @@ internal class BleScanController(
     private var activeMode: Int? = null
     private val scanStarts = ArrayDeque<Long>()
     private var retry: Runnable? = null
-    private val updateScreenMode = Runnable { if (requested) start(updateMode = true) }
+    private var audioConnected = false
+    private var fastUntil = 0L
+    private var screenOffAt = -FAST_DISCOVERY_MS
+    private val endFastDiscovery = Runnable { if (requested) start() }
 
-    fun onScreenChanged(on: Boolean) {
-        handler.removeCallbacks(updateScreenMode)
-        if (requested) {
-            // A quick lock/unlock keeps the working scan instead of spending two registrations.
-            if (on) start(updateMode = true)
-            else handler.postDelayed(updateScreenMode, 30_000)
+    private fun beginFastDiscovery() {
+        val now = SystemClock.elapsedRealtime()
+        if (!audioConnected && now >= fastUntil && context.getSystemService(PowerManager::class.java).isInteractive) {
+            fastUntil = now + FAST_DISCOVERY_MS
         }
     }
 
-    private fun scheduleRetry(delayMs: Long, updateMode: Boolean = false) {
+    fun onScreenChanged(on: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!on) {
+            screenOffAt = now
+            fastUntil = 0
+        }
+        if (!requested || audioConnected) return
+        if (on && now - screenOffAt >= FAST_DISCOVERY_MS) beginFastDiscovery()
+        start()
+    }
+
+    fun onAudioConnectionChanged(connected: Boolean) {
+        if (connected == audioConnected) return
+        audioConnected = connected
+        if (connected) fastUntil = 0 else beginFastDiscovery()
+        if (requested) start()
+    }
+
+    private fun scheduleRetry(delayMs: Long) {
         retry?.let(handler::removeCallbacks)
         retry = Runnable {
             retry = null
-            if (requested && !destroying()) start(updateMode)
+            if (requested && !destroying()) start()
         }.also { handler.postDelayed(it, delayMs) }
     }
 
-    fun start(updateMode: Boolean = false) {
+    fun start() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { start(updateMode) }
+            handler.post { start() }
             return
         }
         if (destroying()) return
+        if (!requested) beginFastDiscovery()
         requested = true
         if (captureBlocked() || !ready) return
         if (!hasNearbyDevicesPermissions(context)) { stopActive(); onPermissionLost(); return }
-        val interactive = context.getSystemService(PowerManager::class.java).isInteractive
-        val settings = nearbyScanSettings(interactive, preferredMode())
-        val mode = settings.scanMode
-        if (activeCallback != null && (!updateMode || activeMode == mode)) {
-            retry?.let(handler::removeCallbacks)
-            retry = null
-            return
-        }
         val now = SystemClock.elapsedRealtime()
         while (scanStarts.firstOrNull()?.let { now - it >= 30_000 } == true) scanStarts.removeFirst()
+        val preferred = preferredMode()
+        // Leave a registration available to lower the duty cycle, including on screen-off before sleep.
+        val fast = !audioConnected && preferred == ScanSettings.SCAN_MODE_BALANCED && now < fastUntil &&
+            (activeMode == ScanSettings.SCAN_MODE_LOW_LATENCY || scanStarts.size < 4)
+        val mode = when {
+            audioConnected -> ScanSettings.SCAN_MODE_LOW_POWER
+            fast -> ScanSettings.SCAN_MODE_LOW_LATENCY
+            else -> preferred
+        }
+        if (activeCallback != null && activeMode == mode) {
+            retry?.let(handler::removeCallbacks)
+            retry = null
+            handler.removeCallbacks(endFastDiscovery)
+            if (fast) handler.postDelayed(endFastDiscovery, fastUntil - now)
+            return
+        }
         if (scanStarts.size >= 5) {
             // Keep a healthy scan running until Android's rolling registration allowance recovers.
-            scheduleRetry(30_000 - (now - scanStarts.first()) + 1, updateMode)
+            scheduleRetry(30_000 - (now - scanStarts.first()) + 1)
             return
         }
         val scanner = try {
@@ -123,7 +150,8 @@ internal class BleScanController(
         activeMode = mode
         scanStarts.addLast(now)
         try {
-            scanner.startScan(listOf(filter), settings, callback)
+            scanner.startScan(listOf(filter), nearbyScanSettings(mode), callback)
+            if (fast) handler.postDelayed(endFastDiscovery, fastUntil - now)
             if (Log.isLoggable(NEARBY_SCAN_TAG, Log.DEBUG)) Log.d(NEARBY_SCAN_TAG, "BLE lid monitoring started: mode=$mode, reportDelay=0")
         } catch (_: SecurityException) {
             stopActive()
@@ -138,7 +166,7 @@ internal class BleScanController(
     fun stopActive() {
         retry?.let(handler::removeCallbacks)
         retry = null
-        handler.removeCallbacks(updateScreenMode)
+        handler.removeCallbacks(endFastDiscovery)
         scanGeneration++
         val scanner = activeScanner
         val callback = activeCallback

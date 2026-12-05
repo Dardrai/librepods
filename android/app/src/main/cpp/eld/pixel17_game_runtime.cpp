@@ -47,9 +47,14 @@ struct Runtime {
     ClockBegin waiting_clock{};
     uint32_t clock_attempts = 0;
     bool late_reclaimed = false, late_verification_attempted = false;
+    bool use_acl_priority=false, priority_dirty=false, priority_restore_attempted=false;
+    uint64_t acl_epoch=0, priority_wait_serial=0, priority_order=0;
+    bool priority_prepared=false;
+    enum class Command { ReadFlush, WriteFlush, EnterPriority, RestorePriority };
+    Command current_command=Command::ReadFlush;
     Pixel17GamePhase command_phase = Pixel17GamePhase::Idle;
     uint16_t original_cid = 0;
-    bool dirty_locked() const { return baseline.needs_restore() || status.packets.dirty || status.packets.pending; }
+    bool dirty_locked() const { return priority_dirty || baseline.needs_restore() || status.packets.dirty || status.packets.pending; }
     void sample_packets() {
         if(!packets || !packet_started) return;
         const auto actual=packets->status(clock.now(clock.clock_context));
@@ -67,6 +72,40 @@ struct Runtime {
             }
         }
         if(held) wake.notify_one(); else restore();
+    }
+    Pixel17StockPriority stock_locked() {
+        const auto stock=packets->stock_priority(status.owner);
+        // Receipts can arrive on BT main after the next physical write. Compare submission order.
+        if(stock.epoch==acl_epoch && stock.accepted>priority_order) {
+            priority_dirty=false;
+            status.restore_pending=dirty_locked();
+        }
+        return stock;
+    }
+    void priority_progress() {
+        Pixel17HciOwner owner; bool owned,holding,unknown;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if(!priority_prepared || finishing || status.cancelled || priority_wait_serial || hci->outstanding()) return;
+            const auto stock=stock_locked();
+            if(stock.epoch!=acl_epoch) return;
+            unknown=stock.unknown;
+            owned=priority_dirty; holding=status.holding; owner=status.owner;
+            // Android's idle (00) and other non-stream policies win until stock resumes streaming.
+            if(!unknown && (stock.pending || (owned ? !status.host.streaming :
+                !stock.accepted || stock.current!=uint8_t(Pixel17AclPriority::Streaming)))) return;
+        }
+        if(unknown) { publish_failure(Pixel17HciStatus::Malformed); restore(); return; }
+        if(!owned && !holding && !owner_current(this,owner)) {
+            publish_failure(Pixel17HciStatus::StaleOwner); restore(); return;
+        }
+        if(!owned) command(Pixel17GamePhase::Writing,Command::EnterPriority);
+        else if(!holding) verified();
+    }
+    void packets_ready() {
+        if(!use_acl_priority) { verified(); return; }
+        { std::lock_guard<std::mutex> lock(mutex); priority_prepared=true; }
+        priority_progress();
     }
     void packet_progress() {
         if(!packets || !packet_started) return;
@@ -90,7 +129,7 @@ struct Runtime {
         }
         if(failed) { end_for(lease,serial,Pixel17HciStatus::ControllerError); restore(); }
         else if(cleanup) restore();
-        else if(ready) verified();
+        else if(ready) packets_ready();
     }
     void begin_packets() {
         if(!packets) { verified(); return; }
@@ -168,6 +207,10 @@ struct Runtime {
             // An explicit same-owner Restore can renew an expired foreign wait,
             // never a submitted write. Reset before publishing busy to the
             // watchdog; controller events cannot renew either deadline.
+            if(graceful && priority_dirty && priority_restore_attempted && !status.busy && !hci->outstanding()) {
+                priority_restore_attempted=false;
+                monitor_deadline_ns=0;
+            }
             if(graceful && !packet_restore_attempted && packet_restore_wait_deadline_us &&
                clock.now(clock.clock_context)>=packet_restore_wait_deadline_us) {
                 packet_restore_wait_deadline_us=0;
@@ -187,14 +230,22 @@ struct Runtime {
     static bool on_main(void*) { return pixel17_game_host_is_event_thread(); }
     static bool owner_current(void* opaque,const Pixel17HciOwner& requested) {
         auto& r=*static_cast<Runtime*>(opaque);
-        if(!pixel17_game_host_is_event_thread() || !pixel17_game_host_refresh_on_event_thread()) return false;
+        if(!pixel17_game_host_is_event_thread()) return false;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            // The ACL policy belongs to this physical connection, even across a media-channel teardown.
+            if(r.command_phase==Pixel17GamePhase::Restoring && r.current_command==Command::RestorePriority)
+                return r.acl_epoch && r.packets->acl_epoch(requested)==r.acl_epoch;
+        }
+        if(!pixel17_game_host_refresh_on_event_thread()) return false;
         const auto host=pixel17_game_host_snapshot();
-        bool restoring,admitted; uint16_t cid;
+        bool restoring,admitted; uint16_t cid; uint64_t epoch;
         { std::lock_guard<std::mutex> lock(r.mutex);
           restoring=r.status.restore_pending && (r.command_phase==Pixel17GamePhase::Restoring ||
               r.command_phase==Pixel17GamePhase::VerifyingRestore);
           admitted=!r.status.cancelled && r.now_ns()<(r.status.holding ? r.status.lease_deadline_ns : r.status.deadline_ns);
-          cid=r.original_cid; r.status.host=host; }
+          cid=r.original_cid; r.status.host=host; epoch=r.acl_epoch; }
+        if(epoch && r.packets->acl_epoch(requested)!=epoch) return false;
         const bool same=!std::memcmp(requested.peer,host.peer,6) &&
             requested.media_generation==host.media_generation && requested.acl_handle==host.acl_handle &&
             host.media_cid==cid && cid>=0x40 && host.acl_handle<=0xeff;
@@ -217,37 +268,86 @@ struct Runtime {
         }
         if(serial) end_for(lease,serial,error,false,true);
     }
-    void command(Pixel17GamePhase phase,bool write,uint16_t slots=0) {
+    void command(Pixel17GamePhase phase,Command kind=Command::ReadFlush,uint16_t slots=0) {
         Pixel17HciOwner owner; uint64_t deadline,epoch; bool cancelled;
+        const bool priority=kind==Command::EnterPriority || kind==Command::RestorePriority;
+        std::unique_lock<std::recursive_mutex> dispatch;
+        if(priority) dispatch=std::unique_lock<std::recursive_mutex>(packets->priority_dispatch_mutex());
         {
             std::lock_guard<std::mutex> lock(mutex);
-            status.phase=phase; command_phase=phase; owner=status.owner;
+            owner=status.owner;
+            if(priority) {
+                const auto stock=stock_locked();
+                const bool enter=kind==Command::EnterPriority;
+                if(stock.epoch!=acl_epoch || stock.pending || stock.unknown ||
+                   (enter ? (priority_dirty || !status.host.streaming || !stock.accepted ||
+                        stock.current!=uint8_t(Pixel17AclPriority::Streaming)) : !priority_dirty)) {
+                    if(!enter) priority_restore_attempted=false;
+                    return; // A stock command may have arrived while acquiring the dispatch lock.
+                }
+                if(enter) {
+                    priority_order=packets->priority_dispatch(owner);
+                    if(!priority_order) return;
+                }
+            }
+            if(!status.holding) status.phase=phase;
+            command_phase=phase; current_command=kind;
             epoch=++command_epoch;
             const bool cleanup=phase==Pixel17GamePhase::Restoring || phase==Pixel17GamePhase::VerifyingRestore;
-            cancelled=!cleanup && (status.cancelled || now_ns()>=status.deadline_ns);
+            const auto admission_deadline=status.holding ? status.lease_deadline_ns : status.deadline_ns;
+            cancelled=!cleanup && (status.cancelled || now_ns()>=admission_deadline);
+            if(!cancelled && kind==Command::EnterPriority) { priority_dirty=true; status.restore_pending=true; }
             if(cancelled && status.error==Pixel17HciStatus::Ok) status.error=Pixel17HciStatus::Cancelled;
             // Cleanup has its own bounded command deadline after the app's lease
             // expires. It never renews the Game lease or selects another channel.
             const auto now=clock.now(clock.clock_context);
             const auto command_limit=now>UINT64_MAX-1000000 ? UINT64_MAX : now+1000000;
             deadline=(phase==Pixel17GamePhase::Restoring || phase==Pixel17GamePhase::VerifyingRestore)
-                ? command_limit : std::min(status.deadline_ns/1000,command_limit);
+                ? command_limit : std::min(admission_deadline/1000,command_limit);
         }
-        if(cancelled) { restore(); return; }
-        const auto serial=write ? hci->write_on_main(owner,slots,deadline,completed,this,nullptr)
-                                : hci->read_on_main(owner,deadline,completed,this,nullptr);
+        if(cancelled) { publish_failure(Pixel17HciStatus::Cancelled); restore(); return; }
+        uint64_t serial=0;
+        switch(kind) {
+        case Command::ReadFlush: serial=hci->read_on_main(owner,deadline,completed,this,nullptr); break;
+        case Command::WriteFlush: serial=hci->write_on_main(owner,slots,deadline,completed,this,nullptr); break;
+        case Command::EnterPriority: case Command::RestorePriority:
+            serial=hci->set_priority_on_main(owner,kind==Command::EnterPriority ? Pixel17AclPriority::LowLatency :
+                Pixel17AclPriority::Streaming,deadline,completed,this,nullptr);
+            break;
+        }
         { std::lock_guard<std::mutex> lock(mutex);
-          if(command_epoch==epoch && hci->outstanding()) hci_serial=serial; }
-        if(!serial) publish_failure(hci->quarantined()?Pixel17HciStatus::Timeout:Pixel17HciStatus::StaleOwner);
+          if(command_epoch==epoch && hci->outstanding()) hci_serial=serial;
+          if(!serial && kind==Command::EnterPriority) priority_dirty=false; }
+        if(!serial) {
+            publish_failure(hci->quarantined()?Pixel17HciStatus::Timeout:Pixel17HciStatus::StaleOwner);
+            if(kind==Command::EnterPriority || kind==Command::RestorePriority) restore();
+        }
     }
     void restore() {
         sample_packets();
         Pixel17HciOwner owner; uint16_t value;
-        bool packet_cleanup=false;
+        bool packet_cleanup=false,restore_priority=false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            finishing=true; packet_entering=false;
+            if(acl_epoch && packets->acl_epoch(status.owner)!=acl_epoch) {
+                // Both controller settings expired with the original physical ACL.
+                priority_dirty=false; priority_wait_serial=0; baseline={};
+            }
+            // The late callback owns this serial even after the HCI slot is released on its native thread.
+            if(priority_wait_serial) { status.phase=Pixel17GamePhase::Quarantined; return; }
+            const auto stock=priority_dirty ? stock_locked() : Pixel17StockPriority{};
+            if(priority_dirty && !priority_restore_attempted && !stock.pending && !stock.unknown) {
+                if(hci->outstanding()) { status.phase=Pixel17GamePhase::Quarantined; return; }
+                priority_restore_attempted=true; restore_priority=true;
+            }
+        }
+        if(restore_priority) { command(Pixel17GamePhase::Restoring,Command::RestorePriority); return; }
         {
             std::lock_guard<std::mutex> lock(mutex);
             finishing=true; packet_entering=false; owner=status.owner;
             if(packets && (status.packets.dirty || status.packets.pending)) {
+                current_command=Command::WriteFlush; // Packet restore requires the original media route.
                 command_phase=Pixel17GamePhase::Restoring;
                 status.phase=Pixel17GamePhase::Restoring; status.restore_pending=true;
                 if(status.packets.pending) { status.phase=Pixel17GamePhase::Quarantined; return; }
@@ -297,22 +397,30 @@ struct Runtime {
             // An unreclaimed native callback retains its own raw context. Wait
             // for it; never overlap another command or free it on a timer.
             if(hci->outstanding()) { status.phase=Pixel17GamePhase::Quarantined; return; }
-            if(restore_attempted) { status.phase=Pixel17GamePhase::Quarantined; status.busy=false; return; }
+            if(restore_attempted || !baseline.needs_restore()) {
+                status.phase=Pixel17GamePhase::Quarantined;
+                status.busy=priority_dirty && stock_locked().pending; return;
+            }
             if(!baseline.restore_value(owner,&value)) { status.phase=Pixel17GamePhase::Quarantined; status.busy=false; return; }
             restore_attempted=true;
         }
-        command(Pixel17GamePhase::Restoring,true,value);
+        command(Pixel17GamePhase::Restoring,Command::WriteFlush,value);
     }
     static void completed(void* opaque,const Pixel17HciResult& result) {
         auto& r=*static_cast<Runtime*>(opaque);
         Pixel17GamePhase phase; Pixel17GameOperation operation; Pixel17HciOwner owner;
-        bool cancelled;
+        bool cancelled; Command kind;
         {
             std::lock_guard<std::mutex> lock(r.mutex);
-            r.hci_serial=0; phase=r.command_phase; operation=r.status.operation;
+            r.hci_serial=0; phase=r.command_phase; operation=r.status.operation; kind=r.current_command;
             owner=r.status.owner; cancelled=r.status.cancelled;
             r.status.last_opcode=result.opcode; r.status.completed_handle=result.handle;
             r.status.controller_status=result.controller_status;
+            if(result.opcode==kPixel17AclPriorityOpcode) {
+                if(result.submitted && !result.native_done) r.priority_wait_serial=result.serial;
+                if(kind==Command::EnterPriority && !result.submitted) r.priority_dirty=false;
+                r.observe_priority_locked(result);
+            }
             // A timeout can change phase to Quarantined while native HCI still
             // owns the request; this logical callback is delivered only once.
             if(result.status!=Pixel17HciStatus::Ok && r.status.error==Pixel17HciStatus::Ok &&
@@ -326,7 +434,14 @@ struct Runtime {
 #endif
             }
         }
-        if(result.status!=Pixel17HciStatus::Ok) { r.restore(); return; }
+        if(result.status!=Pixel17HciStatus::Ok) {
+            if(kind==Command::EnterPriority) r.publish_failure(result.status);
+            r.restore(); return;
+        }
+        if(result.opcode==kPixel17AclPriorityOpcode) {
+            if(kind==Command::EnterPriority && !cancelled) r.priority_progress(); else r.restore();
+            return;
+        }
         if(result.opcode==0xc27) {
             std::lock_guard<std::mutex> lock(r.mutex);
             r.status.current_slots=result.slots; r.status.current_known=true;
@@ -349,10 +464,10 @@ struct Runtime {
                 r.status.restore_pending=r.dirty_locked();
             }
             if(!marked) { r.restore(); return; }
-            r.command(Pixel17GamePhase::Writing,true,target); return;
+            r.command(Pixel17GamePhase::Writing,Command::WriteFlush,target); return;
         }
         if(phase==Pixel17GamePhase::Writing) {
-            if(cancelled) r.restore(); else r.command(Pixel17GamePhase::Verifying,false);
+            if(cancelled) r.restore(); else r.command(Pixel17GamePhase::Verifying);
             return;
         }
         if(phase==Pixel17GamePhase::Verifying) {
@@ -372,7 +487,7 @@ struct Runtime {
             return;
         }
         if(phase==Pixel17GamePhase::Restoring) {
-            r.command(Pixel17GamePhase::VerifyingRestore,false); return;
+            r.command(Pixel17GamePhase::VerifyingRestore); return;
         }
         if(phase==Pixel17GamePhase::VerifyingRestore) {
             {
@@ -393,7 +508,7 @@ struct Runtime {
         { std::lock_guard<std::mutex> lock(mutex);
           if(status.holding) { held_owner=status.owner; held_lease=status.lease_owner; held_serial=status.serial; } }
         if(held_serial) {
-            if(owner_current(this,held_owner)) return;
+            if(owner_current(this,held_owner)) { priority_progress(); return; }
             end_for(held_lease,held_serial,Pixel17HciStatus::StaleOwner,false,true);
         }
         bool reclaimed,verify_late;
@@ -404,16 +519,16 @@ struct Runtime {
             if(verify_late) late_verification_attempted=true;
         }
         if(reclaimed && !hci->outstanding()) {
-            if(verify_late) command(Pixel17GamePhase::VerifyingRestore,false);
+            if(verify_late) command(Pixel17GamePhase::VerifyingRestore);
             else restore();
             return;
         }
-        bool busy,cancelled,dirty,cleanup,entering; uint64_t deadline,serial;
+        bool busy,cancelled,dirty,cleanup,entering,preparing_priority; uint64_t deadline,serial;
         {
             std::lock_guard<std::mutex> lock(mutex);
             busy=status.busy; cancelled=status.cancelled; dirty=status.restore_pending;
             cleanup=finishing;
-            entering=packet_entering;
+            entering=packet_entering; preparing_priority=priority_prepared && !finishing;
             deadline=status.deadline_ns; serial=hci_serial;
             if(busy && now_ns()>=deadline && !finishing && !cancelled) {
                 status.cancelled=true;
@@ -423,6 +538,7 @@ struct Runtime {
         }
         if(!busy) return;
         if(entering && !cancelled) return;
+        if(preparing_priority && !cancelled) { priority_progress(); return; }
         if(cancelled && serial && !cleanup) hci->cancel_on_main(serial);
         if(dirty && !hci->outstanding()) restore();
         else if(cancelled && !dirty && !hci->outstanding()) restore();
@@ -494,10 +610,21 @@ struct Runtime {
         // wake one bounded same-owner cleanup/verification attempt afterward.
         if(now>=monitor_deadline_ns) status.busy=false;
     }
-    static void reclaimed(void* opaque) {
+    void observe_priority_locked(const Pixel17HciResult& result) {
+        if(!result.priority_completion) return;
+        const bool entering=result.requested_priority==static_cast<uint8_t>(Pixel17AclPriority::LowLatency);
+        if((entering && result.controller_status!=0) || (!entering && result.controller_status==0))
+            priority_dirty=false;
+    }
+    static void reclaimed(void* opaque,const Pixel17HciResult& result) {
         auto& r=*static_cast<Runtime*>(opaque);
         {
             std::lock_guard<std::mutex> lock(r.mutex);
+            if(result.opcode==kPixel17AclPriorityOpcode) {
+                if(result.serial!=r.priority_wait_serial) return;
+                r.observe_priority_locked(result);
+                r.priority_wait_serial=0;
+            }
             if(!r.status.restore_pending || (r.restore_attempted && r.late_verification_attempted)) return;
             r.late_reclaimed=true; r.status.busy=true; r.status.phase=Pixel17GamePhase::Quarantined;
             r.monitor_deadline_ns=r.now_ns()+2000000000ULL;
@@ -507,13 +634,20 @@ struct Runtime {
     static void start_task(void* opaque) {
         auto& start=*static_cast<Start*>(opaque); start.ran=true;
         auto& r=*start.runtime;
-        Pixel17HciOwner owner; bool cancelled;
+        Pixel17HciOwner owner; bool cancelled,track_acl;
         { std::lock_guard<std::mutex> lock(r.mutex);
           if(r.status.serial!=start.serial || !r.status.busy || r.status.phase!=Pixel17GamePhase::Reading) return;
-          owner=r.status.owner; cancelled=r.status.cancelled; }
+          owner=r.status.owner; cancelled=r.status.cancelled;
+          track_acl=r.use_acl_priority && r.status.operation==Pixel17GameOperation::Prepare; }
         if(cancelled) { r.restore(); return; }
+        if(track_acl) {
+            const auto epoch=r.packets->acl_epoch(owner);
+            if(!epoch) { r.publish_failure(Pixel17HciStatus::StaleOwner); return; }
+            std::lock_guard<std::mutex> lock(r.mutex);
+            r.acl_epoch=epoch;
+        }
         if(!owner_current(&r,owner)) { r.publish_failure(Pixel17HciStatus::StaleOwner); return; }
-        r.command(Pixel17GamePhase::Reading,false);
+        r.command(Pixel17GamePhase::Reading);
     }
     static void delete_start(void* opaque) {
         std::unique_ptr<Start> start(static_cast<Start*>(opaque));
@@ -628,15 +762,15 @@ Runtime* runtime=nullptr;
 Runtime* get() { std::lock_guard<std::mutex> lock(setup_mutex); return runtime; }
 }
 bool pixel17_game_runtime_prepare(Pixel17MainBindings main,Pixel17HciBindings hci,
-                                 Pixel17PacketPolicy* packets,void (*send_packets)(uint16_t,uint16_t)) {
+                                 Pixel17PacketPolicy* packets,void (*send_packets)(uint16_t,uint16_t),bool use_acl_priority) {
     std::lock_guard<std::mutex> lock(setup_mutex);
     if(runtime || !main.now || !main.main_thread || !main.construct || !main.post ||
        !main.destroy_callback || !hci.transmit || !hci.allocate || !hci.release ||
-       !hci.view_size || !hci.view_byte || !hci.now || (bool(packets)!=bool(send_packets))) return false;
+       !hci.view_size || !hci.view_byte || !hci.now || (bool(packets)!=bool(send_packets)) || (use_acl_priority && !packets)) return false;
     try {
         auto candidate=std::make_unique<Runtime>();
         candidate->clock=main; candidate->main=std::make_shared<Pixel17MainDispatcher>(main);
-        candidate->packets=packets; candidate->send_packets=send_packets;
+        candidate->use_acl_priority=use_acl_priority; candidate->packets=packets; candidate->send_packets=send_packets;
         hci.is_main=Runtime::on_main; hci.owner_current=Runtime::owner_current;
         hci.owner_context=candidate.get();
         hci.reclaimed=Runtime::reclaimed;
@@ -657,6 +791,12 @@ bool pixel17_game_runtime_prepare(Pixel17MainBindings main,Pixel17HciBindings hc
 #endif
         runtime=candidate.release(); return true;
     } catch(...) { return false; }
+}
+bool pixel17_game_enable_acl_priority() {
+    auto* r=get(); if(!r) return false;
+    std::lock_guard<std::mutex> lock(r->mutex);
+    if(!r->status.supported || !r->packets || r->status.serial) return false;
+    r->use_acl_priority=true; return true;
 }
 bool pixel17_game_refresh() {
     auto* r=get();
@@ -683,7 +823,7 @@ uint64_t pixel17_game_submit(Pixel17GameOperation operation,uint64_t lease,
         r->original_cid=host.media_cid; r->baseline={};
         r->restore_attempted=false; r->finishing=false; r->hci_serial=0;
         r->monitor_deadline_ns=0; r->late_reclaimed=false; r->late_verification_attempted=false;
-        r->graceful_restore=false;
+        r->graceful_restore=false; r->acl_epoch=0; r->priority_wait_serial=0; r->priority_order=0; r->priority_prepared=false; r->priority_dirty=false; r->priority_restore_attempted=false;
         r->packet_started=false; r->packet_entering=false; r->packet_restoring=false; r->packet_restore_attempted=false;
         r->packet_restore_wait_deadline_us=0;
     }

@@ -23,7 +23,7 @@ int main(int argc,char** argv) {
     struct Mutation { eld::ImageSymbol symbol; size_t offset; };
     const Mutation changes[]={
         {symbols.construct,8},{symbols.post,40},{symbols.destroy_callback,48},
-        {symbols.main_wrapper,60},{symbols.transmit,0x328},{symbols.complete_adapter,0x1c0},
+        {symbols.main_wrapper,60},{symbols.transmit,0x1ec},{symbols.transmit,0x328},{symbols.complete_adapter,0x1c0},
         {symbols.view_byte,20},{symbols.view_size,4},{symbols.view_payload,40}};
     for(const auto& change : changes) {
         auto changed=bytes;
@@ -34,6 +34,6 @@ int main(int argc,char** argv) {
         eld::Pixel17HciSymbols rejected;
         assert(!eld::pixel17_hci_contract(altered,&rejected));
     }
-    std::cout << "retained ELF admitted; nine native ABI mutations rejected; main object 0x"
+    std::cout << "retained ELF admitted; " << std::size(changes) << " native ABI mutations rejected; main object 0x"
               << std::hex << symbols.main_thread << '\n';
 }

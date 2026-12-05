@@ -57,6 +57,7 @@ struct Radio {
     static Radio* self;
     bool is_main = true, current = true, allocation_fails = false;
     size_t view_reads = 0, transmissions = 0;
+    std::vector<Pixel17HciResult> reclaimed;
     void (*complete)(const void*,void*) = nullptr;
     void (*status)(uint8_t,void*,void*) = nullptr;
     void* context = nullptr;
@@ -84,7 +85,8 @@ struct Radio {
     }
     Pixel17HciBindings bindings() {
         self = this;
-        return {transmit,allocate,std::free,size,byte,main,owned,this,now,nullptr};
+        return {transmit,allocate,std::free,size,byte,main,owned,this,now,nullptr,
+                [](void* p, const Pixel17HciResult& r) { static_cast<Radio*>(p)->reclaimed.push_back(r); }};
     }
     void reply(std::vector<uint8_t> event) {
         auto callback = complete; auto* ctx = context;
@@ -135,24 +137,63 @@ void dispatcher_tests() {
 }
 void decoder_tests() {
     auto good = read_event();
-    assert(pixel17_decode_flush_complete(good.data(),good.size(),0xc27,0x123).status == Pixel17HciStatus::Ok);
+    assert(pixel17_decode_hci_complete(good.data(),good.size(),0xc27,0x123).status == Pixel17HciStatus::Ok);
     for(size_t n=0;n<good.size();++n)
-        assert(pixel17_decode_flush_complete(good.data(),n,0xc27,0x123).status != Pixel17HciStatus::Ok);
+        assert(pixel17_decode_hci_complete(good.data(),n,0xc27,0x123).status != Pixel17HciStatus::Ok);
     for(size_t index : {0U,1U,3U,4U,6U,7U,9U}) {
         auto bad=good; bad[index] ^= 0x80;
-        assert(pixel17_decode_flush_complete(bad.data(),bad.size(),0xc27,0x123).status != Pixel17HciStatus::Ok);
+        assert(pixel17_decode_hci_complete(bad.data(),bad.size(),0xc27,0x123).status != Pixel17HciStatus::Ok);
     }
     good.push_back(0); good[1]++;
-    assert(pixel17_decode_flush_complete(good.data(),good.size(),0xc27,0x123).status != Pixel17HciStatus::Ok);
+    assert(pixel17_decode_hci_complete(good.data(),good.size(),0xc27,0x123).status != Pixel17HciStatus::Ok);
     auto error = std::vector<uint8_t>{0xe,4,1,0x27,0xc,0xc};
-    assert(pixel17_decode_flush_complete(error.data(),error.size(),0xc27,0x123).status == Pixel17HciStatus::ControllerError);
+    assert(pixel17_decode_hci_complete(error.data(),error.size(),0xc27,0x123).status == Pixel17HciStatus::ControllerError);
     auto write = write_event();
-    assert(pixel17_decode_flush_complete(write.data(),write.size(),0xc28,0x123).status == Pixel17HciStatus::Ok);
+    assert(pixel17_decode_hci_complete(write.data(),write.size(),0xc28,0x123).status == Pixel17HciStatus::Ok);
     auto max=read_event(0x7ff);
-    assert(pixel17_decode_flush_complete(max.data(),max.size(),0xc27,0x123).status == Pixel17HciStatus::Ok);
+    assert(pixel17_decode_hci_complete(max.data(),max.size(),0xc27,0x123).status == Pixel17HciStatus::Ok);
 }
 void hci_tests() {
     Loop loop; auto main = loop.dispatcher(); Radio radio; Pixel17Hci hci(radio.bindings(),main);
+    for(auto policy : {Pixel17AclPriority::LowLatency,Pixel17AclPriority::Streaming}) {
+        Result change;
+        const auto id = hci.set_priority_on_main(owner(),policy,clock_us+1000,completed,&change,result_destroy);
+        assert(id && (radio.command == std::vector<uint8_t>{0,0,6,0,0,0,0,0,0x57,0xfc,3,0x23,1,uint8_t(policy),0}));
+        radio.reply({0x0e,4,1,0x57,0xfc,0}); loop.run();
+        assert(change.result.status == Pixel17HciStatus::Ok && change.result.handle == owner().acl_handle);
+        assert(change.result.serial == id && change.result.opcode == kPixel17AclPriorityOpcode);
+        assert(change.result.priority_completion && change.result.requested_priority == uint8_t(policy));
+    }
+    Result invalid;
+    assert(!hci.set_priority_on_main(owner(),static_cast<Pixel17AclPriority>(0xff),clock_us+1000,completed,&invalid,result_destroy));
+    assert(invalid.life.destroyed == 1 && !invalid.life.called);
+    Result malformed_priority;
+    assert(hci.set_priority_on_main(owner(),Pixel17AclPriority::Streaming,clock_us+1000,completed,&malformed_priority,result_destroy));
+    radio.reply({0x0e,6,1,0x57,0xfc,0x0c,0x23,1}); loop.run();
+    assert(malformed_priority.result.status == Pixel17HciStatus::Malformed && malformed_priority.result.controller_status == 0xff);
+    assert(malformed_priority.result.native_done && !malformed_priority.result.priority_completion);
+    Result rejected;
+    assert(hci.set_priority_on_main(owner(),Pixel17AclPriority::LowLatency,clock_us+1000,completed,&rejected,result_destroy));
+    radio.reply({0x0e,4,1,0x57,0xfc,0x0c}); loop.run();
+    assert(rejected.result.status == Pixel17HciStatus::ControllerError && rejected.result.controller_status == 0x0c);
+    assert(rejected.result.priority_completion && rejected.result.requested_priority == 0xf3);
+    for(bool callback_arrived : {false,true}) {
+        Result timed;
+        const auto id = hci.set_priority_on_main(owner(),Pixel17AclPriority::Streaming,clock_us+20,completed,&timed,result_destroy);
+        assert(id);
+        if(callback_arrived) radio.reply({0x0e,4,1,0x57,0xfc,0});
+        clock_us += 20;
+        hci.poll_on_main();
+        if(!callback_arrived) radio.reply({0x0e,4,1,0x57,0xfc,0});
+        loop.run();
+        assert(timed.result.status == Pixel17HciStatus::Timeout && timed.life.called == 1);
+        assert(timed.result.native_done == callback_arrived && timed.result.priority_completion == callback_arrived &&
+               timed.result.requested_priority == 0xf6);
+        assert(radio.reclaimed.size() == 1 && radio.reclaimed.back().serial == id &&
+               radio.reclaimed.back().status == Pixel17HciStatus::Ok && radio.reclaimed.back().priority_completion &&
+               radio.reclaimed.back().requested_priority == 0xf6 && !hci.outstanding());
+        radio.reclaimed.clear();
+    }
     Result read; const auto serial = hci.read_on_main(owner(),clock_us+1000,completed,&read,result_destroy);
     assert(serial && hci.outstanding() == 1);
     assert((radio.command == std::vector<uint8_t>{0,0,5,0,0,0,0,0,0x27,0xc,2,0x23,1,0,0}));

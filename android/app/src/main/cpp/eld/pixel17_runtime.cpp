@@ -37,18 +37,16 @@
 #include <unistd.h>
 #include <memory>
 #include <time.h>
-#if LIBREPODS_PACKET_PAIR_TRIAL || LIBREPODS_SHORT_MOTION_TRIAL
 #include <sys/system_properties.h>
-#endif
 #if LIBREPODS_SHORT_MOTION_TRIAL
 #include "../fluoride_hooks.h"
 #endif
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
 #include <stdlib.h>
+#endif
 extern "C" {
 #include "xz_private.h"
 }
-#endif
 #endif
 
 namespace eld {
@@ -205,6 +203,15 @@ bool admissible() {
 }
 bool wire_active() { return prepared.load(std::memory_order_acquire); }
 bool quarantined() { return poisoned.load() || !enabled.load(); }
+bool verified_mustang_image(const Image& image) {
+    static constexpr uint8_t expected[32] = {
+        0x5d,0x96,0xa1,0xd6,0xd9,0x13,0x26,0x5d,0x5b,0x91,0x83,0x39,0xac,0xa2,0xf2,0x13,
+        0xe0,0xde,0xbe,0x27,0xff,0x52,0x6d,0xab,0x79,0x90,0xed,0x18,0x48,0x7b,0xe7,0x54};
+    xz_sha256 hash;
+    xz_sha256_reset(&hash);
+    xz_sha256_update(image.data,image.size,&hash);
+    return xz_sha256_validate(expected,&hash);
+}
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
 std::atomic<bool> rtp_installed{false};
 std::atomic<uint64_t> rtp_stamped{0};
@@ -370,13 +377,7 @@ uint8_t rtp_write(uint8_t channel, void* ccb, void* stream, PacketHeader* packet
 }
 bool prepare_rtp(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
     // Only the SDK 37 artifact whose RTP/SCMS/fragment/write path was inspected.
-    static constexpr uint8_t expected[32] = {
-        0x5d,0x96,0xa1,0xd6,0xd9,0x13,0x26,0x5d,0x5b,0x91,0x83,0x39,0xac,0xa2,0xf2,0x13,
-        0xe0,0xde,0xbe,0x27,0xff,0x52,0x6d,0xab,0x79,0x90,0xed,0x18,0x48,0x7b,0xe7,0x54};
-    xz_sha256 hash;
-    xz_sha256_reset(&hash);
-    xz_sha256_update(image.data, image.size, &hash);
-    if (!xz_sha256_validate(expected, &hash)) return false;
+    if (!verified_mustang_image(image)) return false;
     const char* callers[] = {"_Z32bta_av_co_audio_source_data_pathPKhPj", "_Z16bta_av_data_pathP11tBTA_AV_SCBP12tBTA_AV_DATA",
         "_Z22avdt_scb_hdl_write_reqP8AvdtpScbP13tAVDT_SCB_EVT", "_Z20avdt_scb_chk_snd_pktP8AvdtpScbP13tAVDT_SCB_EVT"};
     for (const auto* caller : callers) if (!image.function(caller)) return false;
@@ -495,7 +496,7 @@ bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove) {
     Pixel17PacketBindings packet_bindings{hci.view_size,hci.view_byte,game_packet_send,
         pixel17_game_packet_changed,packets.event_name};
     if(!pixel17_packet_prepare(packet_bindings) || !pixel17_game_host_prepare(host,layout) ||
-       !pixel17_game_runtime_prepare(main,hci,&pixel17_packet_policy(),pixel17_packet_send)) return false;
+       !pixel17_game_runtime_prepare(main,hci,&pixel17_packet_policy(),pixel17_packet_send,false)) return false;
     size_t count=0; const auto* specs=pixel17_game_host_hook_specs(&count);
     if(!specs || !count || count>7) { pixel17_game_runtime_disable(); pixel17_game_host_disable(); return false; }
     ResolvedHook hooks[9]{};
@@ -515,6 +516,25 @@ bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove) {
     // never poisons the working ELD codec or changes its audio route.
     if(!hook_transaction(hooks,count+packet_count,install,remove)) {
         pixel17_game_runtime_disable(); pixel17_game_host_disable(); return false;
+    }
+    // Stock L2CAP hands the three-byte vendor command to BTM. Its callback at
+    // btsnd_hcic_vendor_spec_complete builds {opcode,u16 length,payload*}.
+    // Our lower HCI transmit path bypasses BTM. Other product/stack pairs keep stock scheduling.
+    char device[PROP_VALUE_MAX]{};
+    if(__system_property_get("ro.product.device",device)>0 && !std::strcmp(device,"mustang") &&
+       verified_mustang_image(image) &&
+       image.function("_Z26btsnd_hcic_vendor_spec_cmdthPhPFvP13tBTM_VSC_CMPLE") &&
+       image.function("_Z25btu_hcif_send_cmd_with_cbtPhhN4base12OnceCallbackIFvRKN9bluetooth3hci19CommandCompleteViewEEEE") &&
+       image.function("_ZL31btsnd_hcic_vendor_spec_completePFvP13tBTM_VSC_CMPLEtRKN9bluetooth3hci19CommandCompleteViewE")) {
+        const auto& spec=pixel17_stock_priority_hook_spec();
+        const ResolvedHook hook{image.function(spec.symbol),spec.replacement,spec.original};
+        // On this image L2CAP calls *vendor_slot, and BTM's wrapper tailcalls
+        // *transmit_slot synchronously. A redirected interface loses that order.
+        const auto* vendor_slot=static_cast<void* const*>(image.writable(0xf18700,sizeof(void*)));
+        const auto* transmit_slot=static_cast<decltype(hci.transmit) const*>(image.writable(0xf178d0,sizeof(hci.transmit)));
+        if(vendor_slot && *vendor_slot==hook.target && transmit_slot && *transmit_slot==hci.transmit &&
+           hook_transaction(&hook,1,install,remove) && !pixel17_game_enable_acl_priority())
+            remove(hook.target);
     }
     return true;
 }

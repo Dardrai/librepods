@@ -4,9 +4,9 @@ package me.kavishdevar.librepods.bluetooth
 import android.bluetooth.le.ScanSettings
 import android.os.Build
 
-internal fun nearbyScanSettings(interactive: Boolean, preferredMode: Int): ScanSettings =
+internal fun nearbyScanSettings(mode: Int): ScanSettings =
     ScanSettings.Builder()
-        .setScanMode(if (interactive) ScanSettings.SCAN_MODE_LOW_LATENCY else preferredMode)
+        .setScanMode(mode)
         .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
         .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
         .setReportDelay(0)

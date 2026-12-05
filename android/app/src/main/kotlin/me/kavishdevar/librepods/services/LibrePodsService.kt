@@ -300,7 +300,7 @@ class LibrePodsService: Service() {
             retireWearMediaForOtherRoute()
             companion?.callRouteChanged()
             checkBluetoothVolumeSync()
-            updateConnectionHaptics()
+            updateConnectedAudioOutputs()
             devices.value.values.filterIsInstance<AppleDevice>().forEach { device ->
                 if (hasNativeAudioOutput(device.bluetoothDevice))
                     serviceScope.launch(Dispatchers.IO) { onDeviceConnected(device.bluetoothDevice) }
@@ -310,7 +310,7 @@ class LibrePodsService: Service() {
             retireWearMediaForOtherRoute()
             companion?.callRouteChanged()
             checkBluetoothVolumeSync()
-            updateConnectionHaptics()
+            updateConnectedAudioOutputs()
         }
     }
 
@@ -450,7 +450,7 @@ class LibrePodsService: Service() {
         observeAppSettings()
 
         registerBluetoothReceivers()
-        updateConnectionHaptics(initial = true)
+        updateConnectedAudioOutputs(initial = true)
         getSystemService(AudioManager::class.java).registerAudioDeviceCallback(nativeAudioCallback, bleHandler)
 
         nearbyPairing = NearbyPairingController(this, onInteractionChanged = {
@@ -708,10 +708,10 @@ class LibrePodsService: Service() {
         }
     }
 
-    private fun updateConnectionHaptics(initial: Boolean = false) {
+    private fun updateConnectedAudioOutputs(initial: Boolean = false) {
         if (destroying || !startedWithPermissions) return
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            bleHandler.post { updateConnectionHaptics(initial) }
+            bleHandler.post { updateConnectedAudioOutputs(initial) }
             return
         }
         if (!initial && !runCatching {
@@ -728,6 +728,7 @@ class LibrePodsService: Service() {
             }.map { it.macAddress.value }.toSet()
         }.getOrNull() ?: return
         connectionHaptics.update(outputs, paired)
+        bleScan.onAudioConnectionChanged(outputs.any { output -> paired.any { it.equals(output, ignoreCase = true) } })
     }
 
     private fun hasNativeAudioOutput(device: BluetoothDevice): Boolean = runCatching {
@@ -1108,7 +1109,11 @@ class LibrePodsService: Service() {
                     BluetoothAdapter.ACTION_STATE_CHANGED -> {
                         companion?.bluetoothChanged()
                         if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON) {
-                            if (bleScan.requested) serviceScope.launch { loadDevices(); bleScan.start() }
+                            if (bleScan.requested) serviceScope.launch {
+                                loadDevices()
+                                updateConnectedAudioOutputs()
+                                bleScan.start()
+                            }
                         } else {
                             devices.value.values.filterIsInstance<AppleDevice>().forEach {
                                 bluetoothVolumeSync.forget(it)
@@ -1136,6 +1141,7 @@ class LibrePodsService: Service() {
                             onDeviceDisconnected(address)
                             deviceJobs.remove(address)?.forEach { it.cancel() }
                             _devices.update { it - address }
+                            updateConnectedAudioOutputs()
                             batteryTracker.forget(address)
                             nearbyDeferral.forget(address)
                             islandWindow.clearPairingOpening(address.value)
@@ -1339,7 +1345,7 @@ class LibrePodsService: Service() {
                         val encryption = keys[MagicKeyType.ENC_KEY]?.copyOf()
                         if (irk != null && encryption != null)
                             batteryTracker.replayRecentBattery(device, device.aacp.captureAudioSocket(), irk, encryption)
-                        updateConnectionHaptics()
+                        updateConnectedAudioOutputs()
                         true
                     }
                 }
@@ -1355,7 +1361,7 @@ class LibrePodsService: Service() {
         return serviceScope.launch(Dispatchers.IO) {
             appDataRepository.settings.collect { settings ->
                 if (oldAppSettings.bleReportDelay != settings.bleReportDelay || oldAppSettings.bleScanMode != settings.bleScanMode) {
-                    bleScan.start(updateMode = true)
+                    bleScan.start()
                 }
                 islandWindow.updateSettings(settings)
                 if (oldAppSettings.nightMode != settings.nightMode) nearbyPairing?.refreshTheme()

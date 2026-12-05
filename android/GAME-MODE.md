@@ -13,6 +13,22 @@ to 60 ms. A receiver target, an AVDTP delay report and acoustic end-to-end
 latency are distinct measurements. The app confirms the current route and
 a fresh post-request report before declaring Game Mode active.
 
+On the supported Pixel 10 Pro XL, Game Mode also selects the Bluetooth
+controller's low-latency policy (`0xF3`) for the active AirPods connection.
+Turning Game Mode off during playback restores Android's streaming policy
+(`0xF6`). When playback suspends, Android can put the connection back at
+idle priority (`0x00`). The receiver target is set separately. In a
+same-connection test at 60 ms, AirPods Pro 3 delivered 47.5 fresh head poses
+per second with `0xF3`, compared with 30.8 before the switch and 31.0 after
+restoring `0xF6`.
+
+On Pixel188 the controller confirmed the switch on entry, on exit during
+music, and after pausing and resuming the same 60 ms session. The three
+Game Mode windows measured 48.6, 47.4 and 46.4 fresh poses per second.
+Ordinary playback at the restored 150 ms receiver target measured 99.4
+fresh poses per second. All four windows had continuous audio packet and
+AAC frame numbering.
+
 Restart Bluetooth after installing a build that changes the native hook or
 its tuning. Android can keep the earlier hook loaded in the Bluetooth process
 after an in-place update. On the Pixel 10 Pro XL, Pixel183 initially failed

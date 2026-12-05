@@ -42,6 +42,7 @@ class NearbyScanLifecycleTest {
     private val scanner = mock(BluetoothLeScanner::class.java)
     private val settings = MutableStateFlow(AppSettingsEntity())
     private val callbacks = mutableListOf<ScanCallback>()
+    private val modes = mutableListOf<Int>()
     private val looper = shadowOf(Looper.getMainLooper())
     private val power = shadowOf(service.getSystemService(PowerManager::class.java))
 
@@ -59,7 +60,11 @@ class NearbyScanLifecycleTest {
         field("appDataRepository\$delegate").set(service, lazyOf(repository))
         bleScan().ready = true
         power.setIsInteractive(true)
-        doAnswer { callbacks += it.getArgument<ScanCallback>(2); null }.`when`(scanner)
+        doAnswer {
+            callbacks += it.getArgument<ScanCallback>(2)
+            modes += it.getArgument<ScanSettings>(1).scanMode
+            null
+        }.`when`(scanner)
             .startScan(anyList(), any(ScanSettings::class.java), any(ScanCallback::class.java))
     }
 
@@ -68,20 +73,61 @@ class NearbyScanLifecycleTest {
         (field("serviceScope").get(service) as CoroutineScope).cancel()
     }
 
-    @Test fun rapidLockUnlockKeepsTheHealthyScanAndOnlySettledScreenOffChangesMode() {
+    @Test fun aSettledWakeBoostsOnceAndRapidLockUnlockNeverRearmsTheWindow() {
         start()
         repeat(10) {
             screen(false)
             looper.idleFor(Duration.ofMillis(20))
             screen(true)
         }
-        assertEquals(1, callbacks.size)
-        verify(scanner, never()).stopScan(any(ScanCallback::class.java))
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_BALANCED), modes)
+        start()
+        looper.idleFor(Duration.ofMinutes(1))
+        assertEquals(2, modes.size)
         screen(false)
-        looper.idleFor(Duration.ofSeconds(30))
-        assertEquals(2, callbacks.size)
+        looper.idleFor(Duration.ofSeconds(11))
         screen(true)
-        assertEquals(3, callbacks.size)
+        assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, modes.last())
+        looper.idleFor(Duration.ofSeconds(10))
+        assertEquals(ScanSettings.SCAN_MODE_BALANCED, modes.last())
+    }
+
+    @Test fun connectedAirPodsUseLowPowerAcrossWakeAndReturnToDiscoveryOnDisconnect() {
+        start()
+        bleScan().onAudioConnectionChanged(true)
+        screen(false)
+        screen(true)
+        looper.idleFor(Duration.ofMinutes(1))
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_LOW_POWER), modes)
+        bleScan().onAudioConnectionChanged(false)
+        looper.idleFor(Duration.ofSeconds(10))
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_BALANCED), modes.takeLast(2))
+    }
+
+    @Test fun explicitIdlePreferencesSurviveWakeAndConnectionChanges() {
+        settings.value = settings.value.copy(bleScanMode = ScanSettings.SCAN_MODE_LOW_POWER)
+        start()
+        screen(true)
+        bleScan().onAudioConnectionChanged(true)
+        settings.value = settings.value.copy(bleScanMode = ScanSettings.SCAN_MODE_LOW_LATENCY)
+        start()
+        looper.idleFor(Duration.ofSeconds(31))
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_POWER), modes)
+        bleScan().onAudioConnectionChanged(false)
+        looper.idleFor(Duration.ofSeconds(31))
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_POWER, ScanSettings.SCAN_MODE_LOW_LATENCY), modes)
+    }
+
+    @Test fun repeatedConnectionsCannotSpendTheLastRegistrationOnTemporaryFastDiscovery() {
+        start()
+        repeat(2) {
+            bleScan().onAudioConnectionChanged(true)
+            bleScan().onAudioConnectionChanged(false)
+        }
+        assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_LOW_POWER,
+            ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_LOW_POWER, ScanSettings.SCAN_MODE_BALANCED), modes)
+        looper.idleFor(Duration.ofMinutes(1))
+        assertEquals(5, modes.size)
     }
 
     @Test fun aFullRegistrationWindowKeepsTheHealthyScanUntilItsAllowanceReturns() {
@@ -89,7 +135,7 @@ class NearbyScanLifecycleTest {
         repeat(6) { index ->
             settings.value = settings.value.copy(bleScanMode = if (index % 2 == 0)
                 ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY)
-            start(updateMode = true)
+            start()
         }
         assertEquals(5, callbacks.size)
         verify(scanner, times(4)).stopScan(any(ScanCallback::class.java))
@@ -99,6 +145,7 @@ class NearbyScanLifecycleTest {
     }
 
     @Test fun successfulRecoveryCancelsTheFailedScansOldRetry() {
+        power.setIsInteractive(false)
         start()
         callbacks.single().onScanFailed(ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED)
         looper.idle()
@@ -125,7 +172,7 @@ class NearbyScanLifecycleTest {
             Intent(if (on) Intent.ACTION_SCREEN_ON else Intent.ACTION_SCREEN_OFF))
     }
 
-    private fun start(updateMode: Boolean = false) = bleScan().start(updateMode)
+    private fun start() = bleScan().start()
     private fun bleScan() = field("bleScan").get(service) as BleScanController
     private fun field(name: String) = LibrePodsService::class.java.getDeclaredField(name).apply { isAccessible = true }
 }

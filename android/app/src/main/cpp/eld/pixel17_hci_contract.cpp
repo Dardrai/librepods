@@ -89,7 +89,11 @@ bool pixel17_hci_contract(const SymbolImage& image,Pixel17HciSymbols* out) {
     if(!at(tx,1028,52,{0x79400408,0xaa0003f3,0xf100091f}) ||
        !at(tx,1028,68,{0x79400a69,0xaa0103f6,0xd1000d01,0x910083e8,0xaa0303f4,0xaa0203f5}) ||
        !at(tx,1028,92,{0x8b090269,0xf90013ff,0x79401138,0x91002d20,0x79005bf8}) ||
-       !at(tx,1028,0x144,{0x7131791f}) ||
+       !at(tx,1028,0x140,{0x79405be8,0x7131791f,0x5400022c}) ||
+       // 0xfc57 bypasses the two command-status ranges and the special 0x0c5f case.
+       !at(tx,1028,0x18c,{0x12840189,0x0b090109,0x7102253f,0x54000248}) ||
+       !at(tx,1028,0x1e0,{0x129f7c89,0x0b090109,0x7100513f,0x54000788}) ||
+       !at(tx,1028,0x2dc,{0x71317d1f,0x54fff940}) ||
        !at(tx,1028,0x1d4,{0x71314d1f}) ||
        !at(tx,1028,0x328,{0xa9025b08,0xf9001b14,0xf90027ff,0xa93d5fb8}) ||
        !calls(tx,found.transmit,0x318,found.construct.address) ||
