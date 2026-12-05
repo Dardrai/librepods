@@ -226,7 +226,7 @@ bool Pixel17PacketPolicy::issue(uint16_t mask,uint64_t deadline,void (*send)(uin
     return true;
 }
 bool Pixel17PacketPolicy::begin(const Pixel17HciOwner& owner,uint64_t deadline,uint64_t now,
-                               void (*send)(uint16_t,uint16_t)) {
+                               void (*send)(uint16_t,uint16_t),bool verified_profile) {
     std::unique_lock<std::mutex> lock(mutex_);
     auto* l=link(owner.acl_handle);
     if(!l || !l->known || poisoned_ || physical_ || status_.dirty || status_.pending ||
@@ -236,9 +236,7 @@ bool Pixel17PacketPolicy::begin(const Pixel17HciOwner& owner,uint64_t deadline,u
     status_.known=true; status_.baseline=l->mask; status_.current=l->mask;
     // EDR exclusions have negative polarity: prohibit only 3-DH1/3/5, retaining
     // the controller-confirmed BR/2-Mbit permissions instead of assuming CC18.
-    // The default preserves this exact observed mask; it does not skip
-    // owner/baseline admission or change receiver timing and encoder settings.
-    const auto target=ELD_KEEP_GAME_PACKET_BASELINE ? l->mask : uint16_t(l->mask|0x2204);
+    const auto target=ELD_KEEP_GAME_PACKET_BASELINE || !verified_profile ? l->mask : uint16_t(l->mask|0x2204);
     if(target==l->mask) { status_.ready=true; return true; }
     return issue(target,deadline,send,lock);
 }

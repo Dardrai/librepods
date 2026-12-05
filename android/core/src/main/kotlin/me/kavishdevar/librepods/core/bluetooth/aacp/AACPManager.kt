@@ -64,6 +64,7 @@ import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.BaseCapability
@@ -89,6 +90,9 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+internal fun AppleMetadata.supportsDirectedMotion(shortMotionPublished: Boolean) =
+    shortMotionPublished && model == AirPodsModel.AIRPODS_PRO_3 && publicFirmware == "9B47"
 
 class AACPManager(private val device: AppleDevice,
     private val socketFactory: () -> BluetoothSocket = {
@@ -122,6 +126,7 @@ class AACPManager(private val device: AppleDevice,
     private val listeningModeWriteOrder = AtomicLong()
     private var eqTimeout: Job? = null
     @Volatile var microphonePacketCallback: ((BluetoothSocket, ByteArray) -> Unit)? = null
+    @Volatile var shortMotionPublished: (() -> Boolean)? = null
     @Volatile private var microphoneRequested: BluetoothSocket? = null
     fun isMicrophoneRequested(): Boolean = microphoneRequested != null
 
@@ -216,9 +221,7 @@ class AACPManager(private val device: AppleDevice,
             },
             remoteAllowed = { device.metadata.value.model == AirPodsModel.AIRPODS_3 },
             directedMotionAllowed = {
-                val metadata = device.metadata.value
-                metadata.model == AirPodsModel.AIRPODS_PRO_3 && metadata.publicFirmware == "9B47" &&
-                    Log.isLoggable("LibrePodsMotionRoute", Log.DEBUG)
+                device.metadata.value.supportsDirectedMotion(shortMotionPublished?.invoke() == true)
             },
             motionIntervalUs = device.settings.value.takeIf { it.headTrackingIntervalConfigured }
                 ?.headTrackingInterval?.inWholeMicroseconds?.takeIf { it in 20_000..1_000_000 && it % 1000 == 0L }?.toInt(),

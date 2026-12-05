@@ -46,7 +46,7 @@ class NativeGameModeController(
         val active: Boolean = false, val restoring: Boolean = false,
         val remoteRestorePending: Boolean = false, val issue: Issue = Issue.NONE,
         val hostSupported: Boolean = false, val receiverTargetMs: Int = 0, val receiverReportTenths: Int = 0,
-        val receiverReportSerial: Long = 0, val receiverReportAtMs: Long = 0)
+        val receiverReportSerial: Long = 0, val receiverReportAtMs: Long = 0, val shortMotionPublished: Boolean = false)
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
@@ -425,5 +425,6 @@ private fun NativeGameSnapshot.receipt(server: String?): GameNativeReceipt {
         clockPeer = clockPeer.map { it.toInt() and 255 }, clockInterval = clockInterval,
         observedMs = observedMs, leaseDeadlineMs = leaseDeadlineMs, noControllerMutation = noControllerMutation,
         server = server, lease = leaseOwner, operation = operation, routeValid = routeValid,
-        mediaCid = mediaCid, startedNs = startedNs, clockSettled = clockSettled)
+        mediaCid = mediaCid, startedNs = startedNs, clockSettled = clockSettled,
+        keepFlushBaseline = keepFlushBaseline, shortMotionPublished = shortMotionPublished)
 }

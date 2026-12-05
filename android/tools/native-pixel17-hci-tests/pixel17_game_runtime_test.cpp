@@ -105,7 +105,7 @@ int main(int argc,char** argv) {
     }
     const auto bindings=Pixel17MainBindings{&loop,Loop::construct,Loop::post,Loop::destroy,now,nullptr};
     assert(pixel17_game_runtime_prepare(bindings,radio.bindings(),
-        with_packets?&packet_policy:nullptr,with_packets?send_packet_type:nullptr));
+        with_packets?&packet_policy:nullptr,with_packets?send_packet_type:nullptr,scenario!="packets-unverified-profile"));
     if(priority) assert(pixel17_game_enable_acl_priority());
     assert(!pixel17_game_runtime_prepare(bindings,radio.bindings()));
     const auto submit=[&](Pixel17GameOperation op) {
@@ -272,6 +272,16 @@ int main(int argc,char** argv) {
         const auto serial=submit(Pixel17GameOperation::Prepare); assert(serial); loop.run();
         radio.reply(read_event(0)); loop.run();
         radio.reply(write_event()); loop.run();
+        if(scenario=="packets-unverified-profile") {
+            assert(radio.command[8]==0x27);
+            radio.reply(read_event(0)); loop.run();
+            const auto held=pixel17_game_status();
+            assert(held.holding && held.keep_flush_baseline && held.current_slots==held.baseline_slots);
+            assert(held.packets.current==0xcc18 && packet_commands.empty());
+            assert(pixel17_game_restore(42,serial)); tick();
+            assert(!pixel17_game_status().restore_pending && radio.transmissions==3);
+            return 0;
+        }
         if(scenario=="packets-cancel-send") cancel_packet_send=true;
         radio.reply(read_event(target_slots(0))); loop.run();
         if(scenario=="packets-no-baseline") {

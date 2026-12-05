@@ -53,6 +53,24 @@ class NativeGameSnapshotTest {
         assertFalse(NativeGameSnapshot.parse(legacy)!!.restored)
     }
 
+    @Test fun versionThreeAddsPolicyAndAdvertisementWithoutDroppingPacketDebt() {
+        val raw = snapshot().copyOf(88).apply { this[0] = 3; this[82] = 1 }
+        for (flag in listOf(0L, 1L)) {
+            raw[86] = flag
+            raw[87] = 1L - flag
+            val parsed = NativeGameSnapshot.parse(raw)!!
+            assertEquals(flag == 1L, parsed.keepFlushBaseline)
+            assertEquals(flag == 0L, parsed.shortMotionPublished)
+            assertTrue(parsed.restorePending)
+        }
+        for (index in 86..87) assertNull(NativeGameSnapshot.parse(raw.copyOf().apply { this[index] = 2 }))
+        assertNull(NativeGameSnapshot.parse(raw.copyOf(87)))
+        val old = NativeGameSnapshot.parse(raw.copyOf(86).apply { this[0] = 2 })!!
+        assertNull(old.keepFlushBaseline)
+        assertFalse(old.shortMotionPublished)
+        assertTrue(old.restorePending)
+    }
+
     @Test fun fixedVersionAndBoundsAreRequired() {
         assertNotNull(NativeGameSnapshot.parse(snapshot()))
         assertNull(NativeGameSnapshot.parse(snapshot().copyOf(52)))

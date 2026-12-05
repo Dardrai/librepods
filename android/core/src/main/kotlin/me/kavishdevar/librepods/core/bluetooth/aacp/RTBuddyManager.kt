@@ -58,6 +58,7 @@ internal class RTBuddyManager(
     private var motionNative = false
     private var motionRemote = false
     private var directedMotion = false
+    private var awaitingDirectedCapability = false
     private var motionFifoAck: Job? = null
     private var motionStopping = false
     private var stopRetry = false
@@ -137,6 +138,7 @@ internal class RTBuddyManager(
             if (batch.motionMappingChanged) {
                 sourceTiming?.motionStopped()
                 cancelMotionFifoAck()
+                awaitingDirectedCapability = false
                 // The previous address can now name another sensor; never send it a delayed Stop.
                 motionLive = null
                 motionAppliedIntervalUs = null
@@ -150,14 +152,15 @@ internal class RTBuddyManager(
                 lastHeart = 0
                 if (heartWanted) onHeartRateState(BuddyState.WAITING)
             }
-            if (batch.motionMappingChanged && motionWanted && !suspended) startMotion()
-            if (!batch.motionMappingChanged && motionFifoAck != null && data.hasStartAck() &&
-                data.startAck.serviceValue == motionLive) {
+            if (batch.motionMappingChanged) {
+                startMotion()
+            } else if (motionFifoAck != null && data.hasStartAck() && data.startAck.serviceValue == motionLive) {
                 cancelMotionFifoAck()
                 startMotionInterval(requireNotNull(motionLive))
             }
             if (suspended) continue
-            if (motionWanted && !motionStopping && motionFifoAck == null && batch.motions.isNotEmpty()) {
+            val motionReady = motionWanted && !motionStopping && motionFifoAck == null
+            if (motionReady && batch.motions.isNotEmpty()) {
                 lastMotion = now()
                 timed(MotionSourceTiming.Stage.ACTIVE_CALLBACK) { onMotionState(BuddyState.ACTIVE) }
                 for (motion in batch.motions) {
@@ -185,6 +188,7 @@ internal class RTBuddyManager(
                 if (same) stopMotion()
                 remoteService = packet.device.takeIf { connects }
                 if (!same) {
+                    awaitingDirectedCapability = false
                     motionLive = null
                     motionAppliedIntervalUs = null
                     motionStopping = false
@@ -236,7 +240,15 @@ internal class RTBuddyManager(
         if (closed || !isCurrent()) return false
         val wanted = motionOwners.wanted()
         // Incoming samples must not turn a failed rate restoration into packet-rate retries.
-        if (motionWanted == wanted) return !updateInterval || applyMotionInterval()
+        if (motionWanted == wanted) {
+            if (!updateInterval) return true
+            // The first native capability receipt can arrive after this subscription starts.
+            if (awaitingDirectedCapability && directedMotionAllowed()) {
+                stopMotion()
+                if (motionLive == null) startMotion()
+            }
+            return applyMotionInterval()
+        }
         motionWanted = wanted
         if (wanted) {
             if (motionStopping) stopMotion()
@@ -325,7 +337,9 @@ internal class RTBuddyManager(
         motionLive = service
         motionNative = native
         motionRemote = false
-        directedMotion = native && service == SensorServiceType.DEVMOTION6.number && directedMotionAllowed()
+        val motion6 = native && service == SensorServiceType.DEVMOTION6.number
+        directedMotion = motion6 && directedMotionAllowed()
+        awaitingDirectedCapability = motion6 && !directedMotion
         if (native && !motionCommand(service, 1, report = 4)) {
             failMotionStart()
             return
@@ -364,6 +378,7 @@ internal class RTBuddyManager(
     }
 
     private fun stopMotion(retry: Boolean = false) {
+        awaitingDirectedCapability = false
         cancelMotionFifoAck()
         sourceTiming?.motionStopped()
         remoteRequested = false

@@ -38,7 +38,7 @@ public:
     void command(uint16_t handle, uint16_t mask, bool owned);
     void event(const uint8_t*, size_t);
     bool begin(const Pixel17HciOwner&, uint64_t deadline_us, uint64_t now_us,
-               void (*send)(uint16_t, uint16_t));
+               void (*send)(uint16_t, uint16_t), bool verified_profile);
     Pixel17PacketRestoreResult restore(const Pixel17HciOwner&, uint64_t deadline_us, uint64_t now_us,
                                       void (*send)(uint16_t, uint16_t));
     Pixel17PacketStatus status(uint64_t now_us);

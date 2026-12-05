@@ -12,7 +12,7 @@ enum class Pixel17GamePhase : uint32_t {
     Restoring, VerifyingRestore, Complete, Failed, Quarantined, Holding
 };
 struct Pixel17GameStatus {
-    uint32_t version = 2;
+    uint32_t version = 3;
     Pixel17GamePhase phase = Pixel17GamePhase::Unsupported;
     Pixel17GameOperation operation = Pixel17GameOperation::Read;
     uint64_t serial = 0, lease_owner = 0;
@@ -25,6 +25,7 @@ struct Pixel17GameStatus {
     uint8_t controller_status = 0xff;
     bool supported = false, busy = false, baseline_known = false;
     bool current_known = false, restore_pending = false, cancelled = false;
+    bool keep_flush_baseline = true;
     // A verified96 hold is distinct from an in-flight HCI operation. Only an
     // authenticated heartbeat for this exact lease+serial renews the3s grace.
     bool holding = false, clock_pending = false;
@@ -38,7 +39,7 @@ struct Pixel17GameStatus {
 bool pixel17_game_runtime_prepare(Pixel17MainBindings main, Pixel17HciBindings hci,
                                  Pixel17PacketPolicy* packets = nullptr,
                                  void (*send_packets)(uint16_t,uint16_t) = nullptr,
-                                 bool use_acl_priority = false);
+                                 bool verified_profile = false);
 bool pixel17_game_enable_acl_priority();
 bool pixel17_game_refresh();
 // Returns a new monotonic native serial, or0 on refusal. Querying status never

@@ -1,6 +1,8 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import com.google.protobuf.ByteString
+import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.RTBuddyPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorDataWX
@@ -21,6 +23,14 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
 class MotionIntervalOwnersTest {
+    @Test fun directedMotionRequiresPublishedHostCapabilityAndMatchingEarbuds() {
+        val pro3 = AppleMetadata(model = AirPodsModel.AIRPODS_PRO_3, version1 = "9B47")
+        assertTrue(pro3.supportsDirectedMotion(true))
+        assertFalse(pro3.supportsDirectedMotion(false))
+        assertFalse(pro3.copy(model = AirPodsModel.AIRPODS_3).supportsDirectedMotion(true))
+        assertFalse(pro3.copy(version1 = "9A348").supportsDirectedMotion(true))
+    }
+
     @Test fun directedMotionStartsAfterTheBaseServiceAcknowledgesFifo() {
         Fixture(directedMotion = true).use { fixture ->
             val owner = Any()
@@ -47,6 +57,22 @@ class MotionIntervalOwnersTest {
         }
     }
 
+    @Test fun aRunningSubscriptionAdoptsThePublishedCapabilityOnce() {
+        Fixture(announceMotion = false).use { fixture ->
+            fixture.manager.feed(announcement(3, 16))
+            val owner = Any()
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner, 10.milliseconds))
+            fixture.directedMotion = true
+            assertTrue(fixture.manager.reconcileHeadTracking())
+            fixture.manager.feed(startAck(16))
+            assertTrue(fixture.manager.reconcileHeadTracking())
+            assertEquals(listOf(4 to 1, 1 to 10_000, 4 to 10, 1 to 0, 4 to 1, 1 to 10_000), fixture.commands())
+            assertEquals(listOf(16, 16, 16, 16, 0x50, 0x50),
+                fixture.writes.map { settingsEnvelope(it).serviceSettings.serviceValue })
+            assertTrue(fixture.owners.wanted())
+        }
+    }
+
     @Test fun missingDirectedFifoAcknowledgementUsesOrdinaryMotionOnce() {
         Fixture(directedMotion = true).use { fixture ->
             val fallback = CountDownLatch(1)
@@ -54,6 +80,7 @@ class MotionIntervalOwnersTest {
             assertTrue(fixture.manager.setHeadTrackingEnabled(true))
             assertTrue(fallback.await(5, TimeUnit.SECONDS))
             fixture.manager.feed(startAck(16))
+            assertTrue(fixture.manager.reconcileHeadTracking())
             assertEquals(listOf(4 to 1, 4 to 1, 1 to 20_000), fixture.commands())
             assertEquals(listOf(2 to 0x50, 0 to 0x10, 0 to 0x10), fixture.writes.map(::settingsEnvelope)
                 .map { it.logType to it.serviceSettings.serviceValue })
@@ -405,7 +432,7 @@ class MotionIntervalOwnersTest {
         val owners: MotionOwners = MotionOwners(),
         baselineUs: Int? = null,
         announceMotion: Boolean = true,
-        directedMotion: Boolean = false,
+        @Volatile var directedMotion: Boolean = false,
     ) : AutoCloseable {
         val writes = CopyOnWriteArrayList<AACPPacket>()
         val motionStates = CopyOnWriteArrayList<BuddyState>()

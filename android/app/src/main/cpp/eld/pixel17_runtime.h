@@ -9,4 +9,5 @@ void pixel17_runtime_set_enabled(bool enabled);
 void pixel17_runtime_initial_slot_free(bool free);
 void pixel17_runtime_quarantine(const char* reason);
 bool pixel17_runtime_registered();
+bool pixel17_short_motion_published();
 }

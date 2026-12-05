@@ -16,12 +16,12 @@ internal data class GameNativeReceipt(
     val noControllerMutation: Boolean = false,
     val server: String? = null, val lease: Long = 0, val operation: Int = 0,
     val routeValid: Boolean = false, val mediaCid: Int = 0, val startedNs: Long = 0,
-    val clockSettled: Boolean = false,
+    val clockSettled: Boolean = false, val keepFlushBaseline: Boolean? = null, val shortMotionPublished: Boolean = false,
 ) {
     val restored get() = !busy && !holding && !restorePending && !clockPending && clockInterval == 10 &&
         baselineKnown && currentKnown && baseline == current
-    fun hasExpectedFlush(keepBaseline: Boolean) = currentKnown &&
-        if (keepBaseline) baselineKnown && current == baseline else current == 96
+    fun hasExpectedFlush(legacyKeepBaseline: Boolean) = currentKnown &&
+        if (keepFlushBaseline ?: legacyKeepBaseline) baselineKnown && current == baseline else current == 96
     val nativeIdle get() = !busy && !holding && !restorePending && !clockPending && clockSettled
     fun sameReceiverRoute(other: GameNativeReceipt) = server == other.server && host.peer == other.host.peer &&
         host.mediaGeneration == other.host.mediaGeneration && encoderGeneration == other.encoderGeneration &&
@@ -171,6 +171,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
             ports.nowMs() - it.observedAfterMs in 0..NativeGameModePolicy.REPORT_WINDOW_MS } == true,
         remoteRestorePending = remoteRestorePending,
         issue = if (waiting) NativeGameModeController.Issue.WAITING_FOR_AUDIO else issue, hostSupported = hostSupported,
+        shortMotionPublished = available && lastControl != null && value?.shortMotionPublished == true,
         receiverTargetMs = gameTargetMs, receiverReportTenths = value?.host?.delayTenths ?: 0,
         receiverReportSerial = value?.host?.delaySerial ?: 0, receiverReportAtMs = value?.host?.delayReceivedMs ?: 0)
     }

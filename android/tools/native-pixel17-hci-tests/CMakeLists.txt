@@ -68,7 +68,7 @@ foreach(profile pixel17_game_runtime_test pixel17_game_baseline_runtime_test)
 endforeach()
 foreach(profile pixel17_game_runtime_test pixel17_game_baseline_runtime_test)
     string(REPLACE "_runtime_test" "" test_prefix "${profile}")
-    foreach(scenario read baseline0 baseline320 pause-restore wrong-cid new-media cancel-at-write allocation expired-dispatch expired-tick restore-allocation watchdog-start late-target late-restore
+    foreach(scenario packets-unverified-profile read baseline0 baseline320 pause-restore wrong-cid new-media cancel-at-write allocation expired-dispatch expired-tick restore-allocation watchdog-start late-target late-restore
         packets-normal packets-no-baseline packets-no-change packets-timeout packets-status-error packets-mismatch packets-owner packets-expiry packets-late-restore packets-cancel-send packets-clock-conflict
         packets-foreign-settled packets-foreign-defer packets-foreign-rejected packets-foreign-disconnect packets-foreign-disconnect-before-status packets-foreign-timeout packets-foreign-refresh-expiry packets-foreign-owner
         hold0 hold320 hold96 hold96-expiry hold96-restore-inflight hold-graceful-refresh hold-expiry hold-binder hold-stalled hold-query-no-renew clock-cancel-pending clock-invalidated-begin clock-cancel-inflight

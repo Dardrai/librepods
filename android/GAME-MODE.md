@@ -15,6 +15,13 @@ a fresh post-request report before declaring Game Mode active.
 
 On the supported Pixel 10 Pro XL, Game Mode also selects the Bluetooth
 controller's low-latency policy (`0xF3`) for the active AirPods connection.
+From Pixel189 the GitHub build uses the settings tested on Pixel188. The
+sender uses one AAC-ELD frame per packet. Game Mode sets a 96-slot (60 ms)
+controller flush timeout and excludes 3 Mbit/s EDR packets. On exit it
+restores the packet permissions and flush timeout captured on that connection.
+When the Pixel advertises Apple Device ID, AirPods Pro 3 running 9B47 can
+use short reports for head tracking. The default requested interval is 20 ms.
+
 Turning Game Mode off during playback restores Android's streaming policy
 (`0xF6`). When playback suspends, Android can put the connection back at
 idle priority (`0x00`). The receiver target is set separately. In a
@@ -98,10 +105,10 @@ it before sending the receiver target. Pixel99 corrects that packaging mismatch:
 that preview built the app with `-PprivateGameKeepFlushBaseline=true` alongside
 the native library built with `ELD_KEEP_GAME_FLUSH_BASELINE=ON`; its local
 packager checked both values before replacing the library. The November 6
-protocol merge promotes baseline preservation to ordinary Debug and Release builds: both the
-app policy and native backend retain the captured timeout. The historical build
-field name remains for compatibility. Do not bypass hold verification to mask
-an app/backend mismatch.
+protocol merge made baseline preservation the default for Debug and Release
+at the time. Pixel189 uses the tested 96-slot timeout on the supported stack.
+The historical build field name remains for compatibility. Do not bypass
+hold verification to mask an app/backend mismatch.
 
 Normal APK builds now compile the full AAC-ELD/PCM32 backend from source in both
 variants, with the native build optimized as Release. CI verifies the packaged
@@ -355,8 +362,8 @@ faults. Local evidence is `outputs/codec-quality-followup-20261026/game-accepted
 
 This APK used `privateGameKeepFlushBaseline=true`, retaining the captured 0-slot
 controller baseline. At that checkpoint the normal source default was 96 slots;
-the private result did not validate that default. The later November 6 change
-above preserves the captured baseline in normal builds. Five-second user actions
+the private result did not validate that default. The later November 6 builds
+preserved the captured baseline. Five-second user actions
 are not measured transition times, and neither the drift budget nor the final
 receipt measures acoustic latency.
 
@@ -633,12 +640,11 @@ startup without establishing what happened in a live hitch.
 The AVDTP DelayReport also depends on the prior packet's AU count and
 the age of the receiver's timing record.
 
-The private 25 ms comparison can be built with
-`-PpixelGameRobustPackets=true`. This enables the existing Mac-style packet
-policy that excludes the 3 Mbit/s EDR packet types while preserving other
-permissions on the selected link. The existing controller readback and
-restoration still apply. The test keeps AAC-ELD bitrate, frame size and the
-controller flush timeout fixed.
+The private 25 ms comparison used `-PpixelGameRobustPackets=true`. It
+excluded the 3 Mbit/s EDR packet types while preserving other permissions
+on the selected link. The test kept AAC-ELD bitrate, frame size and the
+controller flush timeout fixed. Pixel189 applies that packet policy by
+default during Game Mode on the supported controller.
 
 The Pixel accepted a change to packet mask `EE1C` and entered 25 ms Game Mode
 with 48 kHz, 256 kbps AAC-ELD. The listener reported clean playback and
@@ -660,7 +666,7 @@ fresh timing report for the new write. A saved 35 ms selection survived app
 replacement. Selecting 25 ms while off caused no new receiver report, and
 turning Game Mode on then applied the saved selection.
 
-The private `-PpixelGameMacFlush=true` comparison enables the same 60 ms
+The private `-PpixelGameMacFlush=true` comparison enabled the same 60 ms
 controller flush timeout used by the recorded Mac Game Mode transition.
 The app and native backend use the same build selection and verify the
 written timeout before enabling Game Mode. On exit they restore the actual

@@ -47,6 +47,7 @@ struct Runtime {
     ClockBegin waiting_clock{};
     uint32_t clock_attempts = 0;
     bool late_reclaimed = false, late_verification_attempted = false;
+    bool verified_profile=false;
     bool use_acl_priority=false, priority_dirty=false, priority_restore_attempted=false;
     uint64_t acl_epoch=0, priority_wait_serial=0, priority_order=0;
     bool priority_prepared=false;
@@ -141,7 +142,7 @@ struct Runtime {
             status.packets.pending=true; status.packets.dirty=true; status.restore_pending=true;
             deadline=std::min(status.deadline_ns/1000,clock.now(clock.clock_context)+1000000);
         }
-        if(!owner_current(this,owner) || !packets->begin(owner,deadline,clock.now(clock.clock_context),send_packets)) {
+        if(!owner_current(this,owner) || !packets->begin(owner,deadline,clock.now(clock.clock_context),send_packets,verified_profile)) {
             { std::lock_guard<std::mutex> lock(mutex);
               packet_entering=false; if(status.error==Pixel17HciStatus::Ok) status.error=Pixel17HciStatus::StaleOwner; }
             restore(); return;
@@ -150,9 +151,7 @@ struct Runtime {
     }
     bool target_slots(const Pixel17HciOwner& owner,uint16_t* slots) const {
         if(!baseline.restore_value(owner,slots)) return false;
-#if !ELD_KEEP_GAME_FLUSH_BASELINE
-        *slots=96;
-#endif
+        if (!status.keep_flush_baseline) *slots=96;
         return true;
     }
     uint64_t now_ns() const {
@@ -762,15 +761,17 @@ Runtime* runtime=nullptr;
 Runtime* get() { std::lock_guard<std::mutex> lock(setup_mutex); return runtime; }
 }
 bool pixel17_game_runtime_prepare(Pixel17MainBindings main,Pixel17HciBindings hci,
-                                 Pixel17PacketPolicy* packets,void (*send_packets)(uint16_t,uint16_t),bool use_acl_priority) {
+                                 Pixel17PacketPolicy* packets,void (*send_packets)(uint16_t,uint16_t),bool verified_profile) {
     std::lock_guard<std::mutex> lock(setup_mutex);
     if(runtime || !main.now || !main.main_thread || !main.construct || !main.post ||
        !main.destroy_callback || !hci.transmit || !hci.allocate || !hci.release ||
-       !hci.view_size || !hci.view_byte || !hci.now || (bool(packets)!=bool(send_packets)) || (use_acl_priority && !packets)) return false;
+       !hci.view_size || !hci.view_byte || !hci.now || (bool(packets)!=bool(send_packets))) return false;
     try {
         auto candidate=std::make_unique<Runtime>();
         candidate->clock=main; candidate->main=std::make_shared<Pixel17MainDispatcher>(main);
-        candidate->use_acl_priority=use_acl_priority; candidate->packets=packets; candidate->send_packets=send_packets;
+        candidate->verified_profile=verified_profile;
+        candidate->status.keep_flush_baseline=ELD_KEEP_GAME_FLUSH_BASELINE || !verified_profile;
+        candidate->packets=packets; candidate->send_packets=send_packets;
         hci.is_main=Runtime::on_main; hci.owner_current=Runtime::owner_current;
         hci.owner_context=candidate.get();
         hci.reclaimed=Runtime::reclaimed;
@@ -816,7 +817,8 @@ uint64_t pixel17_game_submit(Pixel17GameOperation operation,uint64_t lease,
            r->status.clock_pending || r->clock_starting ||
            r->hci->outstanding() || r->next==UINT64_MAX) return 0;
         serial=++r->next;
-        r->status={}; r->status.supported=true; r->status.busy=true;
+        r->status={}; r->status.keep_flush_baseline=ELD_KEEP_GAME_FLUSH_BASELINE || !r->verified_profile;
+        r->status.supported=true; r->status.busy=true;
         r->status.phase=Pixel17GamePhase::Reading; r->status.operation=operation;
         r->status.serial=serial; r->status.lease_owner=lease; r->status.owner=expected;
         r->status.deadline_ns=deadline; r->status.host=host;

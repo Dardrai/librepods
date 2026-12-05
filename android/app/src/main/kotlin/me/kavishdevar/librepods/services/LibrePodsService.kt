@@ -804,7 +804,10 @@ class LibrePodsService: Service() {
                     microphoneOwners.isNotEmpty() || settingsRefresher.anyActive() || bleCaptureBlocked ||
                     handoffHost.operationActive(address) || device.settingsOperationPending ||
                     device.state.value.hearingModes.pending != null || device.state.value.accommodationsRequest.pending
-            }.also { gameControllers[address] = it }
+            }.also { controller ->
+                gameControllers[address] = controller
+                device.aacp.shortMotionPublished = { controller.state.value.shortMotionPublished }
+            }
         else null
         if (nativeSpatialVersion) {
             headTrackingControllers[address] = me.kavishdevar.librepods.audio.NativeHeadTrackingController(
@@ -963,7 +966,10 @@ class LibrePodsService: Service() {
         }
         microphoneStarts.remove(address)?.cancel()
         gameControllers.remove(address)?.close()
-        audioDevices.remove(address)?.recordingHandler = null
+        audioDevices.remove(address)?.apply {
+            aacp.shortMotionPublished = null
+            recordingHandler = null
+        }
         sensorSuspensions.remove(address)?.close()
         audioJobs.remove(address)?.cancel()
         audioControllers.remove(address)?.let { it.onDisconnected(); it.close() }

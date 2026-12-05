@@ -120,8 +120,10 @@ Native AAC-ELD/PCM32 and Game Mode are experimental on supported rooted Pixel
 Bluetooth builds. AAC-ELD requires the [Xposed hook and codec opt-in](AAC-ELD-XPOSED.md).
 To use Game Mode, connect the AirPods directly, start media playback, and open
 **AirPods settings → Audio → Game Mode**. The **Receiver target** is a buffer
-request. The supported range is 15–60 ms, with 60 ms as the default in this
-checkout. See [target validation and recovery](GAME-MODE.md).
+request. The supported range is 15–60 ms, with 60 ms as the default. The
+GitHub build uses the tested Game Mode settings on the supported Pixel 10
+Pro XL Bluetooth stack. AirPods Pro 3 running 9B47 can use short motion
+reports when head tracking is enabled. See [target validation and recovery](GAME-MODE.md).
 
 After installing an APK that changes the native Bluetooth hook or its tuning,
 restart Bluetooth and reconnect the AirPods. Android can keep the earlier hook

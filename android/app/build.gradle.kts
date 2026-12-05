@@ -3,7 +3,9 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
 
 val gamePacketPairTrial = providers.gradleProperty("pixelGamePacketPairTrial").orNull == "true"
-val shortMotionTrial = providers.gradleProperty("pixelShortMotionTrial").orNull == "true"
+val rtpTrial = providers.gradleProperty("pixelRtpTrial").orNull == "true"
+val shortMotion = providers.gradleProperty("pixelShortMotionTrial").orNull?.toBooleanStrict()
+    ?: (!gamePacketPairTrial && !rtpTrial)
 val releaseVersionName = rootProject.extra["appVersionName"] as String
 val appVersionName = when {
     gamePacketPairTrial -> releaseVersionName.substringBeforeLast("-pixel") + "-pixel179"
@@ -15,15 +17,14 @@ val appVersionCode = when {
 }
 val gameReceiverTargetMs = providers.gradleProperty("pixelGameReceiverTargetMs").orElse("60").get().toInt()
 require(gameReceiverTargetMs in 15..60) { "Game Mode receiver target must be 15–60 ms" }
-val keepGameFlushBaseline = providers.gradleProperty("pixelGameMacFlush").orNull != "true"
-val robustGamePackets = providers.gradleProperty("pixelGameRobustPackets").orNull == "true"
-val rtpTrial = providers.gradleProperty("pixelRtpTrial").orNull == "true"
-val adjustableShortMotionTarget = providers.gradleProperty("pixelAdjustableShortMotionTarget").orNull == "true"
-val lockGameTarget = gamePacketPairTrial || (shortMotionTrial && !adjustableShortMotionTarget)
-require(!(gamePacketPairTrial || shortMotionTrial) || gameReceiverTargetMs == 60 && !keepGameFlushBaseline && robustGamePackets && !rtpTrial) {
-    "The motion trials require the 60 ms receiver target, Mac flush and packet settings, and ordinary RTP"
+val keepGameFlushBaseline = !providers.gradleProperty("pixelGameMacFlush").orElse("true").get().toBooleanStrict()
+val robustGamePackets = providers.gradleProperty("pixelGameRobustPackets").orElse("true").get().toBooleanStrict()
+val adjustableShortMotionTarget = providers.gradleProperty("pixelAdjustableShortMotionTarget").orElse("true").get().toBooleanStrict()
+val lockGameTarget = gamePacketPairTrial || (shortMotion && !adjustableShortMotionTarget)
+require(!lockGameTarget || gameReceiverTargetMs == 60 && !keepGameFlushBaseline && robustGamePackets && !rtpTrial) {
+    "The fixed-target trials require the 60 ms receiver target, Mac flush and packet settings, and ordinary RTP"
 }
-require(!(gamePacketPairTrial && shortMotionTrial)) { "The short-motion trial requires single-AU packets" }
+require(!shortMotion || (!gamePacketPairTrial && !rtpTrial)) { "Short motion requires ordinary single-AU RTP" }
 
 plugins {
     alias(libs.plugins.android.application)
@@ -123,7 +124,7 @@ android {
                     "-DLIBREPODS_NATIVE_TRACE=OFF",
                     "-DLIBREPODS_RTP_TRIAL=" + if (rtpTrial) "ON" else "OFF",
                     "-DLIBREPODS_PACKET_PAIR_TRIAL=" + if (gamePacketPairTrial) "ON" else "OFF",
-                    "-DLIBREPODS_SHORT_MOTION_TRIAL=" + if (shortMotionTrial) "ON" else "OFF",
+                    "-DLIBREPODS_SHORT_MOTION_TRIAL=" + if (shortMotion) "ON" else "OFF",
                     "-DLIBREPODS_ELD_ASSETS_DIR=${layout.projectDirectory.dir(".cxx/eld-assets").asFile.invariantSeparatorsPath}"
                 )
             }

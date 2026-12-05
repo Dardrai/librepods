@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.utils
 
-/** Version2 appends controller packet policy; version1 remains readable for installed backends. */
+/** Version 2 added packet readback. Version 3 reports the active flush policy and short-motion advertisement. */
 internal class NativeGameSnapshot private constructor(private val values: LongArray) {
     val supported get() = values[1] == 1L
     val busy get() = values[2] == 1L
@@ -61,13 +61,15 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val clockRequestedInterval get() = values[71].toInt()
     val clockInterval get() = values[72].toInt()
     val clockDriftMs get() = values[73].toInt()
-    val packetBaselineKnown get() = values.size == 86 && values[79] == 1L
-    val packetBaseline get() = if (values.size == 86) values[80].toInt() else 0
-    val packetCurrent get() = if (values.size == 86) values[81].toInt() else 0
-    val packetPending get() = values.size == 86 && values[82] == 1L
-    val packetRestorePending get() = values.size == 86 && values[83] == 1L
+    val keepFlushBaseline get() = values.getOrNull(86)?.let { it == 1L }
+    val shortMotionPublished get() = values.getOrNull(87) == 1L
+    val packetBaselineKnown get() = values.size >= 86 && values[79] == 1L
+    val packetBaseline get() = if (values.size >= 86) values[80].toInt() else 0
+    val packetCurrent get() = if (values.size >= 86) values[81].toInt() else 0
+    val packetPending get() = values.size >= 86 && values[82] == 1L
+    val packetRestorePending get() = values.size >= 86 && values[83] == 1L
     // Native ACL retirement clears debt but retains mask history; it does not verify a baseline write.
-    private val packetOwnerRetired get() = values.size == 86 && values[85] == 3L && values[84] == 0L &&
+    private val packetOwnerRetired get() = values.size >= 86 && values[85] == 3L && values[84] == 0L &&
         !packetPending && !packetRestorePending
     /** Flush readback is confirmed and packet cleanup is resolved, including a retired packet ACL. */
     val restored get() = !holding && !busy && !restorePending && !clockPending && clockInterval == 10 && baselineKnown && currentKnown &&
@@ -111,10 +113,20 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
         "globalClockPhase=${values[43]} globalClockSerial=${values[44]} globalClockInterval=${values[45]}"
 
     companion object {
+        private fun validPacketPolicy(input: LongArray) =
+            listOf(79, 82, 83, 84).all { input[it] in 0L..1L } &&
+                (80..81).all { input[it] in 0L..65535L } && input[85] in 0L..7L
+
         fun parse(input: LongArray): NativeGameSnapshot? {
-            if (!((input.size == 79 && input[0] == 1L) || (input.size == 86 && input[0] == 2L)) || input[61] != 1L) return null
-            if (input.size == 86 && (listOf(79, 82, 83, 84).any { input[it] !in 0L..1L } ||
-                    input[80] !in 0L..65535L || input[81] !in 0L..65535L || input[85] !in 0L..7L)) return null
+            val size = when (input.firstOrNull()) {
+                1L -> 79
+                2L -> 86
+                3L -> 88
+                else -> return null
+            }
+            if (input.size != size || input[61] != 1L) return null
+            if (size >= 86 && !validPacketPolicy(input)) return null
+            if (size == 88 && (input[86] !in 0L..1L || input[87] !in 0L..1L)) return null
             if (input.indices.any { it != 47 && it != 76 && input[it] < 0 }) return null
             if (listOf(1, 2, 9, 11, 13, 14, 56, 57).any { input[it] !in 0L..1L } ||
                 input[3] !in 0L..11L || input[4] !in 1L..3L || input[7] !in 0L..7L ||

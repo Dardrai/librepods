@@ -28,8 +28,9 @@ SPATIAL_JNI = tuple(b"Java_me_kavishdevar_librepods_shizuku_SpatialNativeClient_
                     for method in (b"nativeRequest", b"nativeRelease", b"nativeSnapshot"))
 NATIVE_OPTIONS = {"CMAKE_BUILD_TYPE": "Release", "ANDROID_ABI": "arm64-v8a",
                   "LIBREPODS_PRIVATE_OWNED_FDK": "ON", "LIBREPODS_PRIVATE_WIDE_PCM": "ON",
-                  "LIBREPODS_NATIVE_TRACE": "OFF", "ELD_KEEP_GAME_FLUSH_BASELINE": "ON",
-                  "ELD_KEEP_GAME_PACKET_BASELINE": "ON"}
+                  "LIBREPODS_NATIVE_TRACE": "OFF", "ELD_KEEP_GAME_FLUSH_BASELINE": "OFF",
+                  "ELD_KEEP_GAME_PACKET_BASELINE": "OFF", "LIBREPODS_SHORT_MOTION_TRIAL": "ON",
+                  "LIBREPODS_PACKET_PAIR_TRIAL": "OFF", "LIBREPODS_RTP_TRIAL": "OFF"}
 
 
 def require(condition, message):
@@ -148,6 +149,13 @@ def validate_options(values):
         require(values.get(name) == expected, "Native build option mismatch: " + name)
 
 
+def validate_game_config(source):
+    fields = dict(re.findall(r"public static final (?:int|boolean) (\w+) = (\d+|true|false);", source))
+    for name, expected in (("GAME_RECEIVER_TARGET_MS", "60"), ("GAME_RECEIVER_TARGET_LOCKED", "false"),
+                           ("PRIVATE_GAME_KEEP_FLUSH_BASELINE", "false")):
+        require(fields.get(name) == expected, "Game Mode app build option mismatch: " + name)
+
+
 def source_tree(path):
     result = {}
     require(path.is_dir() and not path.is_symlink(), "Invalid encoder source directory")
@@ -220,10 +228,12 @@ def compile_contract(cache_path, source):
             require(re.fullmatch(r'\\*"' + FDK_REVISION + r'\\*"', definitions.get("ELD_OWNED_FDK_REVISION") or ""),
                     "Encoder revision does not match its source pin")
         if name == "fluoride_hooks.cpp":
-            for define in ("ELD_KEEP_GAME_FLUSH_BASELINE=1", "ELD_KEEP_GAME_PACKET_BASELINE=1", "ELD_PRIVATE_OWNED_FDK=1",
-                           "ELD_PRIVATE_WIDE_PCM=1", "LIBREPODS_NATIVE_TRACE=0"):
+            for define in ("ELD_KEEP_GAME_FLUSH_BASELINE=0", "ELD_KEEP_GAME_PACKET_BASELINE=0",
+                           "LIBREPODS_SHORT_MOTION_TRIAL=1", "LIBREPODS_PACKET_PAIR_TRIAL=0",
+                           "ELD_PRIVATE_OWNED_FDK=1", "ELD_PRIVATE_WIDE_PCM=1", "LIBREPODS_NATIVE_TRACE=0"):
                 key, value = define.split("=", 1)
                 require(definitions.get(key) == value, "Native compilation contract mismatch: " + define)
+            require(definitions.get("LIBREPODS_RTP_TRIAL") in (None, "0"), "RTP trial enabled in the release build")
         found[name] = optimizations[-1]
     require(found.keys() == expected.keys(), "Cannot verify all encoder compilation units")
     return found
@@ -412,6 +422,8 @@ def main():
     results = []
     notices_dir = ROOT / "android/app/build/generated/eld-assets/aac-eld"
     for variant in ("debug", "release"):
+        config = ROOT / "android/app/build/generated/source/buildConfig" / variant / "me/kavishdevar/librepods/BuildConfig.java"
+        validate_game_config(config.read_text())
         apks = list((ROOT / "android/app/build/outputs/apk" / variant).glob("*.apk"))
         require(len(apks) == 1, "Expected exactly one " + variant + " APK")
         results.append(verify(apks[0], notices_dir, version + ("-debug" if variant == "debug" else ""),

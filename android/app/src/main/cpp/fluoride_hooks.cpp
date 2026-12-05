@@ -34,6 +34,7 @@
 #include "eld/runtime.h"
 #include "eld/encoder_interface.h"
 #include "eld/pixel17_game_runtime.h"
+#include "eld/pixel17_runtime.h"
 #include <time.h>
 
 static std::atomic<bool> enableSdpHook(false);
@@ -232,13 +233,13 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderPeer(JNIEnv* env, 
 }
 
 namespace {
-// Version2 appends packet-policy readback to the existing scalar snapshot.
+// Version 3 appends the effective flush policy and local short-motion advertisement.
 jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
     const auto s = eld::pixel17_game_status();
     const auto c = eld::encoder_clock_status();
     const auto& h = s.host;
-    jlong values[86] = {
-        2, s.supported, s.busy, static_cast<jlong>(s.phase), static_cast<jlong>(s.operation),
+    jlong values[] = {
+        s.version, s.supported, s.busy, static_cast<jlong>(s.phase), static_cast<jlong>(s.operation),
         static_cast<jlong>(s.serial), static_cast<jlong>(s.lease_owner), static_cast<jlong>(s.error),
         static_cast<jlong>(s.deadline_ns), s.baseline_known, s.baseline_slots,
         s.current_known, s.current_slots, s.restore_pending, s.cancelled,
@@ -264,13 +265,16 @@ jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
         static_cast<jlong>(s.clock.actual_frames), static_cast<jlong>(s.clock.nominal_frames),
         s.clock.signed_progress_frames, static_cast<jlong>(s.clock.started_us), static_cast<jlong>(s.clock.deadline_us),
         s.packets.known,s.packets.baseline,s.packets.current,s.packets.pending,s.packets.dirty,
-        s.packets.ready,static_cast<jlong>(s.packets.error)
+        s.packets.ready,static_cast<jlong>(s.packets.error),
+        s.keep_flush_baseline,eld::pixel17_short_motion_published()
     };
     for (size_t i = 0; i < 6; ++i) {
         values[18+i] = s.owner.peer[i]; values[36+i] = h.peer[i]; values[65+i] = s.clock.peer[i];
     }
-    auto out = env->NewLongArray(86);
-    if (out) env->SetLongArrayRegion(out, 0, 86, values);
+    constexpr jsize count = sizeof(values)/sizeof(*values);
+    static_assert(count == 88);
+    auto out = env->NewLongArray(count);
+    if (out) env->SetLongArrayRegion(out, 0, count, values);
     return out;
 }
 bool game_owner(JNIEnv* env,jbyteArray peer,jlong media,jlong encoder,jint acl,eld::Pixel17HciOwner* out) {

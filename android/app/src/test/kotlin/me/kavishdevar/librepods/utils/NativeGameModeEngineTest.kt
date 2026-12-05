@@ -6,6 +6,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeGameModeEngineTest {
+    @Test fun effectiveNativeFlushPolicyOverridesTheLegacyBuildDefault() {
+        val receipt = Fixture().value.copy(baselineKnown = true, baseline = 320, currentKnown = true, current = 96)
+        assertTrue(receipt.copy(keepFlushBaseline = false).hasExpectedFlush(true))
+        assertFalse(receipt.copy(keepFlushBaseline = true).hasExpectedFlush(false))
+        assertTrue(receipt.copy(current = 320, keepFlushBaseline = true).hasExpectedFlush(false))
+        assertFalse(receipt.copy(current = 320, keepFlushBaseline = false).hasExpectedFlush(true))
+        assertFalse(receipt.hasExpectedFlush(true))
+        assertTrue(receipt.hasExpectedFlush(false))
+    }
+
+    @Test fun shortMotionCapabilityFollowsTheConnectedControlSessionWithGameModeOff() = runBlocking {
+        val f = Fixture()
+        f.value = f.value.copy(shortMotionPublished = true)
+        assertTrue(f.step(desired = false).shortMotionPublished)
+        assertFalse(f.engine.tick(false, true, false, null).shortMotionPublished)
+        f.snapshotAvailable = false
+        assertFalse(f.step(desired = false).shortMotionPublished)
+        assertTrue(f.effects.isEmpty())
+    }
+
     private class Fixture(private val keepFlushBaseline: Boolean = false,
         private val gameTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS) : NativeGameModePorts {
         val peer = listOf(1, 2, 3, 4, 5, 6)

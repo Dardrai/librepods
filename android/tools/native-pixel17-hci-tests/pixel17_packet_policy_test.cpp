@@ -90,15 +90,15 @@ int main() {
     }
     {
         Pixel17PacketPolicy p; radio=&p;
-        assert(!p.begin(owner(),100,1,send)); // No guessed baseline.
-        connected(p); assert(!p.begin(owner(),100,1,send));
+        assert(!p.begin(owner(),100,1,send,true)); // No guessed baseline.
+        connected(p); assert(!p.begin(owner(),100,1,send,true));
         changed(p,0xcc18); auto wrong=owner(); ++wrong.peer[0];
-        assert(!p.begin(wrong,100,1,send));
-        assert(!p.begin(owner(),1,1,send));
+        assert(!p.begin(wrong,100,1,send,true));
+        assert(!p.begin(owner(),1,1,send,true));
     }
     for(uint16_t baseline:{uint16_t(0xcc18),uint16_t(0xcc08),uint16_t(0xee1c)}) {
         Pixel17PacketPolicy p; init(p,baseline);
-        assert(p.begin(owner(),100,1,send));
+        assert(p.begin(owner(),100,1,send,true));
         const auto target=keep_packet_baseline ? baseline : uint16_t(baseline|0x2204);
         if(baseline==target) {
             const auto status=p.status(2);
@@ -121,35 +121,35 @@ int main() {
         {
             Pixel17PacketPolicy p; init(p); foreign_connected(p);
             p.command(0x235,0xcc18,false);
-            assert(!p.begin(owner(),100,1,send)); // No overlap with a handle-less status.
+            assert(!p.begin(owner(),100,1,send,true)); // No overlap with a handle-less status.
             foreign_changed(p);
-            assert(!p.begin(owner(),100,1,send)); // Completion alone cannot release the fence.
+            assert(!p.begin(owner(),100,1,send,true)); // Completion alone cannot release the fence.
             accepted(p); foreign_changed(p);
-            assert(p.begin(owner(),100,1,send));
+            assert(p.begin(owner(),100,1,send,true));
             assert(p.status(2).ready && p.status(2).current==0xcc18 && sent.empty());
         }
         {
             Pixel17PacketPolicy p; init(p); foreign_connected(p);
             p.command(0x235,0xcc18,false); p.command(0x236,0xcc18,false);
             accepted(p); foreign_changed(p);
-            assert(!p.begin(owner(),100,1,send)); // Ambiguous submissions still fail closed.
+            assert(!p.begin(owner(),100,1,send,true)); // Ambiguous submissions still fail closed.
             assert(p.status(2).error==Pixel17HciStatus::UnexpectedStatus && sent.empty());
         }
         {
             Pixel17PacketPolicy p; init(p);
             event(p,{5,4,0,0x34,2,0x13}); connected(p);
-            assert(!p.begin(owner(),100,1,send)); // Reused handle needs a new observed baseline.
-            changed(p,0xcc08); assert(p.begin(owner(),100,1,send));
+            assert(!p.begin(owner(),100,1,send,true)); // Reused handle needs a new observed baseline.
+            changed(p,0xcc08); assert(p.begin(owner(),100,1,send,true));
             assert(p.status(2).baseline==0xcc08 && p.status(2).current==0xcc08 && sent.empty());
         }
         return 0;
     }
     {
         Pixel17PacketPolicy p; init(p);
-        assert(p.begin(owner(),100,1,send)); accepted(p);
+        assert(p.begin(owner(),100,1,send,true)); accepted(p);
         assert(p.status(100).error==Pixel17HciStatus::Timeout);
         assert(p.restore(owner(),200,101,send)==Pixel17PacketRestoreResult::Refused);
-        assert(!p.begin(owner(),200,101,send));
+        assert(!p.begin(owner(),200,101,send,true));
         changed(p,0xee1c); // Late success still belongs to this physical request.
         assert(!p.status(102).ready && p.status(102).dirty);
         assert(p.restore(owner(),200,102,send)==Pixel17PacketRestoreResult::Accepted); accepted(p); changed(p,0xcc18);
@@ -157,31 +157,31 @@ int main() {
     }
     {
         Pixel17PacketPolicy p; init(p);
-        assert(p.begin(owner(),100,1,send));
+        assert(p.begin(owner(),100,1,send,true));
         event(p,{0x0f,4,0x0c,1,0x0f,4});
         assert(!p.status(2).pending && !p.status(2).dirty && !p.status(2).ready);
         assert(p.status(2).error==Pixel17HciStatus::ControllerError);
     }
     {
         Pixel17PacketPolicy p; init(p);
-        assert(p.begin(owner(),100,1,send)); accepted(p); changed(p,0xcc18);
+        assert(p.begin(owner(),100,1,send,true)); accepted(p); changed(p,0xcc18);
         assert(p.status(2).error==Pixel17HciStatus::Malformed && !p.status(2).ready);
     }
     {
         Pixel17PacketPolicy p; init(p);
-        assert(p.begin(owner(),100,1,send)); accepted(p); changed(p,0xee1c);
+        assert(p.begin(owner(),100,1,send,true)); accepted(p); changed(p,0xee1c);
         auto replacement=owner(); ++replacement.media_generation;
         assert(p.restore(replacement,200,2,send)==Pixel17PacketRestoreResult::Refused);
         event(p,{5,4,0,0x34,2,0x13});
         assert(!p.status(2).dirty && !p.status(2).ready);
         connected(p); // Same handle and peer, fresh ACL: no old baseline may survive.
-        assert(!p.begin(replacement,200,2,send));
-        changed(p,0xcc08); assert(p.begin(replacement,200,2,send));
+        assert(!p.begin(replacement,200,2,send,true));
+        changed(p,0xcc08); assert(p.begin(replacement,200,2,send,true));
         assert(p.status(2).baseline==0xcc08);
     }
     {
         Pixel17PacketPolicy p; init(p);
-        assert(p.begin(owner(),100,1,send)); accepted(p); changed(p,0xee1c);
+        assert(p.begin(owner(),100,1,send,true)); accepted(p); changed(p,0xee1c);
         p.command(0x234,0xcc18,false); // Competing platform policy cannot confirm ours.
         accepted(p); changed(p,0xcc18);
         assert(p.status(2).error==Pixel17HciStatus::UnexpectedStatus && !p.status(2).ready);
@@ -191,7 +191,7 @@ int main() {
         Pixel17PacketPolicy p; init(p);
         const uint8_t bytes[]={0x1d,5,0,0x34,2,0x1c,0xee};
         for(size_t n=0;n<sizeof(bytes);++n) p.event(bytes,n);
-        assert(p.begin(owner(),100,1,send));
+        assert(p.begin(owner(),100,1,send,true));
         assert(p.status(2).baseline==0xcc18);
         // A completion on another handle and a status for another opcode do nothing.
         event(p,{0x0f,4,0,1,0x28,0x0c});
@@ -200,7 +200,7 @@ int main() {
     }
     for(int terminal=0;terminal<4;++terminal) {
         Pixel17PacketPolicy p; init(p); foreign_connected(p);
-        assert(p.begin(owner(),100,1,send)); accepted(p); changed(p,0xee1c);
+        assert(p.begin(owner(),100,1,send,true)); accepted(p); changed(p,0xee1c);
         p.command(0x235,0xcc18,false);
         assert(p.status(2).ready && p.status(2).error==Pixel17HciStatus::Ok);
         assert(p.restore(owner(),200,2,send)==Pixel17PacketRestoreResult::Deferred);
@@ -228,7 +228,7 @@ int main() {
     }
     for(bool owned_first:{false,true}) {
         Pixel17PacketPolicy p; init(p); foreign_connected(p);
-        assert(p.begin(owner(),100,1,send));
+        assert(p.begin(owner(),100,1,send,true));
         if(!owned_first) {
             accepted(p); changed(p,0xee1c);
             p.command(0x235,0xcc18,false);

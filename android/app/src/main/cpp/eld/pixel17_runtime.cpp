@@ -455,7 +455,7 @@ void game_packet_send(uint16_t handle,uint16_t mask) {
     // The admitted complete leaf does not dereference its InterfaceImpl receiver.
     packet_type_command(nullptr,handle,mask);
 }
-bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove) {
+bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove,bool verified_profile) {
     Pixel17HciSymbols symbols; Pixel17GameLayout layout;
     Pixel17PacketSymbols packets;
     if(!pixel17_hci_contract(image.symbols,&symbols) || !pixel17_game_host_contract(image.symbols,&layout) ||
@@ -496,7 +496,7 @@ bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove) {
     Pixel17PacketBindings packet_bindings{hci.view_size,hci.view_byte,game_packet_send,
         pixel17_game_packet_changed,packets.event_name};
     if(!pixel17_packet_prepare(packet_bindings) || !pixel17_game_host_prepare(host,layout) ||
-       !pixel17_game_runtime_prepare(main,hci,&pixel17_packet_policy(),pixel17_packet_send,false)) return false;
+       !pixel17_game_runtime_prepare(main,hci,&pixel17_packet_policy(),pixel17_packet_send,verified_profile)) return false;
     size_t count=0; const auto* specs=pixel17_game_host_hook_specs(&count);
     if(!specs || !count || count>7) { pixel17_game_runtime_disable(); pixel17_game_host_disable(); return false; }
     ResolvedHook hooks[9]{};
@@ -520,9 +520,7 @@ bool prepare_game(const Image& image,RuntimeHook install,RuntimeUnhook remove) {
     // Stock L2CAP hands the three-byte vendor command to BTM. Its callback at
     // btsnd_hcic_vendor_spec_complete builds {opcode,u16 length,payload*}.
     // Our lower HCI transmit path bypasses BTM. Other product/stack pairs keep stock scheduling.
-    char device[PROP_VALUE_MAX]{};
-    if(__system_property_get("ro.product.device",device)>0 && !std::strcmp(device,"mustang") &&
-       verified_mustang_image(image) &&
+    if(verified_profile &&
        image.function("_Z26btsnd_hcic_vendor_spec_cmdthPhPFvP13tBTM_VSC_CMPLE") &&
        image.function("_Z25btu_hcif_send_cmd_with_cbtPhhN4base12OnceCallbackIFvRKN9bluetooth3hci19CommandCompleteViewEEEE") &&
        image.function("_ZL31btsnd_hcic_vendor_spec_completePFvP13tBTM_VSC_CMPLEtRKN9bluetooth3hci19CommandCompleteViewE")) {
@@ -714,45 +712,42 @@ using AddSdpAttribute = bool (*)(uint32_t, uint16_t, uint8_t, uint32_t, uint8_t*
 void* original_set_di_record = nullptr;
 AddSdpAttribute add_sdp_attribute = nullptr;
 std::atomic<bool> short_motion_hook_ready{false};
+std::atomic<bool> short_motion_published{false};
 
 uint16_t set_di_record(const tSDP_DI_RECORD* info, uint32_t* handle) {
     const auto status = reinterpret_cast<SetDiRecord>(original_set_di_record)(info, handle);
-    if (short_motion_hook_ready.load() && status == 0 && info && info->primary_record &&
-        info->vendor == 0x004c && info->vendor_id_source == 1 && handle && *handle) {
+    if (short_motion_hook_ready.load() && status == 0 && info && info->primary_record) {
         // 9B47 uses bit 3 of the low uint32 of the big-endian A001 peer value.
         uint8_t short_motion[8]{0, 0, 0, 0, 0, 0, 0, 8};
-        const bool ok = add_sdp_attribute(*handle, 0xa001, 1, sizeof(short_motion), short_motion);
-        log(ok ? "SDP short-motion trial: published A001 bit 3" : "SDP short-motion trial: A001 registration failed");
+        const bool apple = info->vendor == 0x004c && info->vendor_id_source == 1 && handle && *handle;
+        const bool ok = apple && add_sdp_attribute(*handle, 0xa001, 1, sizeof(short_motion), short_motion);
+        short_motion_published.store(ok);
+        if (apple) log(ok ? "SDP short motion: published A001 bit 3" : "SDP short motion: A001 registration failed");
     }
     return status;
 }
 
 void prepare_short_motion(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
     char mode[PROP_VALUE_MAX]{};
-    if (__system_property_get("log.tag.LibrePodsShortMotion", mode) != 2 || std::strcmp(mode, "on")) return;
-    constexpr uint8_t build_note[]{4, 0, 0, 0, 16, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0,
-                                  0x53, 0x94, 0xda, 0xb3, 0xfd, 0x30, 0x7d, 0xb3,
-                                  0x56, 0xe0, 0xdf, 0x84, 0x8f, 0xf5, 0x35, 0xd6};
-    bool known = false;
-    for (size_t i = 0; i < image.loaded.count; ++i) {
-        const auto& segment = image.loaded.phdr[i];
-        if (segment.p_type != PT_NOTE || segment.p_offset > image.size ||
-            segment.p_filesz > image.size - segment.p_offset) continue;
-        const auto* begin = image.data + segment.p_offset;
-        const auto* end = begin + segment.p_filesz;
-        known |= std::search(begin, end, build_note, build_note + sizeof(build_note)) != end;
-    }
-    if (!known) { log("SDP short-motion trial: Bluetooth image unverified"); return; }
+    if (__system_property_get("log.tag.LibrePodsShortMotion", mode) > 0 && !std::strcmp(mode, "off")) return;
     add_sdp_attribute = reinterpret_cast<AddSdpAttribute>(image.function("_Z16SDP_AddAttributejthjPh"));
     const ResolvedHook hook{image.function("_Z20SDP_SetLocalDiRecordPK15t_sdp_di_recordPj"),
                             reinterpret_cast<void*>(set_di_record), &original_set_di_record};
     if (!add_sdp_attribute || !hook_transaction(&hook, 1, install, remove)) {
-        log("SDP short-motion trial: registration hook unavailable");
+        log("SDP short motion: registration hook unavailable");
         return;
     }
     short_motion_hook_ready.store(true);
 }
 #endif
+#endif
+}
+
+bool pixel17_short_motion_published() {
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK) && LIBREPODS_SHORT_MOTION_TRIAL
+    return short_motion_published.load();
+#else
+    return false;
 #endif
 }
 
@@ -871,11 +866,14 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         }
         if(!pixel17_wire_ready()) { pixel17_runtime_quarantine("wire hooks unavailable"); return false; }
         prepared.store(true,std::memory_order_release);
+        char device[PROP_VALUE_MAX]{};
+        const bool verified_profile=__system_property_get("ro.product.device",device)>0 &&
+            !std::strcmp(device,"mustang") && verified_mustang_image(image);
 #if LIBREPODS_SHORT_MOTION_TRIAL
-        prepare_short_motion(image, install, remove);
+        if (verified_profile) prepare_short_motion(image, install, remove);
 #endif
         bool game=false;
-        try { game=prepare_game(image,install,remove); }
+        try { game=prepare_game(image,install,remove,verified_profile); }
         catch(...) { pixel17_game_runtime_disable(); pixel17_game_host_disable(); }
         log(game ? "optional native Game observation/HCI boundary prepared" :
             "optional native Game boundary unavailable; ELD unchanged");
