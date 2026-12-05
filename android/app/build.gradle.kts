@@ -2,8 +2,29 @@ import java.util.Properties
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
 
-val appVersionName = (rootProject.extra["appVersionName"] as String) + "-pixel168"
-val appVersionCode = 200000253
+val gamePacketPairTrial = providers.gradleProperty("pixelGamePacketPairTrial").orNull == "true"
+val shortMotionTrial = providers.gradleProperty("pixelShortMotionTrial").orNull == "true"
+val releaseVersionName = rootProject.extra["appVersionName"] as String
+val appVersionName = when {
+    shortMotionTrial -> releaseVersionName.substringBeforeLast("-pixel") + "-pixel181"
+    gamePacketPairTrial -> releaseVersionName.substringBeforeLast("-pixel") + "-pixel179"
+    else -> releaseVersionName
+}
+val appVersionCode = when {
+    shortMotionTrial -> 200000266
+    gamePacketPairTrial -> 200000264
+    else -> rootProject.extra["appVersionCode"] as Int
+}
+val gameReceiverTargetMs = providers.gradleProperty("pixelGameReceiverTargetMs").orElse("60").get().toInt()
+require(gameReceiverTargetMs in 15..60) { "Game Mode receiver target must be 15–60 ms" }
+val keepGameFlushBaseline = providers.gradleProperty("pixelGameMacFlush").orNull != "true"
+val robustGamePackets = providers.gradleProperty("pixelGameRobustPackets").orNull == "true"
+val rtpTrial = providers.gradleProperty("pixelRtpTrial").orNull == "true"
+val lockGameTarget = gamePacketPairTrial || shortMotionTrial
+require(!lockGameTarget || gameReceiverTargetMs == 60 && !keepGameFlushBaseline && robustGamePackets && !rtpTrial) {
+    "The motion trials require the 60 ms receiver target, Mac flush and packet settings, and ordinary RTP"
+}
+require(!(gamePacketPairTrial && shortMotionTrial)) { "The short-motion trial requires single-AU packets" }
 
 plugins {
     alias(libs.plugins.android.application)
@@ -89,15 +110,21 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("int", "GAME_RECEIVER_TARGET_MS", gameReceiverTargetMs.toString())
+        buildConfigField("boolean", "GAME_RECEIVER_TARGET_LOCKED", lockGameTarget.toString())
         externalNativeBuild {
             cmake {
                 arguments += listOf(
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DLIBREPODS_PRIVATE_OWNED_FDK=ON",
                     "-DLIBREPODS_PRIVATE_WIDE_PCM=ON",
-                    "-DELD_KEEP_GAME_FLUSH_BASELINE=ON",
-                    "-DELD_KEEP_GAME_PACKET_BASELINE=ON",
+                    "-DELD_KEEP_GAME_FLUSH_BASELINE=" + if (keepGameFlushBaseline) "ON" else "OFF",
+                    "-DELD_KEEP_GAME_PACKET_BASELINE=" +
+                        if (robustGamePackets) "OFF" else "ON",
                     "-DLIBREPODS_NATIVE_TRACE=OFF",
+                    "-DLIBREPODS_RTP_TRIAL=" + if (rtpTrial) "ON" else "OFF",
+                    "-DLIBREPODS_PACKET_PAIR_TRIAL=" + if (gamePacketPairTrial) "ON" else "OFF",
+                    "-DLIBREPODS_SHORT_MOTION_TRIAL=" + if (shortMotionTrial) "ON" else "OFF",
                     "-DLIBREPODS_ELD_ASSETS_DIR=${layout.projectDirectory.dir(".cxx/eld-assets").asFile.invariantSeparatorsPath}"
                 )
             }
@@ -105,7 +132,7 @@ android {
     }
     buildTypes {
         release {
-            buildConfigField("boolean", "PRIVATE_GAME_KEEP_FLUSH_BASELINE", "true")
+            buildConfigField("boolean", "PRIVATE_GAME_KEEP_FLUSH_BASELINE", keepGameFlushBaseline.toString())
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -119,7 +146,7 @@ android {
             }
         }
         debug {
-            buildConfigField("boolean", "PRIVATE_GAME_KEEP_FLUSH_BASELINE", "true")
+            buildConfigField("boolean", "PRIVATE_GAME_KEEP_FLUSH_BASELINE", keepGameFlushBaseline.toString())
             if (releaseSigningAvailable) {
                 signingConfig = signingConfigs.getByName("release")
             }

@@ -489,4 +489,9 @@
     <string name="accommodations_select_destination">Select Phone or Media.</string>
     <string name="accommodations_read_only">Changes are unavailable on this connection.</string>
     <string name="accommodations_unavailable">These settings are unavailable on this connection.</string>
+    <string name="aac_eld_recover">Recover AAC-ELD audio</string>
+    <string name="aac_eld_recovering">Restarting audio…</string>
+    <string name="aac_eld_recovery_restarted">AAC-ELD playback restarted.</string>
+    <string name="aac_eld_recovery_unavailable">Recovery requires active AAC-ELD playback through AirPods connected directly to this phone.</string>
+    <string name="aac_eld_recovery_unconfirmed">Could not verify an AAC-ELD audio restart.</string>
 </resources>

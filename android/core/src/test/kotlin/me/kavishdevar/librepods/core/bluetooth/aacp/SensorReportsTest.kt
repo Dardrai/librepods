@@ -1,9 +1,11 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import com.google.protobuf.ByteString
+import me.kavishdevar.librepods.core.bluetooth.aacp.packet.RTBuddyPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorCommand
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorDataWX
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorDescriptor
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.SensorDataWxBuddyPayload
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -55,7 +57,7 @@ class SensorReportsTest {
         assertFalse(changed.motionMappingChanged)
         assertTrue(changed.heartRateMappingChanged)
         assertEquals(27, parser.motionService)
-        assertNotNull(parser.receive(command(27, movement()), 16).motion)
+        assertNotNull(parser.receive(command(27, movement()), 16).motions.single())
         assertFalse(parser.receive(heart, 16).mappingChanged)
         val remappedHeart = parser.receive(announcement(5, 31, dictionary("HeartRate",
             descriptor = SensorDescriptorLayout.HEART_DESCRIPTOR, maximum = 601)), 16)
@@ -89,7 +91,7 @@ class SensorReportsTest {
             descriptor = SensorDescriptorLayout.HEART_DESCRIPTOR, maximum = 601)), 16)
         assertTrue(claimed.motionMappingChanged)
         assertTrue(claimed.heartRateMappingChanged)
-        assertNull(legacy.receive(command(16, movement()), 16).motion)
+        assertTrue(legacy.receive(command(16, movement()), 16).motions.isEmpty())
 
         val parser = SensorReports()
         parser.receive(announcement(3, 27, dictionary()), 16)
@@ -100,8 +102,8 @@ class SensorReportsTest {
         assertFalse(parser.receive(conflict, 16).mappingChanged)
         assertEquals(27, parser.motionService)
         assertNull(parser.heartRateService)
-        assertNotNull(parser.receive(command(27, movement()), 16).motion)
-        assertNull(parser.receive(command(28, movement()), 16).motion)
+        assertNotNull(parser.receive(command(27, movement()), 16).motions.single())
+        assertTrue(parser.receive(command(28, movement()), 16).motions.isEmpty())
     }
 
     @Test fun exactDescriptorDictionariesRejectUnknownVendorsNamesLayoutsAndEveryTruncation() {
@@ -122,8 +124,8 @@ class SensorReportsTest {
         val parser = SensorReports()
         assertTrue(parser.receive(announcement(3, 27, dictionary()), 16).mappingChanged)
         assertEquals(27, parser.motionService)
-        assertNotNull(parser.receive(command(27, movement()), 16).motion)
-        assertNull(parser.receive(command(16, movement()), 16).motion)
+        assertNotNull(parser.receive(command(27, movement()), 16).motions.single())
+        assertTrue(parser.receive(command(16, movement()), 16).motions.isEmpty())
         assertFalse(parser.receive(announcement(4, 28, dictionary(vendor = 1)), 16).mappingChanged)
         assertEquals(27, parser.motionService)
         val restart = announcement(1, 30, dictionary("HeartRate",
@@ -132,8 +134,8 @@ class SensorReportsTest {
         assertNull(parser.motionService)
         assertEquals(30, parser.heartRateService)
         assertTrue(parser.motionDescriptorSeen)
-        assertNull(parser.receive(command(16, movement()), 16).motion)
-        assertNull(parser.receive(command(27, movement()), 16).motion)
+        assertTrue(parser.receive(command(16, movement()), 16).motions.isEmpty())
+        assertTrue(parser.receive(command(27, movement()), 16).motions.isEmpty())
         assertFalse(parser.receive(restart, 16).mappingChanged)
 
         val unsupportedRestart = SensorReports()
@@ -141,25 +143,43 @@ class SensorReportsTest {
         assertTrue(unsupportedRestart.receive(announcement(1, 31, dictionary(name = "SPL0")), 16).mappingChanged)
         assertNull(unsupportedRestart.motionService)
         assertTrue(unsupportedRestart.motionDescriptorSeen)
-        assertNull(unsupportedRestart.receive(command(27, movement()), 16).motion)
-        assertNull(unsupportedRestart.receive(command(16, movement()), 16).motion)
+        assertTrue(unsupportedRestart.receive(command(27, movement()), 16).motions.isEmpty())
+        assertTrue(unsupportedRestart.receive(command(16, movement()), 16).motions.isEmpty())
     }
 
     @Test fun motionUsesSignedCapturedOffsetsAcrossCommandAndPackedReportForms() {
         val parser = SensorReports()
         val expected = SensorReports.Motion(-2, -32768)
-        assertEquals(expected, parser.receive(command(16, movement()), 16).motion)
-        assertNull(parser.receive(command(16, movement(56)), 16).motion)
+        assertEquals(expected, parser.receive(command(16, movement()), 16).motions.single())
+        assertTrue(parser.receive(command(16, movement(56)), 16).motions.isEmpty())
         parser.receive(announcement(3, 27, dictionary()), 16)
         for (size in listOf(56, 58)) {
-            assertEquals(expected, parser.receive(command(27, movement(size)), 16).motion)
+            assertEquals(expected, parser.receive(command(27, movement(size)), 16).motions.single())
             val packed = SensorDataWX.newBuilder().setLogType(3)
-                .setAnotherSensorStream(ByteString.copyFrom(byteArrayOf(27, 0) + movement(size))).build()
-            assertEquals(expected, parser.receive(packed, 16).motion)
+                .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(27, 0) + movement(size))).build()
+            assertEquals(expected, parser.receive(packed, 16).motions.single())
         }
-        assertNull(parser.receive(command(27, movement(56).also { it[0] = 0 }), 16).motion)
-        assertNull(parser.receive(command(27, movement().copyOf(57)), 16).motion)
-        assertNull(parser.receive(command(14, ByteArray(23)), 16).motion)
+        assertTrue(parser.receive(command(27, movement(56).also { it[0] = 0 }), 16).motions.isEmpty())
+        assertTrue(parser.receive(command(27, movement().copyOf(57)), 16).motions.isEmpty())
+        assertTrue(parser.receive(command(14, ByteArray(23)), 16).motions.isEmpty())
+    }
+
+    @Test fun pixelShortMotionDecodesItsFooterAndRequiresTheAnnouncedMotionService() {
+        val parser = SensorReports()
+        val message = SensorDataWX.newBuilder().setSeq(129).setLogType(7)
+            .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(16, 0) + movement(56))).build()
+        val base = RTBuddyPacket.create(SensorDataWxBuddyPayload(message)).rawPacket
+        for (footer in listOf(byteArrayOf(0x23, 0), byteArrayOf(0x48, 1))) {
+            val frame = (base + footer).apply { this[10] = (size - 12).toByte() }
+            val decoded = (RTBuddyPacket.parse(frame).rtBuddyPayload as SensorDataWxBuddyPayload).data
+            assertEquals(message, decoded)
+            assertTrue(SensorReports().receive(decoded, 16).motions.isEmpty())
+            parser.receive(announcement(3, 16, dictionary()), 16)
+            assertEquals(SensorReports.Motion(-2, -32768), parser.receive(decoded, 16).motions.single())
+        }
+        assertTrue(parser.receive(command(16, movement(56), log = 7), 16).motions.isEmpty())
+        assertTrue(parser.receive(message.toBuilder().setAnotherSensorStream(0,
+            ByteString.copyFrom(byteArrayOf(17, 0) + movement(56))).build(), 16).motions.isEmpty())
     }
 
     @Test fun unknownOnlyDescriptorsAdvanceGenerationWithoutRepeatedlyRestartingMappings() {
@@ -170,8 +190,8 @@ class SensorReportsTest {
         val restart = announcement(1, 31, dictionary(name = "SPL0"))
         assertTrue(parser.receive(restart, 16).mappingChanged)
         assertNull(parser.motionService)
-        assertNull(parser.receive(command(27, movement()), 16).motion)
-        assertNull(parser.receive(command(16, movement()), 16).motion)
+        assertTrue(parser.receive(command(27, movement()), 16).motions.isEmpty())
+        assertTrue(parser.receive(command(16, movement()), 16).motions.isEmpty())
         repeat(3) { assertFalse(parser.receive(restart, 16).mappingChanged) }
     }
 

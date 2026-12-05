@@ -52,7 +52,7 @@ bool pixel17_game_restore(uint64_t lease_owner, uint64_t native_serial);
 // admission. Cancel also invalidates a queued begin, and never cancels another owner.
 uint64_t pixel17_game_clock_begin(uint64_t lease_owner, uint64_t native_serial,
                                   const Pixel17HciOwner& expected,
-                                  uint32_t interval_tenths, uint32_t drift_ms);
+                                  uint32_t interval_tenths, uint32_t drift_ms, bool pace_drain = false);
 bool pixel17_game_clock_cancel(uint64_t lease_owner, uint64_t native_serial);
 void pixel17_game_cancel_owner(uint64_t lease_owner);
 Pixel17GameStatus pixel17_game_status();

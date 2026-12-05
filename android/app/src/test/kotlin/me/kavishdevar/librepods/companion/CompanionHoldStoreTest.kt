@@ -1,7 +1,23 @@
 package me.kavishdevar.librepods.companion
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.util.AtomicFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
+import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleState
+import me.kavishdevar.librepods.services.CompanionHandoffHost
+import me.kavishdevar.librepods.services.CompanionHolds
+import me.kavishdevar.librepods.shizuku.BridgeState
+import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +71,57 @@ class CompanionHoldStoreTest {
         doThrow(IOException("Write unavailable")).`when`(failing).startWrite()
         assertThrows(IOException::class.java) { CompanionHoldStore(failing).save(emptySet()) }
         assertEquals(setOf(first), CompanionHoldStore(AtomicFile(file)).load())
+    }
+
+    @Test fun onlyAVerifiedCurrentHandoffPersistsThePcHold() = runBlocking<Unit> {
+        val store = CompanionHoldStore(AtomicFile(File(files.root, "holds")))
+        val holds = CompanionHolds { store }.apply { restore() }
+        val address = MacAddress(first)
+        val device = mock(AppleDevice::class.java)
+        val bluetooth = mock(BluetoothDevice::class.java)
+        val context = mock(Context::class.java)
+        val manager = mock(BluetoothManager::class.java)
+        val adapter = mock(BluetoothAdapter::class.java)
+        val audio = mock(AudioManager::class.java)
+        val bridge = mock(ShizukuAudioClient::class.java)
+        `when`(device.macAddress).thenReturn(address)
+        `when`(device.state).thenReturn(MutableStateFlow(AppleState()))
+        `when`(device.bluetoothDevice).thenReturn(bluetooth)
+        `when`(device.aacp).thenReturn(mock(AACPManager::class.java))
+        `when`(bluetooth.bondState).thenReturn(BluetoothDevice.BOND_BONDED)
+        `when`(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        `when`(manager.adapter).thenReturn(adapter)
+        `when`(adapter.isEnabled).thenReturn(true)
+        `when`(context.getSystemService(AudioManager::class.java)).thenReturn(audio)
+        `when`(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)).thenReturn(emptyArray<AudioDeviceInfo>())
+        `when`(bridge.hasRootPrivileges).thenReturn(true)
+        `when`(bridge.state).thenReturn(MutableStateFlow(BridgeState(connected = true)))
+        val host = CompanionHandoffHost(context, { false }, MutableStateFlow(mapOf(address to device)), holds,
+            bridge = { bridge }, calls = { error("No calls in this test") }, callActive = { false },
+            microphoneActive = { false }, microphoneStarting = { false }, captureBlocked = { false },
+            settingsRefreshActive = { false }, nearbyConnecting = { false }, gameController = { null },
+            dongleInhibits = { false }, retireWearMedia = {}, isAudioConnected = { true },
+            connectNearby = { _, _ -> false })
+        var requested = true
+        var cancelRelease = false
+        var releaseSucceeds = false
+        `when`(bridge.releaseNativePlayback(eq(first) ?: first, any<() -> Boolean>() ?: { false })).thenAnswer {
+            assertFalse(holds.isHeld(address))
+            assertTrue(host.operationActive(address))
+            if (cancelRelease) requested = false
+            releaseSucceeds
+        }
+
+        assertEquals("failed", host.companionOperation("release", first) { requested })
+        assertTrue(store.load().isEmpty())
+        releaseSucceeds = true
+        cancelRelease = true
+        assertEquals("failed", host.companionOperation("release", first) { requested })
+        assertTrue(store.load().isEmpty())
+        requested = true
+        cancelRelease = false
+        assertEquals("released", host.companionOperation("release", first) { requested })
+        assertEquals(setOf(first), store.load())
     }
 }
 

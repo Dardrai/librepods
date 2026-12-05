@@ -3,13 +3,16 @@ package me.kavishdevar.librepods.presentation.screens.apple
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import me.kavishdevar.librepods.presentation.components.apple.AudioSettings
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.utils.NativeGameModeController.Issue
@@ -58,6 +61,22 @@ class NativeGameModeControlsTest {
 
     @Test fun lightThemePreservesGuardedOffAction() = controls(false)
     @Test fun darkThemePreservesGuardedOffAction() = controls(true)
+
+    @Test fun appleThemeShowsAndCommitsTheReceiverTarget() {
+        val target = mutableStateOf(25)
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple, darkTheme = false) {
+                AudioSettings(false, false, false, false, false, {}, false, {}, false, {}, {},
+                    gameModeVisible = true, gameModeTargetMs = target.value,
+                    onGameModeTargetChanged = { target.value = it })
+            }
+        }
+        compose.onNodeWithText("Receiver target · 25 ms").assertExists()
+        compose.onNodeWithContentDescription("Receiver target · 25 ms")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
+        compose.onNodeWithText("Receiver target · 35 ms").assertExists()
+        compose.runOnIdle { assertEquals(35, target.value) }
+    }
 
     @Test fun supportedAttemptFailureIsDistinctFromUnavailableAndRestoration() {
         val supported = State(desiredOn = true, available = true)

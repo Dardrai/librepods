@@ -2,11 +2,12 @@
 
 ## Status and scope
 
-The file-free AirPods PCM backend and a private SDK 37 call-routing preview are
-implemented. The current Phone route has briefly delivered audible audio in both
-directions, but sustained Phone operation and Kettu/Discord validation are still
-pending; this is not production call support. The preview's High-Quality Calls switch
-defaults off. With it off, calls keep Android's native route. Recorder retains
+The file-free AirPods PCM backend and an experimental Android 17 call route are
+implemented. Compatible rooted setups expose **High-Quality Calls** under
+**Microphone Mode**. The switch defaults off, which keeps Android's native call
+route. A controlled Phone call briefly delivered audible audio in both
+directions. Sustained Phone operation, Kettu/Discord and simultaneous music
+at ordinary quality still need separate validation. Recorder retains
 WAV output and its 60-second limit. Its previous app-input and cellular-call
 relays were removed in `4f62b90`; the new owner-scoped path does not restore them
 wholesale. Creating a policy or stream is not proof that a call works.

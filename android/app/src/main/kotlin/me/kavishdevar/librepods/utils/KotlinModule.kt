@@ -301,9 +301,14 @@ class KotlinModule: XposedModule() {
                 override fun restore(ownerSerial: Long, holdSerial: Long) =
                     NativeBridge.restoreNativeGame(ownerSerial, holdSerial)
                 override fun beginClock(ownerSerial: Long, holdSerial: Long, expectedPeer: ByteArray,
-                    expectedMediaGeneration: Long, arguments: LongArray): LongArray {
+                    expectedMediaGeneration: Long, arguments: LongArray, paceDrain: Boolean): LongArray {
                     if (arguments.size != 4 || arguments[0] <= 0 || arguments[1] !in 0..0xeff ||
                         arguments[2] !in setOf(9L, 11L) || arguments[3] !in 1..500) return longArrayOf()
+                    if (paceDrain) {
+                        if (arguments[2] != 11L || arguments[3] > 111) return longArrayOf()
+                        return NativeBridge.beginNativeGamePacedDrain(ownerSerial, holdSerial, expectedPeer,
+                            expectedMediaGeneration, arguments[0], arguments[1].toInt(), arguments[3].toInt())
+                    }
                     return NativeBridge.beginNativeGameClock(ownerSerial, holdSerial, expectedPeer,
                         expectedMediaGeneration, arguments[0], arguments[1].toInt(),
                         arguments[2].toInt(), arguments[3].toInt())
@@ -583,6 +588,9 @@ object NativeBridge {
     external fun beginNativeGameClock(leaseOwner: Long, nativeSerial: Long, peer: ByteArray,
         mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int,
         intervalTenths: Int, driftMs: Int): LongArray
+    @Suppress("LongParameterList") // JNI takes the full native lease and playback identity.
+    external fun beginNativeGamePacedDrain(leaseOwner: Long, nativeSerial: Long, peer: ByteArray,
+        mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int, driftMs: Int): LongArray
     external fun cancelNativeGameClock(leaseOwner: Long, nativeSerial: Long): LongArray
     external fun cancelNativeGame(leaseOwner: Long)
     external fun setSdpHook(enabled: Boolean)

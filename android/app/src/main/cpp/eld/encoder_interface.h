@@ -50,9 +50,23 @@ struct EncoderHost {
     void (*clock_opportunity)() = nullptr;
     // Actual software-HAL feeding format; independently matched to the encoder ABI.
     uint32_t pcm_sample_bytes = 2;
+    bool compact_silence_primer = false;
+    void (*wait_until_us)(uint64_t deadline_us) = nullptr;
+    bool (*pair_frames)(uint64_t generation) = nullptr;
 };
 inline constexpr size_t kEncoderCodecStorage = 45;
 inline constexpr size_t kPcmReadDurationBuckets = 7;
+struct FeedingContinuity {
+    uint64_t last_media_us; // CLOCK_BOOTTIME after an accepted, non-primer AU.
+    uint64_t max_gap_us;
+    uint64_t max_gap_end_us;
+    uint64_t last_underflow_us;
+    uint64_t last_underflow_read_us;
+    uint64_t last_underflow_due_lag_us;
+    uint64_t last_underflow_next_due_us;
+    uint64_t underflow_run; // Consecutive incomplete PCM reads, including zero reads.
+    uint64_t max_underflow_run;
+};
 struct EncoderStatus {
     uint64_t generation;
     uint64_t packets;
@@ -91,6 +105,7 @@ struct EncoderStatus {
     // Since the latest feeding start; these clear on init or successful reset/flush.
     uint64_t feeding_read_calls;
     uint64_t feeding_read_bytes;
+    FeedingContinuity continuity;
     uint32_t primer_remaining; // Current accepted-AU remainder, zero while inactive.
 };
 
@@ -135,13 +150,16 @@ bool encoder_prepare(const EncoderHost& host);
 bool encoder_ready();
 const EncoderInterface* encoder_interface();
 EncoderStatus encoder_status();
+#if LIBREPODS_RTP_TRIAL
+void encoder_rtp_trial_dump(int fd);
+#endif
 // Version1: only9/11 with a1..500ms budget. Normal10 is restored by cancellation.
 // The actual peer/generation, completed priming and settled source deadline must match.
 uint64_t encoder_clock_begin(const uint8_t* peer, size_t size, uint64_t encoder_generation,
                              uint32_t interval_tenths, uint32_t drift_ms);
 uint64_t encoder_clock_begin_checked(const uint8_t* peer, size_t size, uint64_t encoder_generation,
                                      uint32_t interval_tenths, uint32_t drift_ms,
-                                     EncoderClockAdmission* admission);
+                                     EncoderClockAdmission* admission, bool pace_drain = false);
 bool encoder_clock_cancel(uint64_t serial);
 EncoderClockStatus encoder_clock_status(bool refresh = true);
 // A validated selected-ELD HAL setup can fail before encoder.init is reached.

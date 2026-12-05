@@ -2,6 +2,7 @@
 package me.kavishdevar.librepods.utils
 
 internal data class GameControlOwner(val peer: List<Int>, val session: Long, val socket: Any)
+internal data class GameNativeHold(val serial: Long, val server: String?)
 internal data class GameNativeReceipt(
     val host: NativeGameModePolicy.Host, val supported: Boolean = false, val busy: Boolean = false,
     val phase: Int = 0, val serial: Long = 0, val submittedSerial: Long = 0, val holding: Boolean = false,
@@ -13,52 +14,76 @@ internal data class GameNativeReceipt(
     val clockSerial: Long = 0, val clockEncoder: Long = 0, val clockPeer: List<Int> = emptyList(),
     val clockInterval: Int = 10, val observedMs: Long = 0, val leaseDeadlineMs: Long = 0,
     val noControllerMutation: Boolean = false,
+    val server: String? = null, val lease: Long = 0, val operation: Int = 0,
+    val routeValid: Boolean = false, val mediaCid: Int = 0, val startedNs: Long = 0,
+    val clockSettled: Boolean = false,
 ) {
     val restored get() = !busy && !holding && !restorePending && !clockPending && clockInterval == 10 &&
         baselineKnown && currentKnown && baseline == current
     fun hasExpectedFlush(keepBaseline: Boolean) = currentKnown &&
         if (keepBaseline) baselineKnown && current == baseline else current == 96
+    val nativeIdle get() = !busy && !holding && !restorePending && !clockPending && clockSettled
+    fun sameReceiverRoute(other: GameNativeReceipt) = server == other.server && host.peer == other.host.peer &&
+        host.mediaGeneration == other.host.mediaGeneration && encoderGeneration == other.encoderGeneration &&
+        acl == other.acl && mediaCid == other.mediaCid && startedNs == other.startedNs
 }
 internal data class GameTargetWrite(val sent: Boolean, val observedAfterMs: Long,
     val observedAfterNs: Long = observedAfterMs * 1_000_000, val mayHaveReachedRemote: Boolean = true)
 internal object NativeGameTargetGuard {
     fun preflight(owner: GameControlOwner, route: GameNativeReceipt, serial: Long,
-        value: GameNativeReceipt, target: Int, nowMs: Long, keepFlushBaseline: Boolean = false): Boolean {
-        if (target !in setOf(60, 150) || serial <= 0 || value.serial != serial ||
-            value.requestPeer != owner.peer || value.requestMedia != route.host.mediaGeneration ||
-            value.requestEncoder != route.encoderGeneration || value.requestAcl != route.acl ||
-            value.host.peer != owner.peer || value.host.mediaGeneration != route.host.mediaGeneration ||
-            nowMs - value.observedMs !in 0..100) return false
-        return target == 150 || (value.holding && !value.busy && value.hasExpectedFlush(keepFlushBaseline) &&
+        value: GameNativeReceipt, target: Int, nowMs: Long, keepFlushBaseline: Boolean = false,
+        gameTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS): Boolean {
+        if (target != gameTargetMs && target != NativeGameModePolicy.RESTORE_TARGET_MS) return false
+        val sameLease = serial > 0 && value.serial == serial && value.server == route.server
+        val sameRequest = value.requestPeer == owner.peer && value.requestMedia == route.host.mediaGeneration &&
+            value.requestEncoder == route.encoderGeneration && value.requestAcl == route.acl
+        val samePlayback = value.host.peer == owner.peer && value.host.mediaGeneration == route.host.mediaGeneration
+        if (!sameLease || !sameRequest || !samePlayback) return false
+        if (nowMs - value.observedMs !in 0..100) return false
+        return target == NativeGameModePolicy.RESTORE_TARGET_MS ||
+            (NativeGameModePolicy.canTarget(value.host, target, nowMs) &&
+            value.holding && !value.busy && value.hasExpectedFlush(keepFlushBaseline) &&
             value.host.streaming && value.host.encoderReady && !value.host.scoOrMicrophone &&
             value.encoderGeneration == route.encoderGeneration && value.acl == route.acl &&
             value.leaseDeadlineMs > nowMs)
     }
     fun finalWrite(owns: Boolean, target: Int, nowMs: Long, observedMs: Long, expectedEpoch: Long,
-        currentEpoch: Long, applyAllowed: Boolean, leaseDeadlineMs: Long) = owns &&
-        nowMs - observedMs in 0..100 && (target == 150 || (target == 60 && applyAllowed &&
+        currentEpoch: Long, applyAllowed: Boolean, leaseDeadlineMs: Long,
+        gameTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS) = owns &&
+        nowMs - observedMs in 0..100 && (target == NativeGameModePolicy.RESTORE_TARGET_MS ||
+            (target == gameTargetMs && applyAllowed &&
             expectedEpoch == currentEpoch && nowMs < leaseDeadlineMs))
 }
 internal interface NativeGameModePorts {
     fun nowMs(): Long
     fun owns(owner: GameControlOwner): Boolean
-    suspend fun snapshot(heartbeatSerial: Long): GameNativeReceipt?
+    suspend fun snapshot(heartbeat: GameNativeHold?): GameNativeReceipt?
     suspend fun prepare(owner: GameControlOwner, route: GameNativeReceipt): GameNativeReceipt?
     suspend fun target(owner: GameControlOwner, route: GameNativeReceipt, serial: Long, targetMs: Int): GameTargetWrite
     suspend fun beginClock(serial: Long, owner: GameControlOwner, route: GameNativeReceipt,
         clock: NativeGameModePolicy.Clock, restoring: Boolean): GameNativeReceipt?
-    suspend fun cancelClock(serial: Long): GameNativeReceipt?
-    suspend fun restore(serial: Long): GameNativeReceipt?
+    suspend fun cancelClock(hold: GameNativeHold): GameNativeReceipt?
+    suspend fun restore(hold: GameNativeHold): GameNativeReceipt?
+    suspend fun receiverRestoreRecord(peer: List<Int>): NativeGameRestoreRecord? = null
+    suspend fun rememberReceiverWrite(record: NativeGameRestoreRecord): Boolean = true
+    suspend fun forgetReceiverWrite(record: NativeGameRestoreRecord) {}
+    suspend fun restoreReplacedReceiver(owner: GameControlOwner, record: NativeGameRestoreRecord,
+        route: GameNativeReceipt): GameTargetWrite =
+        GameTargetWrite(false, nowMs(), mayHaveReachedRemote = false)
 }
 
 /** One transition at a time. The Android wrapper supplies only current-session effects. */
 internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
-    private val keepFlushBaseline: Boolean = false) {
+    private val keepFlushBaseline: Boolean = false,
+    private val defaultTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS) {
+    private var gameTargetMs = defaultTargetMs
+    private var previousTargetMs = defaultTargetMs
     private enum class Stage { IDLE, HOLD, REPORT_ON, CLOCK_ON, ACTIVE, REPORT_OFF, CLOCK_OFF, RESTORE, UNRESOLVED }
     private var stage = Stage.IDLE
     private var owner: GameControlOwner? = null
     private var route: GameNativeReceipt? = null
-    @Volatile var holdSerial = 0L; private set
+    @Volatile var hold: GameNativeHold? = null; private set
+    val holdSerial get() = hold?.serial ?: 0L
     @Volatile var remoteRestorePending = false; private set
     @Volatile var nativeObligation = false; private set
     private var lastControl: GameControlOwner? = null
@@ -73,18 +98,25 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
     private var clockRequest = 0L
     private var clockBefore = 0L
     private var issue = NativeGameModeController.Issue.NONE
-    private var restoreReportSeen = false
     private var restoreWriteMayHaveReachedRemote = false
     private var restoreNeedsClock = false
     private var restoreRetryRequested = false
     private var pausedActive = false
     private var lastRestoreStart = Long.MIN_VALUE
     private var wasBlocked = false
-    private data class Attempt(val control: GameControlOwner, val media: Long, val encoder: Long, val start: Long)
+    private data class Attempt(val control: GameControlOwner, val server: String?, val media: Long,
+        val encoder: Long, val start: Long, val targetMs: Int)
     private var failedAttempt: Attempt? = null
     private var failedIssue: NativeGameModeController.Issue? = null
     private var previousDesired = false
     private var lastReceipt: GameNativeReceipt? = null
+    private var journalPeer: List<Int>? = null
+    private var journalTarget: NativeGameRestoreRecord? = null
+    private var replacement: NativeGameRestoreRecord? = null
+    private var replacementOwner: GameControlOwner? = null
+    private var replacementWrite: GameTargetWrite? = null
+    private var replacementRoute: GameNativeReceipt? = null
+    private var replacementRetried = false
 
     private fun sameControl(a: GameControlOwner?, b: GameControlOwner?): Boolean {
         if (a == null || b == null) return a == null && b == null
@@ -95,12 +127,13 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
     }
     private fun sameRoute(value: GameNativeReceipt): Boolean {
         val original = route ?: return false
-        return value.host.peer == original.host.peer && value.host.mediaGeneration == original.host.mediaGeneration &&
+        return value.server == original.server && value.host.peer == original.host.peer &&
+            value.host.mediaGeneration == original.host.mediaGeneration &&
             value.encoderGeneration == original.encoderGeneration && value.acl == original.acl
     }
     private fun sameNativeOwner(value: GameNativeReceipt): Boolean {
         val original = route ?: return false
-        return value.serial == holdSerial && value.requestPeer == original.host.peer &&
+        return value.server == original.server && value.serial == holdSerial && value.requestPeer == original.host.peer &&
             value.requestMedia == original.host.mediaGeneration && value.requestEncoder == original.encoderGeneration &&
             value.requestAcl == original.acl
     }
@@ -108,14 +141,17 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         !value.busy && value.baselineKnown && value.hasExpectedFlush(keepFlushBaseline)
     private fun sameAttempt(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
         val failed = failedAttempt ?: return false
-        return value != null && sameControl(failed.control, control) && failed.media == value.host.mediaGeneration &&
-            failed.encoder == value.encoderGeneration && failed.start == value.host.startedMs
+        return value != null && sameControl(failed.control, control) && failed.server == value.server &&
+            failed.media == value.host.mediaGeneration &&
+            failed.encoder == value.encoderGeneration && failed.start == value.host.startedMs &&
+            failed.targetMs == gameTargetMs
     }
     private fun recordFailure(reason: NativeGameModeController.Issue) {
         val captured = owner
         val original = route
         if (captured != null && original != null && failedAttempt == null) {
-            failedAttempt = Attempt(captured, original.host.mediaGeneration, original.encoderGeneration, original.host.startedMs)
+            failedAttempt = Attempt(captured, original.server, original.host.mediaGeneration, original.encoderGeneration,
+                original.host.startedMs, gameTargetMs)
             failedIssue = reason
         }
         issue = failedIssue ?: reason
@@ -123,29 +159,40 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
     private fun ownsRemote(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
         val current = owner ?: return false
         val expected = policyOwner() ?: return false
-        return sameControl(current, control) && ports.owns(current) && value != null &&
+        return sameControl(current, control) && ports.owns(current) && value != null && value.server == route?.server &&
             NativeGameModePolicy.canRestore(expected, current.session, value.host)
     }
     private fun state(desired: Boolean): NativeGameModeController.State {
         val value = lastReceipt
-        // A stopped active stream may defer its remote receipt until playback resumes; native debt must already be settled.
-        val waiting = desired && pausedActive && !nativeObligation && failedIssue == null && stage == Stage.UNRESOLVED &&
-            value != null && !value.host.streaming && !value.host.scoOrMicrophone && value.restored &&
-            sameNativeOwner(value) && ownsRemote(lastControl, value) && value.acl == route?.acl
+        val waiting = desired && waitingForResumedAudio(value)
         return NativeGameModeController.State(desiredOn = desired,
-        available = available, active = stage == Stage.ACTIVE, restoring = stage in RESTORING,
+        available = available, active = stage == Stage.ACTIVE,
+        restoring = stage in RESTORING || replacementWrite?.let { it.mayHaveReachedRemote &&
+            ports.nowMs() - it.observedAfterMs in 0..NativeGameModePolicy.REPORT_WINDOW_MS } == true,
         remoteRestorePending = remoteRestorePending,
-        issue = if (waiting) NativeGameModeController.Issue.WAITING_FOR_AUDIO else issue, hostSupported = hostSupported)
+        issue = if (waiting) NativeGameModeController.Issue.WAITING_FOR_AUDIO else issue, hostSupported = hostSupported,
+        receiverTargetMs = gameTargetMs, receiverReportTenths = value?.host?.delayTenths ?: 0,
+        receiverReportSerial = value?.host?.delaySerial ?: 0, receiverReportAtMs = value?.host?.delayReceivedMs ?: 0)
+    }
+
+    private fun waitingForResumedAudio(value: GameNativeReceipt?): Boolean {
+        // A paused stream can owe a receiver report after local native work has settled.
+        if (!pausedActive || nativeObligation || failedIssue != null) return false
+        return stage == Stage.UNRESOLVED && value != null && !value.host.streaming &&
+            !value.host.scoOrMicrophone && value.restored && sameNativeOwner(value) &&
+            ownsRemote(lastControl, value) && value.acl == route?.acl
     }
 
     suspend fun tick(desired: Boolean, eligible: Boolean, blocked: Boolean,
-        control: GameControlOwner?): NativeGameModeController.State {
+        control: GameControlOwner?, requestedTargetMs: Int = defaultTargetMs): NativeGameModeController.State {
         val becameUnblocked = wasBlocked && !blocked
         wasBlocked = blocked
         if (blocked || !eligible) pausedActive = false
-        val desiredChanged = desired != previousDesired
+        val explicitlyEnabled = desired && !previousDesired
+        val desiredChanged = desired != previousDesired || requestedTargetMs != previousTargetMs
         if (desiredChanged) { failedAttempt = null; failedIssue = null; pausedActive = false }
         previousDesired = desired
+        previousTargetMs = requestedTargetMs
         val changed = !sameControl(lastControl, control)
         if (changed) {
             lastControl = control; capabilityKnown = false; available = false
@@ -155,7 +202,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         }
         if (!eligible) available = false
         if ((eligible && (!capabilityKnown || desired)) || holdSerial > 0 || remoteRestorePending) {
-            val renew = if (stage in RENEWING) holdSerial else 0
+            val renew = if (stage in RENEWING) hold else null
             lastReceipt = ports.snapshot(renew)
             lastReceipt?.let {
                 capabilityKnown = true; available = eligible && it.supported
@@ -164,6 +211,20 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
             }
         }
         val value = lastReceipt
+        if (holdWasReplaced(control, value)) {
+            // Losing the host lease does not restore the earbuds' per-peer buffer.
+            trackReplacement(journalTarget)
+            journalTarget = null
+            finishRestore()
+        }
+        val selectedPeer = control?.peer?.takeIf { eligible && holdSerial == 0L }
+        if (selectedPeer != null && journalPeer != selectedPeer) {
+            trackReplacement(ports.receiverRestoreRecord(selectedPeer))
+            journalPeer = selectedPeer
+        }
+        if (reconcileReplacement(control, value, eligible && !blocked, desiredChanged || becameUnblocked,
+                explicitlyEnabled))
+            return state(desired)
         nativeObligation = value != null && holdSerial > 0 && sameNativeOwner(value) &&
             (value.holding || value.busy || value.restorePending || value.clockPending || value.clockPhase in 2..3)
         val stoppedActive = stage == Stage.ACTIVE && desired && eligible && !blocked && value != null &&
@@ -175,12 +236,14 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
             if (!stoppedActive) recordFailure(NativeGameModeController.Issue.REQUEST_FAILED)
             beginRestore(control, value, forced = true)
         }
-        if (stage != Stage.IDLE && stage != Stage.UNRESOLVED &&
-            (!desired || blocked || !eligible || !sameControl(owner, control) || !ports.owns(owner!!) ||
-                value == null || !sameRoute(value) || !value.host.streaming || value.host.scoOrMicrophone)) {
-            if (stage !in RESTORING) beginRestore(control, value,
-                forced = blocked || !eligible || value == null || !value.host.streaming ||
-                    value.host.scoOrMicrophone || !sameControl(owner, control) || !sameRoute(value))
+        if (stage != Stage.IDLE && stage != Stage.UNRESOLVED && stage !in RESTORING) {
+            val settingChanged = !desired || requestedTargetMs != gameTargetMs
+            val sameOwner = sameControl(owner, control)
+            val routeReady = value != null && sameRoute(value) && value.host.streaming && !value.host.scoOrMicrophone
+            val localBlocked = blocked || !eligible || !sameOwner
+            val admissionLost = localBlocked || !routeReady
+            if (settingChanged || admissionLost || !ports.owns(owner!!))
+                beginRestore(control, value, forced = admissionLost)
         }
         if (stage != Stage.IDLE && stage != Stage.ACTIVE && stage != Stage.UNRESOLVED &&
             ports.nowMs() >= transitionDeadline) {
@@ -193,8 +256,14 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                 releaseNative()
             } else unresolved(NativeGameModeController.Issue.RESTORE_UNCONFIRMED)
         }
+        val waitingForRestore = stage == Stage.RESTORE || stage == Stage.UNRESOLVED
+        val restoreSent = remoteRestorePending && restoreWriteMayHaveReachedRemote
+        if (waitingForRestore && restoreSent && receivedRestoreReport(control, value)) {
+            settleReceiverRestore()
+        }
         when (stage) {
             Stage.IDLE -> {
+                gameTargetMs = requestedTargetMs
                 if (!desired) issue = NativeGameModeController.Issue.NONE
                 else if (!eligible || !available) issue = NativeGameModeController.Issue.UNSUPPORTED
                 else if (blocked) issue = NativeGameModeController.Issue.BUSY
@@ -204,18 +273,19 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                 else {
                     failedAttempt = null; failedIssue = null
                     val expected = NativeGameModePolicy.Owner(control.peer, value.host.mediaGeneration, control.session)
-                    if (!NativeGameModePolicy.canApply(expected, control.session, value.host, ports.nowMs()))
+                    if (!NativeGameModePolicy.canApply(expected, control.session, value.host, ports.nowMs(), gameTargetMs))
                         issue = when {
                             !value.host.streaming -> NativeGameModeController.Issue.WAITING_FOR_AUDIO
                             value.host.delayTenths !in 1..65534 -> NativeGameModeController.Issue.WAITING_FOR_TIMING
-                            value.host.delayTenths < 600 -> NativeGameModeController.Issue.UNSUPPORTED
+                            value.host.delayTenths < gameTargetMs * 10 -> NativeGameModeController.Issue.WAITING_FOR_TIMING
                             else -> NativeGameModeController.Issue.WAITING_FOR_AUDIO
                         }
                     else {
                         owner = control; route = value; pausedActive = false; issue = NativeGameModeController.Issue.NONE
                         transitionDeadline = ports.nowMs() + 15_000
                         val result = ports.prepare(control, value)
-                        holdSerial = result?.submittedSerial ?: 0
+                        hold = result?.takeIf { it.server == value.server && it.submittedSerial > 0 }
+                            ?.let { GameNativeHold(it.submittedSerial, it.server) }
                         if (holdSerial > 0) { stage = Stage.HOLD; nativeObligation = true }
                         else {
                             recordFailure(NativeGameModeController.Issue.REQUEST_FAILED)
@@ -226,15 +296,24 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
             }
             Stage.HOLD -> {
                 if (value != null && verifiedHold(value)) {
+                    if (value.server != null) {
+                        val record = NativeGameRestoreRecord.from(value)
+                        if (record == null || !ports.rememberReceiverWrite(record)) {
+                            recordFailure(NativeGameModeController.Issue.REQUEST_FAILED)
+                            beginRestore(control, value, forced = true)
+                            return state(desired)
+                        }
+                        journalTarget = record
+                    }
                     beforeReport = value.host.delaySerial
                     // A failed write can still have reached the remote; cleanup owns it before attempting IO.
                     val wasRemoteRestorePending = remoteRestorePending
                     remoteRestorePending = true
-                    val write = ports.target(owner!!, route!!, holdSerial, 60)
-                    if (!write.sent && !write.mayHaveReachedRemote) remoteRestorePending = wasRemoteRestorePending
+                    val write = ports.target(owner!!, route!!, holdSerial, gameTargetMs)
+                    if (!write.sent && !write.mayHaveReachedRemote && !wasRemoteRestorePending) settleReceiverRestore()
                     sentAt = write.observedAfterMs
                     sentAtNs = write.observedAfterNs
-                    phaseDeadline = sentAt + 2000
+                    phaseDeadline = sentAt + NativeGameModePolicy.REPORT_WINDOW_MS
                     if (write.sent) stage = Stage.REPORT_ON
                     else {
                         recordFailure(NativeGameModeController.Issue.REQUEST_FAILED)
@@ -253,30 +332,31 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                         value.host, beforeReport, sentAt, ports.nowMs(), sentAtNs)
                     else NativeGameModePolicy.freshReport(expected, owner!!.session, value.host,
                         beforeReport, sentAt, ports.nowMs(), sentAtNs)
-                if (fresh) {
-                    if (restoring) restoreReportSeen = true
-                    val clock = NativeGameModePolicy.clock(value.host.delayTenths, if (restoring) 150 else 60)
+                val target = if (restoring) NativeGameModePolicy.RESTORE_TARGET_MS else gameTargetMs
+                val clock = if (fresh) NativeGameModePolicy.clock(value.host.delayTenths, target) else null
+                val clockDeadline = phaseDeadline + (if (restoring) 0L else CLOCK_START_GRACE_MS)
+                if (fresh && clock != null) {
+                    // This is timing evidence from the owned receiver. The local clock
+                    // adjustment and controller restoration still have to settle separately.
+                    if (restoring) settleReceiverRestore()
                     if (restoring && !restoreNeedsClock) {
-                        remoteRestorePending = false
                         releaseNative()
-                    } else if (clock == null) {
-                        if (restoring) releaseNative() else {
-                            recordFailure(NativeGameModeController.Issue.CLOCK_UNCONFIRMED)
-                            beginRestore(control, value, forced = true)
-                        }
                     } else if (clock.intervalTenths == 10 && clock.driftMs == 0) {
-                        if (restoring) { remoteRestorePending = false; releaseNative() }
+                        if (restoring) releaseNative()
                         else { stage = Stage.ACTIVE; issue = NativeGameModeController.Issue.NONE }
+                    } else if (ports.nowMs() > clockDeadline) {
+                        recordFailure(NativeGameModeController.Issue.CLOCK_UNCONFIRMED)
+                        if (restoring) releaseNative() else beginRestore(control, value, forced = true)
                     } else if (!blocked && value.host.streaming && value.host.encoderReady && !value.host.scoOrMicrophone) {
                         clockBefore = value.clockSerial
                         val result = ports.beginClock(holdSerial, owner!!, route!!, clock, restoring)
                         clockRequest = result?.clockRequest ?: 0
                         if (clockRequest > 0) stage = if (restoring) Stage.CLOCK_OFF else Stage.CLOCK_ON
-                        else if (restoring) releaseNative() else {
+                        else {
                             recordFailure(NativeGameModeController.Issue.CLOCK_UNCONFIRMED)
-                            beginRestore(control, value, forced = true)
+                            if (restoring) releaseNative() else beginRestore(control, value, forced = true)
                         }
-                    } else if (restoring) { remoteRestorePending = false; releaseNative() }
+                    } else if (restoring) releaseNative()
                 } else if (ports.nowMs() >= phaseDeadline) {
                     issue = NativeGameModeController.Issue.REPORT_UNCONFIRMED
                     if (restoring) releaseNative() else {
@@ -298,7 +378,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                     } else if (value.clockSerial > clockBefore && value.clockEncoder == route!!.encoderGeneration &&
                         value.clockPeer == owner!!.peer) {
                         if (value.clockPhase == 4 && value.clockInterval == 10) {
-                            if (restoring) { remoteRestorePending = false; releaseNative() }
+                            if (restoring) releaseNative()
                             else { stage = Stage.ACTIVE; issue = NativeGameModeController.Issue.NONE }
                         } else if (value.clockPhase in setOf(5, 6)) {
                             recordFailure(NativeGameModeController.Issue.CLOCK_UNCONFIRMED)
@@ -312,22 +392,14 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                     beginRestore(control, value, forced = true)
             }
             Stage.RESTORE -> {
-                if (remoteRestorePending && restoreWriteMayHaveReachedRemote && !restoreReportSeen && ownsRemote(control, value) &&
-                    NativeGameModePolicy.freshRestoreReport(policyOwner()!!, owner!!.session, value!!.host,
-                        beforeReport, sentAt, ports.nowMs(), sentAtNs)) {
-                    restoreReportSeen = true
-                    remoteRestorePending = false
-                }
-                // Native cleanup can finish before the remote response arrives. Keep the
-                // existing bounded wait so a later, still-fresh report can settle it.
                 if (finishUnchangedPrepare(value)) return state(desired)
-                if (value != null && sameNativeOwner(value) && value.restored && !remoteRestorePending)
+                if (nativeRestoreSettled(value) && !remoteRestorePending)
                     finishRestore()
                 else if (ports.nowMs() >= phaseDeadline) unresolved(NativeGameModeController.Issue.RESTORE_UNCONFIRMED)
             }
             Stage.UNRESOLVED -> {
                 if (finishUnchangedPrepare(value)) return state(desired)
-                if (value != null && sameNativeOwner(value) && value.restored) {
+                if (value != null && nativeRestoreSettled(value)) {
                     if (!remoteRestorePending) finishRestore()
                     else if (!blocked && ownsRemote(control, value) && value.host.streaming &&
                         (value.host.startedMs != lastRestoreStart || becameUnblocked || desiredChanged || restoreRetryRequested))
@@ -338,6 +410,92 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         return state(desired)
     }
 
+    private fun holdWasReplaced(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
+        val previousServer = hold?.server ?: return false
+        val currentServer = value?.server ?: return false
+        if (currentServer != previousServer) return true
+        val saved = journalTarget ?: return false
+        return (value.nativeIdle && saved.retiredBy(value)) ||
+            (!sameControl(owner, control) && saved.ready(value))
+    }
+
+    private fun receivedRestoreReport(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
+        val expected = policyOwner() ?: return false
+        return value != null && ownsRemote(control, value) &&
+            NativeGameModePolicy.freshRestoreReport(expected, expected.controlSession, value.host,
+                beforeReport, sentAt, ports.nowMs(), sentAtNs)
+    }
+
+    private fun nativeRestoreSettled(value: GameNativeReceipt?): Boolean =
+        value != null && sameNativeOwner(value) && value.restored && !nativeObligation
+
+    private suspend fun settleReceiverRestore() {
+        journalTarget?.let { ports.forgetReceiverWrite(it) }
+        journalTarget = null
+        remoteRestorePending = false
+    }
+
+    private fun trackReplacement(record: NativeGameRestoreRecord?) {
+        replacement = record
+        replacementOwner = null
+        replacementWrite = null
+        replacementRoute = null
+        replacementRetried = false
+        remoteRestorePending = record != null
+    }
+
+    private suspend fun reconcileReplacement(control: GameControlOwner?, value: GameNativeReceipt?,
+        allowed: Boolean, retryWithoutWire: Boolean, explicitlyEnabled: Boolean): Boolean {
+        val record = replacement ?: return false
+        issue = NativeGameModeController.Issue.RESTORE_UNCONFIRMED
+        val ownerChanged = control != null && !sameControl(control, replacementOwner)
+        val retryRefusedWrite = replacementWrite?.mayHaveReachedRemote == false && (retryWithoutWire || ownerChanged)
+        if (replacementRouteRetired(value) || retryRefusedWrite) trackReplacement(record)
+
+        if (value == null || control?.peer != record.peer || !ports.owns(control)) return true
+        if (!record.canRestoreReceiver(value)) return true
+        if (replacementConfirmed(control, value)) {
+            ports.forgetReceiverWrite(record)
+            trackReplacement(null)
+            return false
+        }
+        if (allowed) sendReplacementRestore(control, record, value, explicitlyEnabled)
+        return true
+    }
+
+    private fun replacementRouteRetired(value: GameNativeReceipt?): Boolean {
+        val attempted = replacementRoute ?: return false
+        if (attempted.server == null || value?.server == null) return false
+        if (value.server != attempted.server) return true
+        if (!value.routeValid) return false
+        return value.host.mediaGeneration > attempted.host.mediaGeneration ||
+            (value.host.mediaGeneration == attempted.host.mediaGeneration && value.startedNs > attempted.startedNs)
+    }
+
+    private fun replacementConfirmed(control: GameControlOwner, value: GameNativeReceipt): Boolean {
+        val write = replacementWrite ?: return false
+        if (!write.mayHaveReachedRemote || !sameControl(control, replacementOwner) ||
+            replacementRoute?.sameReceiverRoute(value) != true) return false
+        val expected = NativeGameModePolicy.Owner(control.peer, value.host.mediaGeneration, control.session)
+        return NativeGameModePolicy.freshRestoreReport(expected, control.session, value.host, beforeReport,
+            write.observedAfterMs, ports.nowMs(), write.observedAfterNs)
+    }
+
+    private suspend fun sendReplacementRestore(control: GameControlOwner, record: NativeGameRestoreRecord,
+        value: GameNativeReceipt, explicitlyEnabled: Boolean) {
+        val write = replacementWrite
+        val retry = write?.mayHaveReachedRemote == true && !replacementRetried && explicitlyEnabled &&
+            ports.nowMs() - write.observedAfterMs > NativeGameModePolicy.REPORT_WINDOW_MS
+        if (write != null && !retry) return
+        val result = ports.restoreReplacedReceiver(control, record, value)
+        if (retry && !result.mayHaveReachedRemote) return
+        beforeReport = value.host.delaySerial
+        replacementOwner = control
+        replacementRoute = value
+        replacementWrite = result
+        replacementRetried = retry
+    }
+
     private suspend fun beginRestore(control: GameControlOwner?, value: GameNativeReceipt?, forced: Boolean) {
         if (finishUnchangedPrepare(value)) return
         restoreRetryRequested = false
@@ -345,24 +503,23 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         lastRestoreStart = value?.host?.startedMs ?: Long.MIN_VALUE
         restoreNeedsClock = !forced && value?.holding == true
         issue = if (ownsRemote(control, value)) issue else NativeGameModeController.Issue.OWNER_LOST
-        if (holdSerial > 0) ports.cancelClock(holdSerial)
-        restoreReportSeen = false
+        hold?.let { ports.cancelClock(it) }
         restoreWriteMayHaveReachedRemote = false
         if (remoteRestorePending && ownsRemote(control, value)) {
             beforeReport = value!!.host.delaySerial
             restoreWriteMayHaveReachedRemote = true
-            val write = ports.target(owner!!, route!!, holdSerial, 150)
+            val write = ports.target(owner!!, route!!, holdSerial, NativeGameModePolicy.RESTORE_TARGET_MS)
             restoreWriteMayHaveReachedRemote = write.sent || write.mayHaveReachedRemote
             sentAt = write.observedAfterMs
             sentAtNs = write.observedAfterNs
-            phaseDeadline = sentAt + 2000
+            phaseDeadline = sentAt + NativeGameModePolicy.REPORT_WINDOW_MS
             if (write.sent && !forced) { stage = Stage.REPORT_OFF; return }
         }
         releaseNative()
     }
 
     private suspend fun releaseNative() {
-        if (holdSerial > 0) ports.restore(holdSerial)
+        hold?.let { ports.restore(it) }
         stage = Stage.RESTORE
         phaseDeadline = ports.nowMs() + 2500
     }
@@ -383,17 +540,18 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
 
     private fun finishRestore() {
         restoreRetryRequested = false; pausedActive = false
-        holdSerial = 0; nativeObligation = false
+        hold = null; nativeObligation = false
         stage = Stage.IDLE; owner = null; route = null
         issue = failedIssue ?: NativeGameModeController.Issue.NONE
     }
 
     suspend fun shutdown(control: GameControlOwner?) {
-        if (holdSerial == 0L && !remoteRestorePending) return
+        if (holdSerial == 0L) return
         beginRestore(control, lastReceipt, forced = true)
     }
 
     private companion object {
+        const val CLOCK_START_GRACE_MS = 500L
         val RESTORING = setOf(Stage.REPORT_OFF, Stage.CLOCK_OFF, Stage.RESTORE)
         val RENEWING = setOf(Stage.HOLD, Stage.REPORT_ON, Stage.CLOCK_ON, Stage.ACTIVE,
             Stage.REPORT_OFF, Stage.CLOCK_OFF)

@@ -42,6 +42,12 @@ internal fun NativeHeadTrackingSettingContent(
             state.enabled == null -> R.string.spatial_audio_loading
             !state.available && state.enabled != true -> if (state.reason == "spatial_disabled")
                 R.string.spatial_head_tracking_needs_spatial else R.string.spatial_audio_unavailable
+            state.enabled && state.renderedTracking == true -> R.string.spatial_head_tracking_atmos_active
+            state.enabled && state.active -> R.string.spatial_head_tracking_sending_motion
+            state.enabled && state.actualAudio && state.renderedSpatial == true && state.renderedTracking == false ->
+                if (state.externalMotionConnected) R.string.spatial_head_tracking_atmos_waiting
+                else R.string.spatial_head_tracking_atmos_helper
+            state.enabled -> R.string.spatial_head_tracking_waiting
             else -> R.string.spatial_head_tracking_description
         }
         StyledToggleContent(Modifier, label = title, description = stringResource(description),

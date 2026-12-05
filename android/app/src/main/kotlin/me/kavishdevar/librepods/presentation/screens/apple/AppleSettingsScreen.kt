@@ -86,6 +86,7 @@ import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import me.kavishdevar.librepods.utils.NativeGameModeController
+import me.kavishdevar.librepods.utils.NativeGameModePolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
@@ -442,6 +443,8 @@ fun AppleSettingsScreen(
                     adaptiveVolumeEnabled = canWriteControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG),
                     conversationAwarenessEnabled = canWriteControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG),
                     spatialAudioContent = spatialAudioContent.takeUnless { dongle },
+                    gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(settings.nativeGameReceiverTargetMs),
+                    onGameModeTargetChanged = { targetMs -> updateSettings { it.copy(nativeGameReceiverTargetMs = targetMs) } },
                 )
             }
 

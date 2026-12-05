@@ -35,8 +35,8 @@ internal class CompanionHolds(
     }
 
     /** Persists the new choice first; returns false and keeps the old one when it cannot be saved. */
-    fun set(address: MacAddress, held: Boolean): Boolean = synchronized(lock) {
-        if (!ready) return false
+    fun set(address: MacAddress, held: Boolean, stillCurrent: () -> Boolean = { true }): Boolean = synchronized(lock) {
+        if (!ready || !stillCurrent()) return false
         if (released.contains(address) == held) return true
         val next = released.toMutableSet().apply { if (held) add(address) else remove(address) }
         try { store().save(next.map { it.value }.toSet()) }

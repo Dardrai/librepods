@@ -17,7 +17,8 @@ void selfCheck() {
     for (const char* mode : {"--silent", "--tones"}) {
         const char* basic[] = {"probe", mode, "4791"};
         assert(parseOptions(3, basic, &options));
-        assert(options.deviceId == 4791 && !options.baseline && !options.selfCheck);
+        assert(options.deviceId == 4791 && !options.baseline && !options.selfCheck && !options.stereo);
+        assert(options.durationSeconds == kDefaultSeconds);
         assert(options.tones == (std::strcmp(mode, "--tones") == 0));
         const char* baseline[] = {"probe", mode, "2147483647", "--baseline"};
         assert(parseOptions(4, baseline, &options) && options.baseline && options.deviceId == 2147483647);
@@ -28,13 +29,23 @@ void selfCheck() {
     assert(!parseOptions(3, badMode, &options));
     const char* badFlag[] = {"probe", "--tones", "4791", "--force"};
     assert(!parseOptions(4, badFlag, &options));
+    const char* stereo[] = {"probe", "--silent-stereo", "4791", "60"};
+    assert(parseOptions(4, stereo, &options) && options.stereo && !options.tones && !options.baseline && options.durationSeconds == 60);
+    const char* stereoBaseline[] = {"probe", "--silent-stereo", "4791", "600", "--baseline"};
+    assert(parseOptions(5, stereoBaseline, &options) && options.stereo && !options.tones && options.baseline &&
+           options.durationSeconds == kMaxStereoSeconds);
+    assert(!parseOptions(3, stereo, &options));
+    for (const char* duration : {"", "0", "7", "601", "-20", "30s", "99999999999999999999"}) {
+        const char* invalid[] = {"probe", "--silent-stereo", "4791", duration};
+        assert(!parseOptions(4, invalid, &options));
+    }
     for (const char* id : {"", "0", "-1", "+1", " 1", "1 ", "1x", "2147483648", "99999999999999999999"}) {
         const char* invalid[] = {"probe", "--silent", id};
         assert(!parseOptions(3, invalid, &options));
     }
     std::array<float, kBlockFrames * kChannels> block{};
     std::array<double, kChannels> energy{};
-    for (int64_t first = 0; first < kTotalFrames; first += kBlockFrames) {
+    for (int64_t first = 0; first < int64_t(kRate) * kDefaultSeconds; first += kBlockFrames) {
         fillFrames(block.data(), first, kBlockFrames, false);
         for (float value : block) assert(value == 0);
         fillFrames(block.data(), first, kBlockFrames, true);
@@ -59,7 +70,7 @@ void selfCheck() {
     for (int frame = 0; frame < kFadeFrames; ++frame) {
         assert(std::abs(fade[size_t(frame) * kChannels]) <= kPeak * float(frame) / kFadeFrames + 0.000000001F);
     }
-    std::puts("Spatial audio CLI, 8-second silent/tone pattern, channel isolation, peak and fade bounds: passed");
+    std::puts("Spatial audio CLI, stereo duration bounds, 8-second pattern, channel isolation, peak and fades: passed");
 }
 
 }  // namespace spatial_audio_probe

@@ -4,12 +4,11 @@ These contracts follow the captured formats and NTPods implementation at
 [`58ad399`](https://github.com/Ripthulhu/ntpods/tree/58ad3998f18e89ea1ed611b9a2e8aec11b7382bf).
 They describe wire handling, not a guarantee that every feature works on every host.
 
-Native Android AAC-ELD and coordinated Game Mode remain research work. See
-the [Xposed integration boundaries](AAC-ELD-XPOSED.md) and
-[Game Mode ownership and timing contract](GAME-MODE.md). MediaCodec support,
-Apple identity and a successful receiver-buffer write do not establish an
-active low-latency Bluetooth route. The existing USB Game Mode control is a
-separate, implemented path.
+For the implemented message names, see the [AACP opcode index](../docs/opcodes.md).
+Supported rooted Pixel builds can try [native AAC-ELD](AAC-ELD-XPOSED.md) and
+[direct Bluetooth Game Mode](GAME-MODE.md). Game Mode requires a verified
+native route and a fresh timing report after the target write. The
+[Pico dongle](DONGLE.md) owns its own Game Mode transition.
 
 ## Dongle settings
 
@@ -1005,6 +1004,16 @@ names, model gates, stream ownership and cleanup rules. Ordinary AirPods 3
 Pro 3 keeps the captured SensorDataWX path. Existing gesture channels stay
 compatible, while complete raw motion is available separately. Android's debug
 interval now updates the live stream without silently changing old defaults.
+
+On Android, packed WX reports with log types 5 and 7 use the validated
+current motion service and the 56-byte layout. Type 7 requires one packed
+stream entry. The 56-byte form has no counter and retains its device
+timestamp. Acknowledgements and repeated poses do not count as fresh samples.
+During the controlled 60 ms Game Mode comparison with one AAC-ELD frame per
+packet, the Pixel received roughly 30 fresh poses per second. The matching
+Tahoe capture reached roughly 47 per second. The Pixel183 code retains the
+short-report decoder and drops the FIFO-acknowledgement waiting experiment.
+Packet grouping by itself did not establish the higher rate on the Pixel.
 
 Once a fresh current-device identity establishes hearing support, one `0x001B`
 calendar-clock message is submitted for that control connection:

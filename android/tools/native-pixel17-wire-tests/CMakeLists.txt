@@ -18,4 +18,4 @@ target_compile_definitions(pixel17_wire_test_q31 PRIVATE ELD_PIXEL17_WIRE_TESTIN
 target_compile_options(pixel17_wire_test_q31 PRIVATE -Wall -Wextra -Werror)
 add_test(NAME pixel17_wire_test_q31 COMMAND pixel17_wire_test_q31)
 
-target_compile_definitions(pixel17_wire_test_q31 PRIVATE ELD_PRIVATE_WIDE_PCM=1)
+target_compile_definitions(pixel17_wire_test_q31 PRIVATE ELD_PRIVATE_WIDE_PCM=1 LIBREPODS_PACKET_PAIR_TRIAL=1)

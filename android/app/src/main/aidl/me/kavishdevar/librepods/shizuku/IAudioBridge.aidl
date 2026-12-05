@@ -58,5 +58,6 @@ interface IAudioBridge {
     Bundle inspectAtmosSpatial(String address, IPlaybackRecoveryOwner owner) = 41;
     Bundle setAtmosSpatial(String address, IPlaybackRecoveryOwner owner,
         boolean spatialEnabled, boolean headTrackingEnabled, long choiceEpoch) = 42;
+    boolean checkSelectedVolumeSync(String address, IPlaybackRecoveryOwner owner, IBinder visit) = 43;
     void destroy() = 16777114;
 }

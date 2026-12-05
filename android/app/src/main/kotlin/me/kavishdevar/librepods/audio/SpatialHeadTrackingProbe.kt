@@ -174,7 +174,7 @@ internal class SpatialHeadTrackingProbe(
                             roleRaw, metadata.modelNumber, metadata.version1), calibratedProfile) }.getOrDefault(false)
                         check(saved) { "profile_save_failed" }
                         if (!BuildConfig.DEBUG) {
-                            reason = "Calibration complete."
+                            reason = "profile_saved"
                             return@coroutineScope
                         }
                         onStatus("Calibration accepted. Preparing Android's head-tracking sensor…")

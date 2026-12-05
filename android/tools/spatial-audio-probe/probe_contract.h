@@ -11,18 +11,31 @@ namespace spatial_audio_probe {
 constexpr int32_t kRate = 48000;
 constexpr int32_t kChannels = 6;
 constexpr int32_t kBlockFrames = 480;
-constexpr int64_t kTotalFrames = int64_t(kRate) * 8;
-constexpr int64_t kDurationNs = 8000000000LL;
+constexpr int32_t kDefaultSeconds = 8;
+constexpr int32_t kMaxStereoSeconds = 600;
 constexpr int32_t kFadeFrames = kRate / 100;
 constexpr float kPeak = 0.03F;
 constexpr double kPi = 3.14159265358979323846;
 
 struct Options {
     int32_t deviceId = 0;
+    int32_t durationSeconds = kDefaultSeconds;
     bool tones = false;
+    bool stereo = false;
     bool baseline = false;
     bool selfCheck = false;
 };
+
+inline int32_t parsePositive(const char* value, int32_t limit) {
+    int32_t parsed = 0;
+    for (const char* digit = value; *digit; ++digit) {
+        if (*digit < '0' || *digit > '9') return 0;
+        const int next = *digit - '0';
+        if (parsed > (limit - next) / 10) return 0;
+        parsed = parsed * 10 + next;
+    }
+    return parsed;
+}
 
 inline bool parseOptions(int argc, const char* const* argv, Options* result) {
     if (!argv || !result) return false;
@@ -30,19 +43,20 @@ inline bool parseOptions(int argc, const char* const* argv, Options* result) {
     if (argc == 2 && std::strcmp(argv[1], "--self-check") == 0) {
         parsed.selfCheck = true;
     } else {
-        if ((argc != 3 && argc != 4) ||
-            (std::strcmp(argv[1], "--silent") != 0 && std::strcmp(argv[1], "--tones") != 0)) return false;
-        if (argc == 4 && std::strcmp(argv[3], "--baseline") != 0) return false;
-        if (!argv[2][0]) return false;
-        for (const char* digit = argv[2]; *digit; ++digit) {
-            if (*digit < '0' || *digit > '9') return false;
-            const int value = *digit - '0';
-            if (parsed.deviceId > (std::numeric_limits<int32_t>::max() - value) / 10) return false;
-            parsed.deviceId = parsed.deviceId * 10 + value;
-        }
-        if (parsed.deviceId <= 0) return false;
+        if (argc < 3) return false;
+        parsed.stereo = std::strcmp(argv[1], "--silent-stereo") == 0;
         parsed.tones = std::strcmp(argv[1], "--tones") == 0;
-        parsed.baseline = argc == 4;
+        if (!parsed.stereo && !parsed.tones && std::strcmp(argv[1], "--silent") != 0) return false;
+        const int flagIndex = parsed.stereo ? 4 : 3;
+        if (argc != flagIndex && argc != flagIndex + 1) return false;
+        parsed.baseline = argc == flagIndex + 1;
+        if (parsed.baseline && std::strcmp(argv[flagIndex], "--baseline") != 0) return false;
+        parsed.deviceId = parsePositive(argv[2], std::numeric_limits<int32_t>::max());
+        if (parsed.deviceId == 0) return false;
+        if (parsed.stereo) {
+            parsed.durationSeconds = parsePositive(argv[3], kMaxStereoSeconds);
+            if (parsed.durationSeconds < kDefaultSeconds) return false;
+        }
     }
     *result = parsed;
     return true;

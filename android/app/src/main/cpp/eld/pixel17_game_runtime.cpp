@@ -24,7 +24,7 @@ struct Runtime {
     struct Tick { Runtime* runtime; uint64_t serial; bool ran=false; };
     struct ClockBegin {
         Runtime* runtime; uint64_t serial, lease, request, epoch;
-        Pixel17HciOwner owner; uint32_t interval, drift; bool ran=false;
+        Pixel17HciOwner owner; uint32_t interval, drift; bool pace_drain=false, ran=false;
         uint64_t deadline_ns=0;
     };
     std::mutex mutex;
@@ -553,7 +553,7 @@ struct Runtime {
         }
         EncoderClockAdmission admission;
         const auto serial=valid ? encoder_clock_begin_checked(task.owner.peer,6,task.owner.encoder_generation,
-                                                              task.interval,task.drift,&admission) : 0;
+                                                              task.interval,task.drift,&admission,task.pace_drain) : 0;
         const auto actual=encoder_clock_status();
         bool cancelled=false;
         {
@@ -713,10 +713,10 @@ bool pixel17_game_restore(uint64_t lease,uint64_t serial) {
     r->queue_tick(); return true;
 }
 uint64_t pixel17_game_clock_begin(uint64_t lease,uint64_t serial,const Pixel17HciOwner& expected,
-                                  uint32_t interval,uint32_t drift) {
+                                  uint32_t interval,uint32_t drift,bool pace_drain) {
     auto* r=get();
     if(!r || !lease || !serial || (interval!=9 && interval!=11) || !drift || drift>500 ||
-       r->main->quarantined()) return 0;
+       (pace_drain && (interval!=11 || drift>111)) || r->main->quarantined()) return 0;
     const auto actual=encoder_clock_status();
     if(actual.phase==EncoderClockPhase::Armed || actual.phase==EncoderClockPhase::Active) return 0;
     uint64_t request,epoch,deadline;
@@ -733,7 +733,7 @@ uint64_t pixel17_game_clock_begin(uint64_t lease,uint64_t serial,const Pixel17Hc
         r->status.clock={}; r->status.clock_observed_ns=0;
         deadline=std::min(r->status.lease_deadline_ns/1000,r->clock.now(r->clock.clock_context)+1000000);
     }
-    auto* task=new(std::nothrow) Runtime::ClockBegin{r,serial,lease,request,epoch,expected,interval,drift};
+    auto* task=new(std::nothrow) Runtime::ClockBegin{r,serial,lease,request,epoch,expected,interval,drift,pace_drain};
     if(!task) {
         std::lock_guard<std::mutex> lock(r->mutex);
         if(r->clock_epoch==epoch) r->status.clock_pending=false;

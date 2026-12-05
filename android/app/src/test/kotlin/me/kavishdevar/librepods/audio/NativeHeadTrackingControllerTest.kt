@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -40,6 +43,7 @@ import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import me.kavishdevar.librepods.shizuku.HeadTrackerPoseGate
 import me.kavishdevar.librepods.shizuku.HeadTrackerUhidProtocol
+import me.kavishdevar.librepods.utils.NativeGameModeController
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,7 +66,8 @@ class NativeHeadTrackingControllerTest {
         spatialInitiallyOn: Boolean = true, nativeAtmos: Boolean = false, atmosSupported: Boolean = false,
         headInitiallyOn: Boolean? = false, clearSavedChoices: Boolean = true, atmosKnown: Boolean = true,
         rootInitiallyReady: Boolean = true, source: Flow<MotionSample?> = MutableStateFlow(null),
-        atmosAbsent: Boolean = false, sourceTiming: Map<String, Long> = emptyMap()) : AutoCloseable {
+        atmosAbsent: Boolean = false, sourceTiming: Map<String, Long> = emptyMap(),
+        gameMode: MutableStateFlow<NativeGameModeController.State>? = null) : AutoCloseable {
         val parent = CoroutineScope(SupervisorJob())
         val started = CopyOnWriteArrayList<Any>()
         val released = CopyOnWriteArrayList<Any>()
@@ -154,7 +159,7 @@ class NativeHeadTrackingControllerTest {
                 }
             }
             controller = NativeHeadTrackingController(device, parent, blocked::get, current::get,
-                bridge, profiles, source, Dispatchers.Default, enableAtmos = nativeAtmos)
+                bridge, profiles, source, Dispatchers.Default, enableAtmos = nativeAtmos, gameMode = gameMode)
         }
         override fun close() { controller.close(); parent.cancel() }
     }
@@ -772,6 +777,128 @@ class NativeHeadTrackingControllerTest {
         }
     }
 
+    @Test fun gameModePollingUsesPublicFirmwareWithoutChangingTheCalibrationKey() = runBlocking {
+        val game = MutableStateFlow(NativeGameModeController.State(desiredOn = true, active = true))
+        for ((version1, version3, expectedInterval) in listOf(
+            Triple("91.3431046004000000.29", "9503472", 20_000L),
+            Triple("90.3431000025000000.6807", "9442752", 10_000L),
+        )) Target(gameMode = game).use { f ->
+            f.metadata.value = f.metadata.value.copy(version1 = version1, version3 = version3)
+            assertEquals(version1, spatialPoseProfileKey(f.device)?.firmware)
+            f.openNative = {
+                f.reporting.get().invoke(true, 10_000_000)
+                ShizukuAudioClient.HeadTrackerLease(Bundle(), { Bundle() }, { Bundle() })
+            }
+            waitUntil { f.controller.state.value.available }
+            f.controller.setEnabled(true)
+            waitUntil { f.controller.timingSnapshot().getLong("requested_interval_us") != 0L }
+            assertEquals(expectedInterval, f.controller.timingSnapshot().getLong("requested_interval_us"))
+        }
+    }
+
+    @Test fun activeGameModeRequestsPollingAndRestoresPushForTheSameStream() = runBlocking {
+        Target().use { f ->
+            val game = MutableStateFlow(NativeGameModeController.State(desiredOn = true))
+            val input = Channel<MotionSample?>(Channel.UNLIMITED)
+            val clock = AtomicLong(HOST_START)
+            val timing = HeadTrackingTiming()
+            val poses = CopyOnWriteArrayList<SpatialPose>()
+            val job = async {
+                streamCalibratedHeadMotion(f.device, input.receiveAsFlow(), identity, 7, { true },
+                    timing, now = clock::get, gameMode = game) { pose, _ -> poses += pose }
+            }
+            fun send(tick: Int) { input.trySend(MotionSample(report(tick), clock.addAndGet(20_000_000))) }
+            try {
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 10_000L }
+                send(5); send(6)
+                waitUntil { poses.size == 1 }
+                assertEquals(1, f.started.size)
+
+                game.value = game.value.copy(active = true)
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 20_000L }
+                assertFalse(timing.snapshot().getBoolean("fallback_rate"))
+                // A coherent queued push pair can arrive after the write and before polling begins.
+                send(7); send(8)
+                waitUntil { poses.size == 2 }
+                send(1); send(2)
+                waitUntil { poses.size == 3 }
+
+                game.value = game.value.copy(active = false)
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 10_000L }
+                send(8); send(9)
+                waitUntil { poses.size == 4 }
+                assertEquals(listOf(120_000_000L, 160_000_000L, 200_000_000L, 240_000_000L),
+                    poses.map { it.timestampNs })
+                assertTrue(poses.all { it.discontinuity == 7 })
+                assertEquals(3L, timing.snapshot().getLong("source_epochs"))
+                assertEquals(3, f.started.size)
+                assertEquals(1, f.started.toSet().size)
+            } finally { job.cancelAndJoin() }
+            assertEquals(listOf(f.started.first()), f.released.toList())
+        }
+    }
+
+    @Test fun stalledGamePollingRestoresPushOnlyOnce() = runBlocking {
+        Target().use { f ->
+            val game = MutableStateFlow(NativeGameModeController.State(desiredOn = true, active = true))
+            val input = Channel<MotionSample?>(Channel.UNLIMITED)
+            val clock = AtomicLong(HOST_START)
+            val timing = HeadTrackingTiming()
+            val poses = CopyOnWriteArrayList<SpatialPose>()
+            val calibratedInPushClock = checkNotNull(SpatialPoseProfile.fromBasis(identity.headFromRaw))
+            ReflectionHelpers.setField(calibratedInPushClock, "referenceTimestampNs", 999_000_000L)
+            ReflectionHelpers.setField(calibratedInPushClock, "referenceCounter", 999L)
+            val job = async {
+                streamCalibratedHeadMotion(f.device, input.receiveAsFlow(), calibratedInPushClock, 7, { true },
+                    timing, now = clock::get, gameMode = game) { pose, _ -> poses += pose }
+            }
+            try {
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 20_000L }
+                input.send(MotionSample(report(1), clock.addAndGet(20_000_000)))
+                input.send(MotionSample(report(2), clock.addAndGet(20_000_000)))
+                waitUntil { poses.size == 1 }
+                clock.addAndGet(200_000_000)
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 10_000L }
+                assertEquals("game_poll_stalled", timing.snapshot().getString("first_fallback_reason"))
+                game.value = game.value.copy(receiverTargetMs = 25)
+                clock.addAndGet(200_000_000)
+                delay(50)
+                assertEquals(2, f.started.size)
+                assertSame(f.started[0], f.started[1])
+            } finally { job.cancelAndJoin() }
+            assertEquals(listOf(f.started.first()), f.released.toList())
+        }
+    }
+
+    @Test fun liveGamePollingWithoutNewPosesRestoresPushWithinTheFreshnessBudget() = runBlocking {
+        Target().use { f ->
+            val game = MutableStateFlow(NativeGameModeController.State())
+            val input = Channel<MotionSample?>(Channel.UNLIMITED)
+            val clock = AtomicLong(HOST_START)
+            val timing = HeadTrackingTiming()
+            val poses = CopyOnWriteArrayList<SpatialPose>()
+            val job = async {
+                streamCalibratedHeadMotion(f.device, input.receiveAsFlow(), identity, 7, { true },
+                    timing, now = clock::get, gameMode = game) { pose, _ -> poses += pose }
+            }
+            try {
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 10_000L }
+                input.send(MotionSample(report(1), clock.addAndGet(20_000_000)))
+                input.send(MotionSample(report(2), clock.addAndGet(20_000_000)))
+                waitUntil { poses.size == 1 }
+                game.value = game.value.copy(active = true)
+                waitUntil { timing.snapshot().getLong("requested_interval_us") == 20_000L }
+                clock.addAndGet(151_000_000)
+                withTimeout(250) {
+                    while (timing.snapshot().getLong("requested_interval_us") != 10_000L) delay(5)
+                }
+                assertEquals("game_poll_stalled", timing.snapshot().getString("first_fallback_reason"))
+                assertEquals(3, f.started.size)
+                assertEquals(1, f.started.toSet().size)
+            } finally { job.cancelAndJoin() }
+        }
+    }
+
     @Test fun hundredHertzSourceContinuesAcrossTheCorroboratedSixteenBitBoundary() = runBlocking {
         Target().use { f ->
             var clock = HOST_START
@@ -824,6 +951,41 @@ class NativeHeadTrackingControllerTest {
                 assertEquals(1, f.started.size)
             } finally { job.cancelAndJoin() }
             assertEquals(f.started.toList(), f.released.toList())
+        }
+    }
+
+    @Test fun runningMotionRetriesFastRateOnceAfterSteadyFallback() = runBlocking {
+        Target().use { f ->
+            val clock = AtomicLong(HOST_START)
+            val steady = CompletableDeferred<Unit>()
+            val timing = HeadTrackingTiming()
+            val requests = CopyOnWriteArrayList<String>()
+            val source = flow<MotionSample?> {
+                for (tick in 1..2) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+                steady.await()
+                for (tick in 3..270) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+                awaitCancellation()
+            }
+            val job = async {
+                streamCalibratedHeadMotion(f.device, source, identity, 0, { true }, timing, now = clock::get,
+                    onFallback = { requests += "slower" }, onFastRetry = { requests += "faster" }) { _, _ -> }
+            }
+            try {
+                waitUntil { timing.snapshot().getLong("latest_epoch_first_submit_at_nanos") > 0 }
+                clock.addAndGet(200_000_000)
+                waitUntil { timing.snapshot().getBoolean("fallback_rate") }
+                assertEquals(listOf("slower"), requests)
+                assertEquals("attitude_stall", timing.snapshot().getString("first_fallback_reason"))
+                steady.complete(Unit)
+                waitUntil { requests.size == 2 }
+                assertEquals(10_000L, timing.snapshot().getLong("requested_interval_us"))
+                clock.addAndGet(200_000_000)
+                waitUntil { timing.snapshot().getBoolean("fallback_rate") }
+                assertEquals(listOf("slower", "faster", "slower"), requests)
+                assertEquals(4, f.started.size)
+                assertTrue(f.started.all { it === f.started.first() })
+            } finally { job.cancelAndJoin() }
+            assertEquals(listOf(f.started.first()), f.released.toList())
         }
     }
 

@@ -16,12 +16,10 @@ Use a new output directory outside this source folder.
     -OutputDirectory '<new private output directory>'
 ```
 
-Host assertions scan every frame of both eight-second patterns, checking silence,
-channel isolation, finite samples, peak and ten-millisecond fades. They also check
-device-ID bounds, modes and malformed arguments. A second host test exercises the
-real stream loop against a simulated900ms startup, short writes, an effective
-buffer smaller than its capacity, and a stalled STARTED transition. It checks
-that both complete patterns remain exact and the active window excludes startup.
+Host assertions check CLI bounds and both eight-second patterns, including
+silence, channel isolation, peak and fade bounds. A second host test covers
+delayed startup, short writes, a smaller effective prefill buffer, route loss,
+and the exact number of samples in a longer stereo run under AUTO and NEVER.
 The Android binary includes the waveform/CLI assert check. `receipt.json` records source and binary hashes and explicitly
 records that no audio stream was opened during the build.
 
@@ -33,6 +31,7 @@ spatial-audio-probe --silent <positive current output device ID>
 spatial-audio-probe --silent <positive current output device ID> --baseline
 spatial-audio-probe --tones <positive current output device ID>
 spatial-audio-probe --tones <positive current output device ID> --baseline
+spatial-audio-probe --silent-stereo <positive current output device ID> <8–600 seconds> [--baseline]
 ```
 
 Resolve the intended native Bluetooth audio output ID immediately before a run;
@@ -44,36 +43,36 @@ silence. Other channels stay zero. LFE uses80Hz, the others440Hz; each tone has1
 linear entrance/exit ramps and absolute digital peak at most0.03, about−30.5dBFS.
 Existing device/media volume still determines the physical sound level.
 
-Both stream modes request shared output,48kHz,float PCM, explicit5.1 BACK
-position mask`0x3f`, MEDIA/MOVIE attributes, content-not-already-spatialized,
-and AUTO spatialization. `--baseline` changes only that stream's spatialization
-behavior to NEVER, enabling a controlled A/B test of the same six-channel source.
-No performance mode or MMAP policy is forced, and no fallback stream is opened.
+All modes request shared output at 48 kHz with float PCM and AUTO spatialization.
+The eight-second patterns use the 5.1 BACK mask `0x3f` and MEDIA/MOVIE attributes.
+`--silent-stereo` writes zeros with the stereo mask `0x3` and MEDIA/MUSIC
+attributes for the requested duration. In every mode, `--baseline` changes only
+that stream's spatialization behavior to NEVER. No performance mode or MMAP
+policy is forced, and no fallback stream is opened.
 
 Before starting or writing, the probe requires the exact device, sample rate,
-six-channel mask/count, float format, shared mode and requested attributes.
+channel mask and count, float format, shared mode and requested attributes.
 A mismatch closes the stream without starting. These checks repeat during the
 active window so a reported route/contract change stops playback without fallback.
 There can be a short device-change detection delay while a bounded write is in
 flight; the tool does not control the platform's routing implementation.
 
 Before starting, the probe nonblockingly prefills up to the output buffer capacity
-using only the pattern's first second of silence. Accepted prefill counts toward
-the same384000-frame pattern; tones cannot enter the prefill. Startup then waits
-at most three seconds in50ms slices for STARTED, rechecking the selected route and
-format. This startup allowance is separate from the eight-second active window.
+using only the first second of silence. Accepted prefill counts toward the total
+frame budget. Startup then waits at most three seconds in 50 ms slices for STARTED,
+rechecking the selected route and format. The active window excludes startup.
 The probe logs startup duration and prefill counts explicitly.
 
-The active window starts only after STARTED, has an eight-second monotonic
-deadline, and accepts at most384000 total frames including prefill. Completion
-still requires all384000 frames; an incomplete pattern is a probe error.
-Each active write has at most50ms timeout, bounded by the remaining window;
-partial writes preserve the sample sequence. The stream is stopped and
+The active window starts only after STARTED and uses a monotonic deadline. It
+accepts exactly 48,000 frames per requested second, including prefill. The probe
+reports an error if it misses the frame target. Each write times out after at
+most 50 ms or the remaining window, whichever is shorter. Partial writes
+preserve the sample sequence. The stream is stopped and
 closed on completion or SIGINT/SIGTERM/SIGHUP. Native open/stop/close calls do not
 offer public timeouts; the runner should retain the process ID and enforce an
 external bounded timeout with a forced-kill escalation if graceful shutdown stalls.
-The runner's timeout must cover open + up to3s startup +8s active + shutdown; a
-20s limit followed by forced termination after2s provides a bounded outer guard.
+Allow the requested duration plus 12 seconds for open, startup and shutdown.
+Escalate to forced termination after two more seconds if the probe stalls.
 The helper logs before stop and close so a stall can be located. A timeout around
 the host's ADB process alone does not guarantee the remote probe was terminated;
 the runner must enforce the timeout on the phone and verify the exact probe PID
@@ -96,10 +95,12 @@ as a valid positive queue delay. Timestamp unavailability soon after asynchronou
 start is expected and does not trigger a fallback. None of these values measures
 acoustic Bluetooth latency.
 
-Independently capture AudioPolicy/AudioFlinger/spatializer state during the active
-window and the current Bluetooth codec before/after. AUTO only requests policy
-eligibility; NEVER excludes this stream. Compare those external observations to
-establish actual spatializer activation and transport stability.
+Pause other media before a comparison. Capture the active AudioFlinger thread
+and attached effects, AudioPolicy track and profile, and the Bluetooth codec
+before and after each window. AUTO permits spatialization and NEVER opts the
+track out. The Bluetooth output may retain its SPATIALIZER flag and final
+Downmix effect in both cases. Verify the effect chain before treating any
+difference as evidence that the effect caused a stall.
 
 Public API semantics and API32 introduction of channel-mask/spatialization calls:
 [official AAudio reference](https://developer.android.com/ndk/reference/group/audio).

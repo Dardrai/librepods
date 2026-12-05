@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "owned_fdk_encoder.h"
+#include "wire.h"
 #include "aacdecoder_lib.h"
 #include <algorithm>
 #include <array>
@@ -97,6 +98,50 @@ double tone_amplitude(const Pcm& pcm, size_t lag, size_t section, size_t channel
     }
     return 4 * std::hypot(sine, cosine) / RATE;
 }
+
+HANDLE_AACDECODER open_decoder(EldFdkConfig& config) {
+    auto decoder = aacDecoder_Open(TT_MP4_RAW, 1);
+    CHECK(decoder);
+    UCHAR* asc = config.asc;
+    const UINT asc_size = sizeof(config.asc);
+    CHECK(aacDecoder_ConfigRaw(decoder, &asc, &asc_size) == AAC_DEC_OK);
+    return decoder;
+}
+
+std::array<INT_PCM, FRAME * 2> decode(HANDLE_AACDECODER decoder, UCHAR* packet, UINT size) {
+    UINT remaining = size;
+    CHECK(aacDecoder_Fill(decoder, &packet, &size, &remaining) == AAC_DEC_OK && remaining == 0);
+    std::array<INT_PCM, FRAME * 2> pcm{};
+    CHECK(aacDecoder_DecodeFrame(decoder, pcm.data(), static_cast<INT>(pcm.size()), 0) == AAC_DEC_OK);
+    const auto* info = aacDecoder_GetStreamInfo(decoder);
+    CHECK(info->sampleRate == RATE && info->numChannels == 2 && info->frameSize == FRAME);
+    return pcm;
+}
+
+void check_compact_primer(EldFdkEncoder* encoder, EldFdkConfig& config, const Pcm& music) {
+    CHECK(eld_fdk_reset(encoder) == ELD_FDK_OK);
+    auto full = open_decoder(config);
+    auto compact = open_decoder(config);
+    std::array<EldOwnedPcm, FRAME * 2> silence{};
+    auto short_au = eld::kStereoSilenceAu;
+    for (size_t i = 0; i < 60; ++i) {
+        const bool priming = i < 10;
+        const auto* input = priming ? silence.data() : music.data() + (i - 10) * FRAME * 2;
+        std::array<uint8_t, 321> au{};
+        size_t bytes = 0;
+        CHECK(eld_owned_fdk_encode(encoder, input, FRAME, au.data(), au.size(), &bytes) == ELD_FDK_OK);
+        CHECK(bytes > 0 && bytes <= config.max_au_bytes);
+        const auto expected = decode(full, au.data(), static_cast<UINT>(bytes));
+        if (priming) {
+            CHECK(bytes > short_au.size() && std::all_of(expected.begin(), expected.end(), [](INT_PCM v) { return !v; }));
+            CHECK(decode(compact, short_au.data(), short_au.size()) == expected);
+        } else {
+            CHECK(decode(compact, au.data(), static_cast<UINT>(bytes)) == expected);
+        }
+    }
+    aacDecoder_Close(compact);
+    aacDecoder_Close(full);
+}
 }
 
 int main() {
@@ -107,11 +152,7 @@ int main() {
     CHECK(eld_fdk_open(&api, 256000, &encoder, &config) == ELD_FDK_OK);
     CHECK(config.sample_rate == RATE && config.channels == 2 && config.frame_samples == FRAME);
     CHECK(config.pcm_sample_bytes == sizeof(EldOwnedPcm) && config.max_au_bytes == 321);
-    auto decoder = aacDecoder_Open(TT_MP4_RAW, 1);
-    CHECK(decoder);
-    UCHAR* asc = config.asc;
-    const UINT asc_size = sizeof(config.asc);
-    CHECK(aacDecoder_ConfigRaw(decoder, &asc, &asc_size) == AAC_DEC_OK);
+    auto decoder = open_decoder(config);
     Pcm output;
     output.reserve(input.size());
     std::vector<double> encode_times;
@@ -125,14 +166,7 @@ int main() {
         CHECK(bytes <= config.max_au_bytes);
         largest_au = std::max(largest_au, bytes);
         if (bytes == 0) continue;
-        UCHAR* packet = au.data();
-        const UINT size = static_cast<UINT>(bytes);
-        UINT remaining = size;
-        CHECK(aacDecoder_Fill(decoder, &packet, &size, &remaining) == AAC_DEC_OK && remaining == 0);
-        std::array<INT_PCM, FRAME * 2> pcm{};
-        CHECK(aacDecoder_DecodeFrame(decoder, pcm.data(), static_cast<INT>(pcm.size()), 0) == AAC_DEC_OK);
-        const auto* info = aacDecoder_GetStreamInfo(decoder);
-        CHECK(info->sampleRate == RATE && info->numChannels == 2 && info->frameSize == FRAME);
+        const auto pcm = decode(decoder, au.data(), static_cast<UINT>(bytes));
         CHECK(std::none_of(pcm.begin(), pcm.end(), [](INT_PCM value) { return value == std::numeric_limits<INT_PCM>::max() || value == std::numeric_limits<INT_PCM>::min(); }));
         output.insert(output.end(), pcm.begin(), pcm.end());
     }
@@ -185,5 +219,6 @@ int main() {
     std::printf("PCM%zu: alignment %zu frames, maximum AU %zu bytes (bound %u)\n",
                 sizeof(EldOwnedPcm) * 8, lag, largest_au, config.max_au_bytes);
     aacDecoder_Close(decoder);
+    check_compact_primer(encoder, config, input);
     eld_fdk_close(&encoder);
 }

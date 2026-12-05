@@ -189,6 +189,17 @@ class EarDetectionOwnershipTest {
         verify(bridge, times(2)).finishOwnedMedia(true)
     }
 
+    @Test fun removingBothBudsOneAtATimePreservesTheFirstPause() = runBlocking<Unit> {
+        route(address.value)
+        val partial = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        val bothOut = full.map { it.copy(status = ComponentStatus.OUT_OF_EAR) }.toSet()
+        change(full, partial)
+        change(partial, bothOut)
+        change(bothOut, full)
+        verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+        verify(bridge).finishOwnedMedia(true)
+    }
+
     @Test fun outOfEarDisconnectedAndMissingBudsAreNotAssumedToBeInTheCase() = runBlocking<Unit> {
         route(address.value)
         for (worn in listOf(DeviceComponent.LEFT, DeviceComponent.RIGHT)) {

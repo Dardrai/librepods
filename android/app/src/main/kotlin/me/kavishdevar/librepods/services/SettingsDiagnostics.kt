@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.services
 
+import android.os.SystemClock
 import java.io.PrintWriter
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
@@ -13,12 +14,13 @@ import me.kavishdevar.librepods.core.devices.effectiveControl
 import me.kavishdevar.librepods.core.devices.effectiveEarDetection
 import me.kavishdevar.librepods.utils.NativeGameModeController
 
+private fun flag(value: Boolean?): String = when (value) { true -> "on"; false -> "off"; null -> "unknown" }
+
 /** Explicit dumpsys output contains fixed diagnostic fields, never accessory identities or fitting data. */
 internal fun dumpNativeSettings(writer: PrintWriter, index: Int, device: AppleDevice,
     game: NativeGameModeController.State? = null) {
     val state = device.state.value
     val settings = device.settings.value
-    fun flag(value: Boolean?): String = when (value) { true -> "on"; false -> "off"; null -> "unknown" }
     fun mode(value: ByteArray?): String = value?.takeIf { it.size in 1..4 && it.drop(1).all { byte -> byte == 0.toByte() } }
         ?.firstOrNull()?.toInt()?.takeIf { it in 1..4 }?.toString() ?: "unknown"
     writer.println("settings device_index=$index connection=${device.connectionState.value.name} session=${state.controlSession} " +
@@ -42,9 +44,7 @@ internal fun dumpNativeSettings(writer: PrintWriter, index: Int, device: AppleDe
             "live_report=${id in state.liveControlReports} requested=${flag(id.decodeBoolean(state.requestedControls[id]))} preferred=${flag(preferred)}")
     }
     val modes = state.hearingModes
-    writer.println("settings_game device_index=$index desired_preference=${flag(settings.nativeGameModeEnabled)} controller_present=${game != null} " +
-        "desired_controller=${flag(game?.desiredOn)} active=${flag(game?.active)} available=${flag(game?.available)} " +
-        "restoring=${flag(game?.restoring)} remote_restore_pending=${flag(game?.remoteRestorePending)} issue=${game?.issue?.name ?: "none"}")
+    dumpGameSettings(writer, index, settings.nativeGameModeEnabled, game)
     val report = modes.accommodationsReport(state.controlSession)
     writer.println("settings_hearing device_index=$index profile_read=${state.hearingAidReadStatus.name} transparency_read=${state.transparencyReadStatus.name} " +
         "loud_sound_read=${state.loudSoundReductionReadStatus.name} loud_sound_value=${flag(state.loudSoundReductionEnabled.takeIf { state.loudSoundReductionReadStatus == SettingsReadStatus.AVAILABLE })} " +
@@ -54,4 +54,15 @@ internal fun dumpNativeSettings(writer: PrintWriter, index: Int, device: AppleDe
         "pending=${modes.pending?.name ?: "none"} uncertain=${modes.uncertain?.name ?: "none"} " +
         "accommodations_pending=${state.accommodationsRequest.pending} accommodations_result=${state.accommodationsRequest.result?.name ?: "none"} " +
         "accommodations_phone=${flag(report?.phoneEnabled)} accommodations_media=${flag(report?.mediaEnabled)}")
+}
+
+private fun dumpGameSettings(writer: PrintWriter, index: Int, desired: Boolean, game: NativeGameModeController.State?) {
+    writer.println("settings_game device_index=$index desired_preference=${flag(desired)} controller_present=${game != null} " +
+        "desired_controller=${flag(game?.desiredOn)} active=${flag(game?.active)} available=${flag(game?.available)} " +
+        "restoring=${flag(game?.restoring)} remote_restore_pending=${flag(game?.remoteRestorePending)} issue=${game?.issue?.name ?: "none"}")
+    if (game != null) {
+        val reportAgeMs = if (game.receiverReportAtMs > 0) SystemClock.elapsedRealtime() - game.receiverReportAtMs else -1
+        writer.println("settings_game_timing device_index=$index target_ms=${game.receiverTargetMs} " +
+            "report_tenths=${game.receiverReportTenths} report_serial=${game.receiverReportSerial} report_age_ms=$reportAgeMs")
+    }
 }

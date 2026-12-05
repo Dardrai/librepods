@@ -85,7 +85,7 @@ internal class NativeGameTransportServer private constructor(
         val interval = extras.getInt("interval", 0)
         val drift = extras.getInt("drift", 0)
         if (operation in setOf(NativeGameTransportRules.PROBE_FLUSH, NativeGameTransportRules.READ_FLUSH,
-                NativeGameTransportRules.PREPARE, NativeGameTransportRules.BEGIN_CLOCK) &&
+                NativeGameTransportRules.PREPARE, NativeGameTransportRules.BEGIN_CLOCK, NativeGameTransportRules.BEGIN_PACED_DRAIN) &&
             (!extras.containsKey("encoder") || !extras.containsKey("acl"))) return null
         if (!NativeGameTransportRules.validNonce(client) || id <= 0 ||
             !NativeGameTransportRules.validPayload(operation, peer, generation, serial,
@@ -126,9 +126,10 @@ internal class NativeGameTransportServer private constructor(
                 NativeGameTransportRules.POLL -> gateway.poll(ownerSerial, request.nativeSerial)
                 NativeGameTransportRules.RESTORE -> gateway.restore(ownerSerial, request.holdSerial)
                 NativeGameTransportRules.CANCEL_CLOCK -> gateway.cancelClock(ownerSerial, request.holdSerial)
-                NativeGameTransportRules.BEGIN_CLOCK -> gateway.beginClock(ownerSerial, request.holdSerial,
-                    request.peer!!.copyOf(), request.generation, longArrayOf(request.encoderGeneration,
-                        request.aclHandle.toLong(), request.interval.toLong(), request.drift.toLong()))
+                NativeGameTransportRules.BEGIN_CLOCK, NativeGameTransportRules.BEGIN_PACED_DRAIN ->
+                    gateway.beginClock(ownerSerial, request.holdSerial, request.peer!!.copyOf(), request.generation,
+                        longArrayOf(request.encoderGeneration, request.aclHandle.toLong(), request.interval.toLong(),
+                            request.drift.toLong()), paceDrain = request.operation == NativeGameTransportRules.BEGIN_PACED_DRAIN)
                 NativeGameTransportRules.CANCEL, NativeGameTransportRules.RELEASE -> {
                     gateway.cancelOwner(ownerSerial)
                     longArrayOf()

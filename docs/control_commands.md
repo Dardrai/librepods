@@ -1,18 +1,17 @@
 # Control Commands
 
-AACP uses opcode `9` for control commands. opcodes are 16 bit integers that specify the kind of action being done. The length of a control command is fixed to 7 bytes + 4 bytes header (`04 00 04 00`)
-
-An AACP packet is formated as:
-
-`04 00 04 00 [opcode, little endian] [data]`
-
-So, our control commands becomes
+AACP service `0x04` uses opcode `0x0009` for control commands. Its
+11-byte message contains the four-byte service header, the two-byte
+little-endian opcode, one command identifier and four value bytes.
 
 ```
 04 00 04 00 09 00 [identifier] [data1] [data2] [data3] [data4]
 ```
 
-Bytes that are not used are set to `0x00`. From what I've observed, the `data3` and `data4` are never used, and hence always zero. And, the `data2` is usually used when the configuration can be different for the two buds: like, to change the long press mode. Or, if there can be two "state" variables for the same feature: like the Hearing Aid feature.
+Unused value bytes are zero-padded. Some reports use more than the first
+two bytes, including previous right/left actions in Press and Hold reports.
+See the [Android encoder and decoder](../android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/types/ControlCommand.kt)
+and [command-specific validation](../android/PROTOCOL.md#boolean-control-values).
 
 ## Identifiers and details 
 
@@ -22,6 +21,7 @@ Bytes that are not used are set to `0x00`. From what I've observed, the `data3` 
 | 0x05               | Button Send Mode                               |
 | 0x06               | Owns connection                                |
 | 0x0A               | Ear Detection                                  |
+| 0x0B               | Receiver jitter-buffer target                  |
 | 0x12               | VoiceTrigger for Siri                          |
 | 0x14               | SingleClickMode                                |
 | 0x15               | DoubleClickMode                                |
@@ -80,7 +80,13 @@ Values: `0x01` = own, `0x00` = doesn't own.
 
 ### 0x0A - Ear Detection
 Format: Single value (1 byte)
-Values: `0x01` = enabled, `0x02` = disabled.
+Values: `0x02` = enabled, `0x01` = disabled.
+
+### 0x0B - Receiver jitter-buffer target
+
+The first value byte is the requested target in milliseconds. The remaining
+value bytes are zero for the observed Game Mode command. See the
+[target and restoration contract](../android/GAME-MODE.md).
 
 ### 0x12 - VoiceTrigger for Siri
 Format: Single value (1 byte)

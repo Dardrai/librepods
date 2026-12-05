@@ -1,28 +1,36 @@
-# Game Mode: current support and native integration boundary
+# Game Mode
 
-LibrePods already controls Game Mode through the USB dongle. The SDK37
-Pixel switch is available for controlled trials behind the validated native
-boundary. A controlled native On/Off transition has now passed on the Pixel10
-ProXL with Pro3 firmware9A348, accepted48kHz/256kbps AAC-ELD and continuous
-playback. Broader release checks remain pending. The first preview refused its
-Off clock request; the current implementation exposes that refusal and bounds
-any retry to actual accepted audio progress. The successful captured trial
-admitted both clocks on their first attempts, so it does not establish the
-original refusal's exact reason.
-The SDK37 Pixel prototype now includes guarded native media observations,
-controller flush read/write completions, exact-baseline restoration and a finite
-encoder-clock operation. Its controller round trip has passed on the Pixel 7 Pro;
-the coordinated Pixel 10 trial below extends that evidence to one On/Off cycle.
-These remain guarded experimental features. The Note8 prototype has pinned,
-read-only Start/Stop, DelayReport, actual source-peer and SCO helpers, with generation
-guards. On the Note8, controller flush-timeout updates and their acknowledged
-restoration are still missing. AACP control `0B` alone is insufficient to implement the coordinated
-policy below. Keep the recorded trial separate from broader release support.
-Encoder/codec readiness is separate from
-Game Mode readiness.
-The [AAC-ELD/Xposed design](AAC-ELD-XPOSED.md) tracks that separate native route.
+LibrePods can control the [Pico dongle's Game Mode](DONGLE.md). Direct
+Bluetooth Game Mode is experimental on supported rooted Pixel builds with the
+[native AAC-ELD hook](AAC-ELD-XPOSED.md). The Note8 prototype lacks the controller
+flush operation and confirmed restoration required for the native switch.
+
+## Direct Bluetooth setup
+
+Start playing through the AirPods and enable **Game Mode** under **Audio**
+in their settings. The receiver target ranges from 15 to 60 ms and defaults
+to 60 ms. A receiver target, an AVDTP delay report and acoustic end-to-end
+latency are distinct measurements. The app confirms the current route and
+a fresh post-request report before declaring Game Mode active.
+
+Restart Bluetooth after installing a build that changes the native hook or
+its tuning. Android can keep the earlier hook loaded in the Bluetooth process
+after an in-place update. On the Pixel 10 Pro XL, Pixel183 initially failed
+before sending the receiver target while the previous hook was loaded. After
+the restart, the AirPods Pro 3 reconnected and Game Mode stayed active at the
+15 ms target during AAC-ELD playback. The last observed delay report was
+126 ms. This was a startup and playback check. The lower targets still need
+long listening runs across pause/resume, calls and reconnects.
+
+LibrePods keeps pending receiver restoration by AirPods pair. The restore
+uses the original pair's verified route and accepts only a fresh timing report.
+After a replacement-route restore times out, turning Game Mode back on can
+retry that restore once on the verified route.
 
 ## SDK37 Pixel validation stage
+
+The entries in this section record specific builds, firmware and
+measurements, including the early On/Off trial on AirPods Pro 3 firmware 9A348.
 
 ### November 5 packet-policy port
 
@@ -135,6 +143,99 @@ packet mask `CC18` restored from `EE1C`, and original flush timeout0 restored.
 The encoder's three underruns and two host discards predated entry and did not
 increase during the captured On/Off comparison. This establishes one successful
 cycle, not long-run stability or a uniquely isolated pre-restart glitch cause.
+
+### Reading a continuous glitch on the Pixel
+
+While the fault is audible, read the Apple AAC-ELD section of
+`adb shell dumpsys bluetooth_manager` before pausing. The
+`Feeding continuity (us)` line gives the largest gap between accepted music
+AUs and its end time, the last incomplete PCM read and the current and longest
+run of those reads. Times use the phone's boot clock. Init, feeding reset and
+flush clear these readings. The first accepted music AU establishes the
+baseline after the silence primer. A normal packet cadence later in playback
+can therefore be compared with an earlier supply gap in the same session.
+
+The Tahoe 25G241 sender handles a prolonged audio-pipe wait by advancing the
+outer RTP sequence while the inner Apple AU sequence stays continuous. In a
+three-AU capture, 14 logged waits accounted for 56 skipped RTP numbers and
+zero skipped AU numbers. On the Pixel the Bluetooth stack writes the outer
+sequence after the encoder returns the packet. LibrePods continues to use its
+verified 48 kHz media timestamps.
+
+The private Pixel build (`-PpixelRtpTrial=true`) can apply this correction at
+the final AVDT media write on the tested SDK 37 Bluetooth module. The Pixel
+sends one 10 ms AU per RTP packet. For a music supply gap over 30 ms and up to
+500 ms, it skips one outer sequence number per complete 10 ms of the gap.
+The media timestamp and encoded AU stay intact. A full transmit queue resets
+the gap measurement because buffered audio can still be leaving the phone.
+Packet numbering keeps its accumulated offset across codec reconfiguration on
+the same media channel. A new channel starts with its own sequence.
+
+Set `log.tag.LibrePodsRtpTrial` to `on` or `off` to control recovery during
+playback. The setting clears on reboot. The A/B tool uses a separate expiring
+command, `log.tag.LibrePodsRtpArm`, for one packet on the current encoder.
+In the Bluetooth dump, `enabled` shows the natural-gap setting and
+`arm_policy` records the last completed sample: 0 is A (unadjusted),
+1 is B (Tahoe skip count), and 2 is C (one fewer skip). The 9B47
+receiver counts the ordinary next RTP number as one interval in addition
+to the skips. Replaying a single-AU 90 ms source gap advanced the receiver
+by 10 ms with A, 100 ms with B, and 90 ms with C, in both timestamp modes.
+The same relationship held at 40, 80, 150 and 500 ms, including AU
+rollover. C is a one-shot comparison. Natural recovery keeps the Tahoe
+policy pending listening results. Compare B and C only when both trials
+measured the same source-gap packet count.
+
+On the Pixel172 receiver-advance build, B and C ran on the same 256 kbps
+AAC-ELD encoder and media channel with a constant 157 ms DelayReport.
+The host HCI gaps were 81.337 ms and 81.134 ms. B skipped eight outer
+numbers. C skipped seven. The change in HCI phase relative to the 10 ms
+RTP sequence grid was −9.947 ms for B and +0.153 ms for C, using the
+median over 50 consecutive records on each side. Each trial had 100
+consecutive packets in the following second, with no new encoder
+underruns or host discards. The listener reported clean recovery in both.
+This confirms the host-side difference and one clean comparison. It
+does not establish an audible advantage or verify a low Game Mode target.
+
+With Game Mode active at the configured 30 ms target, the same stream and
+140 ms DelayReport were held across three clean recoveries. C, B and the C
+repeat had HCI gaps of 90.057, 89.619 and 80.877 ms, and skipped eight,
+eight and seven RTP numbers respectively. All had 99 consecutive packets
+in the next second and zero new encoder underruns or host discards.
+The first two fell on opposite sides of the 90 ms source cutoff and sent
+the same number of skips. The repeat differed from B by 8.742 ms on the
+wire, close to the effect of one packet. The listener reported clean
+recovery for all three. This does not isolate a listening difference.
+
+The revised one-shot test aims at a fixed 90 ms source gap by releasing
+the hold from 85 ms onward. Within 3 ms of 90 ms, B requests nine skips
+and C requests eight, independent of which side of 90 ms the measured
+gap landed on. The checker rejects source or HCI gaps outside that
+window. It also requires both source gaps and both HCI gaps to agree
+within 2 ms before accepting the listening comparison. Natural stalls
+continue to use the measured Tahoe rule.
+
+The same firmware masks off bit 11 of the AU word for receiver timing.
+Two Tahoe recordings contain 80,258 valid encoded units, including
+38,831 with that bit set. Both recordings use the full 12-bit sender
+counter, matching LibrePods. Replay recognized both `B7FF → B800` and
+`BFFF → B000` as consecutive AUs once their low bits were decoded.
+
+The [capture checker](tools/pixel-rtp-trial/assess_rtp.py) checks the sequence
+at the gap and the following second of outgoing packets separately. From a
+sample directory with the original snapshots and packet trace, run
+`python path/to/assess_rtp.py check before.json after.json wire.tsv`.
+Offline checks use only Python. Live capture also requires `adb` on the
+host's PATH and access to the Pixel's Bluetooth snoop log through root.
+This measures what the phone sent. Listening is still needed to tell whether
+the AirPods played it cleanly.
+
+In the December 2 listening test the music cut out after a 91.2 ms gap with
+ordinary numbering. The first corrected sample followed while the listener
+was still recovering from that interruption. After pause/resume, a repeat
+with a 90.3 ms gap and eight skipped numbers sounded normal or recovered
+immediately. The repeat used a new encoder session. The three captures showed
+100, 100 and 99 consecutive outgoing packets in the following second.
+Recurring glitches in ordinary playback still need a longer listening run.
 
 ### Existing native boundary
 
@@ -469,6 +570,539 @@ AAC policy needs its own verified host adapter and route evidence. The native
 private Mac capability query `31` is also **not** LibrePods' AACP capability enum
 `HEARING_AID_V2(31)`.
 
+## Pixel receiver target trials
+
+AirPods settings → Audio → Game Mode shows a per-device receiver target from
+15 to 60 ms. A slider release saves the target. During playback with Game Mode
+active, changing the setting restores the old transition before sending the
+latest selection. The build flag `-PpixelGameReceiverTargetMs` changes the
+initial value for Pixel trials. The standard initial value is 60 ms.
+Lower targets use the same owned prepare, fresh report, clock correction and
+150 ms restoration sequence.
+The final write rechecks the delay report against the selected target. After a
+completed native restore on the same route, a low report older than two seconds
+can describe the buffer before the restore. Activation still requires a fresh
+report after the new write.
+
+On the Pixel 10 Pro with AirPods Pro 3 running 9B47, 45 and 35 ms sounded
+clean during the first comparisons. The 25 and 15 ms targets each sounded
+clean on the first pass and glitched on a repeat. The 35 ms target passed
+the repeat listening check. The 15 ms trace before switching it off contained
+766 consecutive media packets sent by the host, with a
+median spacing of 10.046 ms and a maximum of 13.031 ms. Sender underrun and
+discard counts stayed steady. Controller completion callbacks had gaps up to
+39.630 ms at 15 ms and 46.282 ms at 25 ms. Those callbacks cannot establish
+arrival times at the earbuds.
+
+The Pixel held 48 kHz, 256 kbps and one AAC-ELD frame per packet at every
+target. Both Classic AAC-ELD receiver profiles use 480 samples per frame, or
+10 ms at 48 kHz. Replaying the 9B47 receiver code with an 8.5 ms minimum
+lead showed that each 10 ms increase in target covered one more frame of
+elapsed time before the receiver moved the playout anchor forward.
+The DSP can conceal two consecutive missing AAC-ELD frames with its default
+budget and then requests zero-fill. The trial does not measure acoustic delay
+or identify the exact stage that missed the playout deadline.
+
+In the 9B47 startup path, sample-tick and unclassified streams reserve
+4.500 ms before checking the required 8.500 ms lead. Classified
+millisecond streams use packet age in place of that fixed amount.
+With other anchor offsets set to zero, the last elapsed time before
+the first 10 ms advance is 2.000, 12.000, and 17.000 ms for sample-tick
+targets of 15, 25, and 30 ms. The same millisecond fixtures with zero
+packet age allow 6.500, 16.500, and 21.500 ms. A normal consecutive
+millisecond pair can establish its mode before the first anchor.
+A gapped pair can reach startup still unclassified. This distinguishes
+the captured Pixel sample ticks and Tahoe millisecond timestamps at
+startup without establishing what happened in a live hitch.
+The AVDTP DelayReport also depends on the prior packet's AU count and
+the age of the receiver's timing record.
+
+The private 25 ms comparison can be built with
+`-PpixelGameRobustPackets=true`. This enables the existing Mac-style packet
+policy that excludes the 3 Mbit/s EDR packet types while preserving other
+permissions on the selected link. The existing controller readback and
+restoration still apply. The test keeps AAC-ELD bitrate, frame size and the
+controller flush timeout fixed.
+
+The Pixel accepted a change to packet mask `EE1C` and entered 25 ms Game Mode
+with 48 kHz, 256 kbps AAC-ELD. The listener reported clean playback and
+confirmed the Pause after approximately 95 seconds was deliberate. Game Mode
+reactivated when playback resumed. The link was re-established to load the
+test build, so this check cannot isolate packet permissions from reconnect
+effects.
+
+On the same link and track, 15 ms still glitched with mask `EE1C`. The sender's
+underrun and discard counts stayed flat. The retained HCI window contained
+687 consecutively numbered packets, with a 63.031 ms maximum observed gap
+between host writes and an 81.740 ms gap between controller credit callbacks.
+Neither establishes delivery or playout timing inside the AirPods. The
+listener confirmed playback was clean again after returning to 25 ms.
+
+The slider was verified on the same connection at 25 → 35 → 25 ms while
+Game Mode stayed selected. Each change completed restoration and received a
+fresh timing report for the new write. A saved 35 ms selection survived app
+replacement. Selecting 25 ms while off caused no new receiver report, and
+turning Game Mode on then applied the saved selection.
+
+The private `-PpixelGameMacFlush=true` comparison enables the same 60 ms
+controller flush timeout used by the recorded Mac Game Mode transition.
+The app and native backend use the same build selection and verify the
+written timeout before enabling Game Mode. On exit they restore the actual
+baseline. A Pixel snapshot counted 1,338 automatically flushable media
+starts and two other starts marked non-automatically flushable on the media
+link. This sample only covers the channels it observed. A separate capture
+confirmed that the baseline build read, wrote and read back 0 slots on that
+link. The timeout caps controller packet lifetime and is independent of the
+chosen earbud target.
+The Pixel accepted the test build at a 25 ms target after a Bluetooth
+restart. Its controller reported 0 slots before the write and verified
+96 slots afterward. Playback resumed using 48 kHz, 256 kbps AAC-ELD.
+With that timeout, the listener still heard subtle glitches at 25 ms and
+found 15 ms unlistenable. The 60 ms controller timeout was retained for
+further Pixel tests. The listener had selected a 30 ms receiver target by
+the next check. That setting was active, and its listening result is open.
+
+The private RTP trial reports `RTP send timing` for validated, steady
+single-AU writes at the AVDT-to-L2CAP boundary. The last gap of at least
+15 ms has a boot-clock timestamp and the outgoing RTP sequence and
+timestamp, so it can be matched against the HCI capture. The line also
+counts send calls that took at least 5 ms to return. Statistics reset for a
+new media or encoder generation. Priming, clock adjustment and rejected
+writes break the gap measurement across those intervals. Compare the
+result with the existing `Feeding continuity` timing to see where a gap
+first becomes visible. L2CAP acceptance and HCI completion are both on the
+phone side of the link.
+
+On the existing 30 ms build, a passive seven-second HCI sample contained
+701 consecutive media packets with 12.612 ms maximum spacing. Controller
+credit callbacks on that link had gaps up to 42.442 ms during the same
+sample. The new send timing was unavailable on that installed build. This
+sample is a baseline for comparing the diagnostics and had no coincident
+listening report.
+
+After loading the timing build at 30 ms, the same media generation
+recorded five additional submission gaps of at least 15 ms in about
+690 ms. One reached 90.362 ms. Encoder enqueue spacing stayed at or below
+20.882 ms across that feeding session. Underrun and discard counts stayed
+flat during the burst. That places the long interval between accepted
+encoder output and the AVDT-to-L2CAP submission point. The HCI ring no
+longer held those packets when copied. A later 62-second scheduler and
+HCI sample had zero new submission gaps of at least 15 ms but included
+three HCI intervals above that threshold, up to 19.109 ms, with continuous
+RTP sequence numbers. No listening timestamp was available for either sample.
+
+The follow-up timing build measures time spent preparing each accepted
+AVDT write separately from the original write call. It records preparation
+time and the packet identity for the longest submission gap as well as the
+most recent gap. This can distinguish a delay inside the hook from time
+spent waiting for Android to call it.
+
+Three SDK 37 test restarts ended when the vendor `bcmbtlinux` HAL received
+SIGKILL and Android aborted the Bluetooth process on HAL death. The native
+crashes followed the shell's Bluetooth-disable request by 67.014 s with
+WritePreparation, 66.963 s with the restored SendTiming build, and
+66.887 s with the matched WritePreparation build. The third restart kept
+the original HAL process until the delayed crash. Android replaced it and
+the AirPods reconnected on AAC-ELD. In that run, Android's Thread daemon
+exited with status 4 about 65 seconds before the HAL died. The installed
+`ot-daemon` maps status 4 to `RadioSpinelReset` and uses it when the
+Thread radio resets unexpectedly. The Thread HAL is configured to reach
+that radio through the Bluetooth vendor service's dispatcher socket.
+The Thread networking services also restarted with the HAL. The vendor
+configuration enables Accelerated BT On, the Thread dispatcher and
+HAL recovery by restart. Its shutdown handler has an accelerated reset
+path and reports reset failures to the vendor diagnostics. The retained
+log shows the HAL deaths. It does not identify which vendor branch
+triggered the three crashes. The installed HAL has several direct
+self-SIGKILL paths, including client death, initialization failure and
+diagnostic recovery. The SIGKILL alone cannot distinguish them. Keep
+this failure separate from in-stream RTP gaps when interpreting a
+capture after an app update.
+
+One controlled restart with the matched APK held `ot-daemon` stopped
+using Android's temporary Thread test override. Bluetooth remained on the
+same vendor HAL PID for 92.109 seconds after disable. AAC-ELD playback
+resumed and crossed the previous 67-second crash window. The crash count
+stayed at three, and the signal trace recorded no SIGKILL for that HAL.
+After clearing the override, the daemon returned to running with the Thread
+radio still disabled. Playback and the same HAL survived more than three
+minutes after restoration.
+
+The fixed-gap APK restart reproduced the HAL SIGKILL while `ot-daemon`
+remained stopped. The Android Bluetooth process aborted 64.879 seconds
+after the disable request. Android recorded the crash at 65.743 seconds
+and reconnected A2DP about 6.7 seconds after the abort. No controlled
+RTP trial had fired. Temporarily stopping the Thread daemon therefore
+does not reliably prevent the crash. The source of the SIGKILL is still
+unconfirmed. The Thread test override was cleared and the radio remained
+disabled.
+
+One controlled restart set
+`persist.bluetooth.disable.accelerate.bt.on` to `true` for the restart
+and watch window, then restored the original `false`.
+Thread's daemon kept running, the HAL PID stayed unchanged, and the
+crash count stayed at four for 107.531 seconds. The AirPods reconnected
+and streamed AAC-ELD without a new encoder underrun or host discard.
+The listener confirmed that the same track sounded normal after restart.
+The targeted signal trace recorded no kill of the HAL and no observed
+events at the traced ACL/SCO timeout, dump, or kill entries. The trace
+hooks and the temporary override were removed. The resumed connection
+reported 150 ms with Game Mode off and no pending restore.
+
+The Pixel's enabled modern HAL reads `accelerated_bt_on_enabled` from
+`/vendor/etc/bluetooth/hal_config.json`. Its references to the property
+above write firmware-preparation status. The legacy HAL reads the
+property to choose a reset path. The successful restart therefore
+does not establish which modern reset path ran. In the modern router,
+the warm path submits the firmware-configured Reset command and
+preserves the transport. Full cleanup closes the transport, destroys
+the vendor Thread handler, and clears queued HCI commands. The
+SIGKILL branch on failing runs remains unconfirmed. The Game Mode
+state also differed from the preceding failed restart.
+
+The fixed-gap failure replaced the HAL by 63.907 seconds while the
+same Android Bluetooth process was still alive. The app crash count
+then rose. The modern HAL has 60-second ACL and SCO setup monitors
+that can request a coredump on expiry. Its coredump generator can kill
+the HAL after a completed dump or a separate six-second timeout.
+The timing alone cannot identify either monitor as the cause. A
+monitor armed after disable plus the full six-second timeout would
+already be too late for that run.
+
+The reconnected stream reported 30 ms once. LibrePods recorded a failed
+Game Mode request with a pending receiver restore. The listener reported
+severe distortion after reconnection. During one capture of this state,
+the encoder's maximum gap was 13.246 ms and the matching AVDT maximum was
+13.391 ms. There were no L2CAP refusals or congestion events on the new
+media channel. A later distorted sample captured one 24.932 ms gap at
+the encoder and a matching 24.851 ms gap at AVDT. Their end times differed
+by 70 µs. A short PCM read preceded the new AU by 5.85 ms. The listener
+continued to hear distortion after AAC-ELD returned to regular spacing.
+Both Pause/Start and a case reconnect still sounded glitchy. Android
+also logged an accepted AVDTP Suspend and Start around one microphone
+session, with handset microphone teardown and no SCO occupancy at Start.
+The listener also reproduced it without using the microphone.
+
+With Game Mode switched off, one explicit 150 ms restore on the running
+stream elicited a new 39 ms DelayReport. The previous report was 30 ms
+and over 11 minutes old. The encoder stayed on generation 14 and no
+controlled RTP trial fired. The listener reported clean playback after
+the write, with the same track and media stream. The app retained its
+pending restore because the debug command ran outside the Game Mode
+coordinator. This comparison supports the stranded receiver setting as
+the cause of this persistent episode.
+
+The known-good Tahoe Game Mode capture requested 60 ms and reported 28 ms.
+It sent two 10 ms AUs per media packet and used a 60 ms controller flush
+timeout. A prior Pixel comparison also sounded clean at a 60 ms request
+with one AU per packet. Pairing outbound ACLs with same-handle completion
+credits in order gives a controller queue-release proxy. The saved
+clean Tahoe Game Mode window matched 1,003 media packets with a 7.323 ms
+median and 11.949 ms p95. The saved clean Pixel 60 ms window matched
+1,167 media packets with an 18.991 ms median, 31.363 ms p95 and 52.960 ms
+maximum. Both accounted for every outgoing ACL on the selected handle,
+including non-media traffic, with zero unmatched completion credits.
+The captures use earlier firmware. These measurements show how much
+less timing margin a 30 ms target can leave on the Pixel. They do not
+measure RF delivery or inside-earbud playout.
+
+On the current 9B47 stream after the manual restore, a single steady HCI
+window held 762 contiguous RTP packets with a 12.736 ms maximum host
+gap. The same completion proxy matched 760 media packets, with a
+19.258 ms median, 29.763 ms p95, and 43.582 ms maximum. The capture
+starts with two unmatched opening credits and ends with two outstanding
+ACLs. This is a steady-packet sample after the write, independent of
+the listener's confirmation.
+
+The app now keeps a pending receiver restore when the Bluetooth server
+or media route changes. It requests 150 ms only with a fresh proof of
+the current stream and control socket for the same AirPods. Local hold
+and clock commands remain bound to the original Bluetooth server. The
+native SCO callback also preserves accepted A2DP Start state unless
+AVDTP actually stops the stream. SCO demand and active links continue
+to block Game Mode while present. Host tests cover both fixes. Live
+recovery with the new implementation remains unverified.
+
+The first WritePreparation APK also used a 60 ms fallback for devices
+without a saved preference. The Pixel kept its saved 30 ms target. The
+matched comparison APK restores the SendTiming fallback of 25 ms.
+APK comparison verified identical DEX and resources. The native hook
+libraries are the only changed payloads.
+
+A later 84-second AAC-ELD sample on the matched build covered 8,406
+accepted submissions with zero new gaps of at least 15 ms, underruns or
+host discards. Preparation peaked at 0.442 ms. Among the 8,398 captured
+HCI packet pairs in the same window, four gaps were at least 15 ms and
+the longest was 20.520 ms. All captured pairs had consecutive RTP sequence
+numbers. The capture places that additional variation after the AVDT
+submission point. It gives no earbud arrival times or listening timestamps.
+
+A second sample joined the send counters and HCI by the actual RTP
+sequence range 46409–52897. All 6,488 adjacent intervals were present.
+The longest HCI interval was 17.599 ms. Four controller completion credits
+for the same ACL handle arrived during that interval, the first 0.119 ms
+after the previous packet and the last 2.601 ms before the next packet.
+The native counters recorded no new gaps of at least 15 ms, underruns,
+discards, L2CAP refusals or congestion events. A sustained lack of
+controller credits does not explain that gap. This sample did not cover
+an audible hitch and cannot rule out RF retries or receiver underruns.
+
+After the explicit 150 ms restore, a longer passive capture observed
+14,078 additional native packets on generation 14 with no new PCM
+underruns, host discards, or AVDT submission gaps of at least 15 ms.
+The exact RTP span 48838–62915 contained 14,077 contiguous HCI intervals.
+Five were at least 15 ms. The two longest were 21.262 ms and 21.106 ms
+and were immediately followed by 1.850 ms and 1.948 ms intervals.
+This is host-side packet bunching after the measured submission
+boundary. The capture has no listening timestamps.
+
+A passive boot-clock trace followed 9,911 consecutive packets from the
+BR/EDR shim to the synchronous HCI backend return on the same connection.
+The shim never exceeded a 13.847 ms interval. All five backend intervals
+of at least 15 ms first grew between the shim and HAL entry. The longest
+was 20.105 ms, followed by 2.102 ms. Its packet spent 8.893 ms between the
+shim and HAL entry, against a 0.428 ms median. The synchronous backend call
+never exceeded 2.721 ms. For one of the five gaps, the GD callback
+processed three credits in the final 0.639 ms before dispatch. Three gaps
+had no credit callback between dispatches. Callback timing alone gives
+no count of credits already available. These probes measure host
+dispatch with snoop logging enabled. They give no RF arrival times.
+
+Another 120-second sample recorded the scheduler's actual Classic credit
+counter on all connections. It matched 12,021 consecutive media packets
+through dequeue and HAL entry. The counter never fell below seven of
+twelve credits. This run's maximum HAL interval was 14.364 ms.
+
+With the GD submission boundary added, a third trace matched all
+15,024 media packets and found two HAL intervals above 15 ms. For RTP
+40102 the shim interval was 11.283 ms. The same packet reached the
+GD handler in 0.215 ms, reached scheduler dequeue 3.089 ms after
+the shim, and reached HAL entry 4.792 ms after it. The resulting
+HAL interval was 15.692 ms. Ten or more Classic credits were available
+while the packet waited for dequeue. The GD thread was on CPU for
+2.970 ms and runnable off CPU for 0.096 ms in that wait. This gap
+shows work ahead of the media queue while credits were available.
+For RTP 49892 the 17.356 ms gap was already present at AVDT
+submission. The same gap was 17.372 ms at the shim and 17.499 ms
+at HAL entry. Media creation recorded no new PCM underflow or discard.
+The two gaps grew at different points, and neither required exhausting
+the controller's Classic credits.
+
+A listening comparison on the same connection used the app's 30 ms
+Game Mode target twice. With Bluetooth service dumps during the first
+sample, 28 of 10,401 HAL intervals reached 15 ms, across five bursts.
+The listener heard repeated hitches. The three largest intervals
+were 159.888, 110.981, and 103.516 ms. Each gained most of its delay
+between the shim and GD handler entry while that thread was asleep.
+Those three bursts overlap Bluetooth dump requests. The pinned
+native dump posts onto the same GD handler used for audio dispatch.
+Its callback runs the controller and ACL dumps and writes the snooz
+file synchronously. Take full Bluetooth dumps outside listening
+windows so the diagnostics do not contaminate the timing.
+
+The repeat used passive probes without Bluetooth service polling.
+The listener heard no hitch. After the Game Mode switch settled,
+only one of 9,900 consecutive HAL intervals reached 15 ms. That
+interval was 17.997 ms and was already 17.490 ms at the shim.
+The Classic credit counter never fell below seven over the capture.
+The fresh AVDTP reports were 164.0 and 151.0 ms in the two runs.
+The 30 ms app target therefore does not establish a matching receiver
+report or acoustic delay. The comparison demonstrates that polling
+can contaminate a listening trial. Spontaneous low-delay hitches
+and their over-the-air timing remain separate questions.
+
+A short follow-up captured the AACP write at HCI and parsed the peer's
+AVDTP DelayReport on the same boot clock. The 30 ms request was followed
+46.746 ms later by a 159.0 ms report. The 150 ms restore was followed
+30.131 ms later by a 42.0 ms report. Both reports arrived before the
+finite source-clock corrections. The sender added 118.920 ms of spacing
+during the first correction and removed 107.647 ms during restoration.
+Those are consistent with the requested 119 ms and 108 ms corrections.
+Outside the transitions, the measured average returned to 10.000 ms
+per packet. The clean listening run independently measured a 111.833 ms
+spacing change near the 151.0 ms report's expected 111 ms correction.
+
+The 9B47 timing replay reproduced estimates of 151, 46, 159 and 42 ms
+with either a 30 or 150 ms configured target. Each pair held the
+processor timing fixed and changed only the configured field. A separate
+matching-stream replay forwarded exactly 30,000 µs to the render queue.
+The host trace proves the writes and the sender's pacing. The live
+receiver's applied setting and settled acoustic latency remain unmeasured.
+
+In 9B47 firmware replays, the Classic AAC-ELD packet classifier advanced
+exactly one 480-sample unit for consecutive packets across intervals
+from 1 to 22 ms. Rounded versions of all five measured long/short host
+interval pairs produced the same result with synthetic contiguous AAC
+units. A true two-unit sequence gap advanced 960 samples. A separate
+DSP replay reached an established render deadline with a
+480-sample shortfall. The receiver produced one quantum of codec
+concealment, or silence after reaching its concealment limit, and
+advanced the render position. The PCM classifier then rejected the
+late unit and accepted the next contiguous unit. This explains how
+bunched delivery could make a brief hitch at low buffer headroom
+without packet loss. Neither replay attributes an audible hitch to
+one of the measured host gaps or supports changing RTP numbering for
+those gaps.
+
+The DSP has a separate concealment cutoff after qualifying short gaps.
+The score can persist during clean output and disables concealment at
+ten, even with the ordinary two-concealment counter reset. A new
+positive gap restarts the recovery streak. Ten uninterrupted
+decode-output passes clear the cutoff. The replay shows a way intermittent
+deficits can start producing silence after earlier gaps were concealed.
+The live Pixel trace gives no access to the receiver's score.
+
+The initialized receiver's long-gap arithmetic also reconstructs full
+2,048-AU periods from arrival time. With consecutive RTP and inner
+numbers the replay advanced 480 samples at 20,474 ms and 983,520 at
+20,475 ms in either initialized timestamp mode. Normal counter wraps
+and tested 1.617 and 2.398 second retained-stream seams advanced as
+indicated by their AU counters. A live receiver may replace its
+media stream before the longer condition is reached.
+
+The PCM short-read fix retains the normal 10 ms timer phase while
+skipping overdue slots. In the regression, an incomplete PCM read from
+the 1210 ms callback serviced at 1216 ms previously moved the next
+deadline to 1226 ms, so the 1220 ms callback skipped its read. The new
+deadline accepts 1220 ms and preserves the partial samples for the next
+completed AU. It performs no extra PCM read in the failing callback.
+The feeding dump records the incomplete read duration, how late its
+callback was, and the next music deadline to verify actual occurrences.
+
+The silence primer now keeps that same timer phase after a late callback.
+A regression wakes the 1010 ms primer at 1026 ms. The callback at
+1030 ms accepts the next primer whether the late one queued, produced
+no AAC output, or was refused by the host. The last-primer regression
+also verifies that the first music frame can use the next regular
+callback. Priming still submits at most one AU per callback.
+
+The `--settings` service dump includes the selected target and the report value,
+serial and age. Starting playback on an existing Bluetooth link can retain a
+report from an earlier stream. Compare report serials across each target write,
+and record AAC-ELD underruns and discards on the same encoder generation.
+The first report at a transition can still reflect the prior receiver timing.
+Neither switch-on nor switch-off reports establish acoustic latency.
+The 9B47 replay also found two receiver state machines between the buffer
+request and the live LRS property write. Both must accept the request for
+the new target to reach the property setter. The matching setter replay
+stored exact 15,000 and 25,000 µs values. A fresh report is therefore useful
+for matching a transition to the media session. Confirming a low target's
+stability still requires sustained playback and a trace of audible failures.
+
+### Pixel174 pause/resume at 15 ms
+
+The sender limits its requested drain to 111 ms at a 15 ms receiver target.
+Three resumes produced 120.45, 109.94 and 110.12 ms of additional packet
+spacing. During the drain, each resume had 11 or 12 gaps of at least 15 ms
+at the outbound Bluetooth shim. Each packet carried 10 ms of AAC-ELD. The
+corresponding ten-second steady windows had no gaps of that size. The
+listener rated two starts usable, with one cleaner.
+
+The stock Pixel media timer reads the encoder interval at TX start. Its
+10 ms callbacks deliver an 11 ms average by occasionally skipping a tick.
+In an ideal-clock test of the actual encoder, that produced twelve 20 ms
+gaps and a 120 ms drain. When driven once every 11 ms during the adjustment,
+the encoder produced 111 intervals of 11 ms and drained exactly 111 ms.
+Both schedules preserved every audio unit and returned to 10 ms spacing.
+The stock timer already has its next wakeup queued when it calls the
+encoder. Even pacing on a live Pixel requires coordinating with that timer.
+The physical playout delay and the cause of sustained stutter remain open.
+
+The 9B47 deferred report job looks up current stream timing when it runs.
+At a fixed sample position, aging a one-AU timing record from 10 to 20 ms
+changed the reported value from 156 to 136 ms in replay. Queued jobs for two
+different target writes could produce identical reports. For owned cleanup,
+LibrePods uses the native report arrival time to check the two-second
+deadline. Starting a clock adjustment also requires timely observation by
+the app.
+
+The direct Pixel 256 kbps stereo AAC-ELD path now sends each of the ten
+startup silence units in the same four-byte form observed in three Tahoe
+starts. It still feeds the encoder ten frames of zero PCM and sends one
+unit per original deadline. The encoded startup payload falls from 3,200
+bytes to 40 across 100 ms. The firmware parser accepted the compact units,
+and two offline decoder comparisons produced identical output through all
+ten silent frames and the following 50 music frames. The native tests
+cover the 16-bit and Q31 PCM inputs. On-device audibility is unverified.
+
+### Pixel175 sender pacing at 15 ms
+
+When a fresh receiver report calls for a drain at the 15 ms target, the
+Pixel sender spaces its 10 ms audio units 11 ms apart for up to 111 units.
+The stock Bluetooth worker waits until the next packet deadline if it falls
+within the current 10 ms tick. A pause, route change or clock cancellation
+during that wait retires the pending packet. Restoration and the other
+receiver targets keep their existing timing.
+
+On the stock callback schedule in the native test, all 111 intervals were
+11 ms and the RTP timestamps advanced by 480 samples per packet. Steady
+playback returned to the ordinary 10 ms cadence when the drain finished.
+
+On the Pixel, **both pause/resume starts sounded unusable**. Both requested
+111 ms of drain. Between the first and last actual pacing waits, the longest
+controller-submission intervals were 13.25 and 13.09 ms. Shortly afterward
+each start had one gap (17.61 and 18.10 ms). The following ten-second windows
+had zero intervals of 15 ms or longer. RTP sequence numbers and 480-sample
+timestamp steps were continuous throughout both resumes.
+
+The settled sender timeline was about 120 ms later on both starts. A fresh
+AVDTP DelayReport does not tell the sender how much decoded audio the buds
+have in reserve. In a 9B47 replay, the report estimator gave the same result
+after twelve accepted packets and twelve refused decoder enqueues with matching
+packet timing. Compare a 15 ms target with zero sender drain against the
+same target with the capped drain, holding priming and transport settings
+constant. Measuring acoustic latency is necessary to distinguish a stable
+low-delay result from retaining more audio in the receiver.
+
+### Pixel176 blind drain comparison
+
+The same signed build replayed the same 22-second passage in both orders
+with the AirPods target at 15 ms. The listener preferred zero sender drain
+both times and rated the second zero-drain passage clean throughout.
+With zero drain the measured sender timeline shifted 0.70 and 0.94 ms.
+Requesting 111 ms of drain shifted it 110.55 and 120.24 ms. All four
+measured starts sent the same ten startup packets, restored the receiver
+to 150 ms before requesting 15 ms, received a fresh report and preserved
+the RTP sequence and sample timestamps. One incomplete pair was excluded
+because Game Mode never sent its 15 ms request. Acoustic latency was not
+measured. Pixel176 selected the two conditions through a private build override.
+
+### Pixel177 sender timing at 15 ms
+
+On entry and after a resume, a valid fresh report above the 15 ms target
+leaves the sender at its ordinary cadence. The earbuds receive the same
+15 ms request. Their firmware reads that target when it anchors the stream
+and when it calculates playback-clock corrections. A delay report can
+arrive before the earbuds schedule a correction. The phone still checks
+the report and stream owner before marking Game Mode active. A report below
+target keeps its existing speed-up calculation. Turning Game Mode off
+uses the normal 150 ms restore path.
+
+On the Pixel 10 Pro XL, two five-second pauses followed by the same
+22-second passage both sounded clean at 15 ms. The post-write reports were
+152 and 145 ms. Relative to the pre-write RTP sample clock, the settled
+controller submission times shifted by +0.552 and +0.546 ms. Both resumes
+had continuous RTP numbers and 480-sample timestamp steps. During the
+second listening passage a single submission interval reached 20.769 ms.
+An earlier warmup stayed in Waiting for timing on a cached 7 ms report
+and sent no target write. The two measured passages followed a reconnect.
+Acoustic delay remains unmeasured.
+
+### Starting Game Mode with a cached report
+
+The AirPods can report 7 or 8 ms after a suspend and keep the same media
+channel on the next Start. Android retains that report until another arrives.
+LibrePods can send the request at any supported target once a valid
+below-target report is more than two seconds old. Activation still needs
+a new, valid post-write report on the current connection.
+
+On Pixel178, a pause left a 5 ms report on the existing AirPods connection.
+It was 43.9 seconds old when the silent stereo test began. After the buds
+accepted Start, LibrePods sent the 15 ms request at +755.3 ms and received a
+fresh 137 ms report at +802.6 ms. Game Mode became active on the same media
+channel. This check measured startup signalling. Acoustic latency was not
+measured.
+
 ## Bounded transition contract and vectors
 
 These are integration requirements derived from the current Windows policy,
@@ -478,12 +1112,13 @@ The private SDK37 coordinator uses it and binds its actual AACP writer to the
 original socket/control session and a fresh native Hold proof. The Note8's
 `ControllerFlushUnavailable` continues to reject admission. Bind every pending
 operation to the peer, media/control generations and explicit user intent.
-Apply only after all adapters are ready, Delay Reporting is negotiated, the
-reported delay is at least 60 ms, Start has settled for 500 ms and no SCO/microphone
+Apply only after all adapters are ready, Delay Reporting is negotiated, any
+recent positive report is at least the selected target, Start has settled for 500 ms and no SCO/microphone
 or competing route operation is pending. Do not invent a delay for an unknown
 report or import Windows' previously-held zero-delay exception without evidence.
 
-Use a two-second post-write report deadline, a ten-second independent clock
+Judge the two-second post-write deadline by when the report arrived.
+Use a ten-second independent clock
 safeguard and a fifteen-second transition deadline if porting this policy.
 These are Windows policy bounds, not timings recovered from every Apple host.
 Drain preceding reports before saving the serial for a target write. Only a
@@ -496,7 +1131,7 @@ transmission, response arrival and completed coordination are separate results.
 | Pro 3 using Android AAC; only the Windows AAC fallback is known | No automatic native eligibility inference. Host readiness must be established independently. |
 | Fully ready owner; Start age 499 ms | Wait without sending `0B`. |
 | Same ready owner; Start age 500 ms; requested on; delay 1500 tenths | Admit one owned transition toward 60 ms. Do not declare it active or change codec/bitrate from this event. |
-| Delay Reporting absent; delay unknown/zero; or current delay below 600 tenths | No new 60 ms application. Keep the reported/unknown state separate from the preference. |
+| Delay Reporting absent, or a positive report below the target that is at most two seconds old | Wait for timing. A valid older report permits one attempt with fresh confirmation. |
 | Fully ready owner; current delay exactly 600 tenths | Admit through the same owned prepare/write/fresh-report sequence. Equal post-write delay needs no clock drift; it does not bypass restoration. |
 | Off before admission; peer/generation replaced; or SCO begins before the write | Cancel the unsent target. No delayed 60 ms write may escape the cancellation. |
 | Target write accepted; only pre-write report serial is present | Remain unconfirmed; the cached number cannot complete the transition. |
@@ -506,6 +1141,7 @@ transmission, response arrival and completed coordination are separate results.
 | Report from another peer/media generation; or clock completion from another clock generation | Ignore as confirmation and retire/cancel stale work; never publish active success. |
 | No fresh valid report within two seconds; clock expiry; or transition deadline | Fail the transition, cancel the local rate adjustment and attempt only owned restoration. No automatic retry loop. |
 | Off, pause, microphone/SCO demand or route loss after target may have been sent | Cancel further application, normalize the local clock, and retain an explicit original-peer restoration obligation until completed or marked unresolved. A disconnect is not remote restoration proof. |
+| Restore sent on a replacement route without confirmation | Turning Game Mode back on after the report deadline can retry once on the verified route. Other pairs keep their own restore state. |
 | Saved preference is read without an active eligible route | Do not claim active Game Mode or send a target from UI hydration. Wait for real current-session admission. |
 
 The finite clock calculation truncates the report's tenths to whole milliseconds.
@@ -525,13 +1161,11 @@ nominal submitted samples and report bounded completion.
 - [Dongle Game Mode contract](https://github.com/Ripthulhu/airpods-dongle/blob/main/docs/CONTROL-EXTENSIONS.md#game-mode) and [firmware policy](https://github.com/Ripthulhu/airpods-dongle/blob/main/src/btstack/playback_options.h).
 - [Captured Mac transition](https://github.com/Ripthulhu/ntpods/blob/main/docs/MACOS-AUDIO-CAPTURE-2026-10-12.md#working-gaming-transition), [Windows policy and limits](https://github.com/Ripthulhu/ntpods/blob/main/docs/WINDOWS-AUDIO-LATENCY.md#automatic-receiver-buffer-policy), and [Windows state machine/calculation tests](https://github.com/Ripthulhu/ntpods/blob/main/windows/daemon/src/playback/buffer.rs).
 
-The SDK37 receiver-target coordinator and control are available for
-guarded trials. The separately controlled AAC-ELD prototype has codec-identity
-hooks and an owned encoder-failure fallback. One controlled Pixel 10 cycle is
-established above; release support still needs cancellation on SCO/disconnect,
-explicit restoration and continued ordinary playback on failure. Confirm the
-actual negotiated codec separately. Reported transport delay and a completed
-toggle remain distinct from measured acoustic latency.
+The coordinator cancels its transition on route loss or microphone activity
+and retains receiver restoration when the target may have reached the earbuds.
+The owned AAC-ELD path has a separate encoder-failure fallback. The capture
+results above cover specific routes and firmware. Call/SCO transitions and
+restoration across longer runs still need end-to-end checks.
 
 ## Portable follow-up
 

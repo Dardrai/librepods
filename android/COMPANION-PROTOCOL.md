@@ -60,7 +60,7 @@ shown in two groups of four. It expires after 120 seconds and permits at most
 five failed requests across connections. Opening setup does not create a code,
 replace an approval or change call consent. There is no automatic renewal.
 
-On Android, open LibrePods Settings → PC connection → Link PC. Select the bonded
+On Android, open **Settings → PC connection → Link PC**. Select the bonded
 PC and matching AirPods, then enter the code. Spaces and hyphens may separate
 its digits in the local input; the wire representation is exactly eight ASCII
 digits. Known audio accessories are not offered as PCs. An unknown Bluetooth

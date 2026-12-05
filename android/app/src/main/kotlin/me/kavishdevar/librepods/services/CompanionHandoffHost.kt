@@ -279,8 +279,6 @@ internal class CompanionHandoffHost(
                 suspendedGame = true
                 if (!game.suspendForHandover() || !current()) return "busy"
             }
-            // Retire only this pair's control work before releasing its two native profiles.
-            if (!holds.set(device.macAddress, true)) return "unavailable"
             if (!current()) return "superseded"
             // The owned ACL release also retires this pair's Game Mode controller.
             releaseStarted.set(true)
@@ -298,7 +296,10 @@ internal class CompanionHandoffHost(
                 current() && outputsReleased() && device.aacp.captureAudioSocket() == null
             } == true
             Log.i("CompanionHandoff", "phase=release event=output_check released=$released")
-            return if (released) "released" else "failed"
+            if (!released) return "failed"
+            // The operation blocks automatic reacquisition until the verified release can be saved.
+            return if (holds.set(device.macAddress, true, ::current)) "released"
+                else if (current()) "unavailable" else "superseded"
         } finally {
             operations.remove(device.macAddress, operation)
             if (suspendedGame && gameController(device.macAddress) === game && !microphoneActive() &&

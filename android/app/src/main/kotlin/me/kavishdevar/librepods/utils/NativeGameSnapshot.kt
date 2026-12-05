@@ -24,9 +24,11 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val submittedSerial get() = values[42]
     val mediaGeneration get() = values[24]
     val encoderGeneration get() = values[25]
-    val startedMs get() = values[26] / 1_000_000
+    val startedNs get() = values[26]
+    val startedMs get() = startedNs / 1_000_000
     val delayReceivedMs get() = values[28] / 1_000_000
     val observedMs get() = values[29] / 1_000_000
+    val mediaCid get() = values[30].toInt()
     val aclHandle get() = values[31].toInt()
     val peer get() = ByteArray(6) { values[36 + it].toByte() }
     val hostFlags get() = values[35].toInt()
@@ -45,6 +47,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     // Capability comes from the trusted encoder interface; owned completion below
     // remains unavailable until an exact Begin request receives its own serial.
     val clockAvailable get() = values[43] != 0L
+    val clockSettled get() = values[43] !in 2L..3L && values[45] == 10L
     val holding get() = values[56] == 1L
     val clockPending get() = values[57] == 1L
     val leaseDeadlineNs get() = values[58]
@@ -79,6 +82,14 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
 
     fun sameHost(peer: ByteArray) = this.peer.contentEquals(peer) && routeValid &&
         mediaGeneration > 0 && encoderGeneration > 0 && aclHandle in 0..0xeff
+
+    fun sameMediaChannel(before: NativeGameSnapshot) = before.mediaGeneration > 0 &&
+        before.aclHandle in 0..0xeff && mediaGeneration == before.mediaGeneration &&
+        aclHandle == before.aclHandle && peer.contentEquals(before.peer)
+
+    fun isFreshStartAfter(before: NativeGameSnapshot) = sameMediaChannel(before) &&
+        supported && streaming && encoderReady && !nativeSco && sameHost(before.peer) &&
+        startedMs > before.startedMs
 
     // Deliberately excludes peer identifiers and raw payloads from diagnostic logs.
     fun summary() = "supported=$supported busy=$busy phase=$phase serial=$serial error=$error " +

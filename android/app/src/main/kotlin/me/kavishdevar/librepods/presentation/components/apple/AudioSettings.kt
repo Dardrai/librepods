@@ -21,13 +21,20 @@
 package me.kavishdevar.librepods.presentation.components.apple
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
+import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
+import me.kavishdevar.librepods.utils.NativeGameModePolicy
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.math.roundToInt
 
 @Composable
 fun AudioSettings(
@@ -56,6 +63,8 @@ fun AudioSettings(
     conversationAwarenessEnabled: Boolean = true,
     loudSoundReductionEnabled: Boolean = false,
     spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
+    gameModeTargetMs: Int? = null,
+    onGameModeTargetChanged: (Int) -> Unit = {},
 ) {
     val anySettingShown = adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability ||
         gameModeVisible || spatialAudioContent != null
@@ -70,6 +79,27 @@ fun AudioSettings(
                     enabled = gameModeEnabled || gameModeChecked,
                     onCheckedChange = onGameModeChanged,
                 )
+                if (gameModeTargetMs != null) {
+                    item { index, count ->
+                        val range = NativeGameModePolicy.TARGET_RANGE_MS
+                        var preview by remember(gameModeTargetMs) { mutableFloatStateOf(gameModeTargetMs.toFloat()) }
+                        StyledSlider(
+                            label = stringResource(R.string.native_game_mode_target, preview.roundToInt()),
+                            value = preview,
+                            valueRange = range.first.toFloat()..range.last.toFloat(),
+                            steps = range.last - range.first - 1,
+                            independent = true,
+                            onValueChange = { preview = it },
+                            onValueChangeFinished = {
+                                val selected = preview.roundToInt()
+                                if (selected != gameModeTargetMs) onGameModeTargetChanged(selected)
+                            },
+                            onValueChangeCanceled = { preview = gameModeTargetMs.toFloat() },
+                            index = index,
+                            count = count,
+                        )
+                    }
+                }
             }
             if (adaptiveVolumeCapability) {
                 styledToggle(

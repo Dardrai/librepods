@@ -7,14 +7,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.utils.MotionSample
 import me.kavishdevar.librepods.shizuku.HeadTrackerUhidProtocol
-import kotlin.time.Duration.Companion.milliseconds
+import me.kavishdevar.librepods.utils.NativeGameModeController
+import kotlin.time.Duration.Companion.microseconds
+
+private const val ATTITUDE_STALL_NANOS = 150_000_000L
+private const val RATE_RETRY_STABLE_NANOS = 5_000_000_000L
+private const val PUSH_INTERVAL_US = 10_000L
+private const val POLL_INTERVAL_US = 20_000L
 
 internal class CalibratedHeadMotionFault(reason: String, val verifiedSensorGap: Boolean = false) : IllegalStateException(reason)
 
@@ -31,51 +42,135 @@ internal fun spatialPoseProfileKey(device: AppleDevice): SpatialPoseProfileKey? 
 internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flow<MotionSample?>,
     profile: SpatialPoseProfile, discontinuity: Int, current: () -> Boolean,
     timing: HeadTrackingTiming = HeadTrackingTiming(), now: () -> Long = { SystemClock.elapsedRealtimeNanos() },
-    tryFast: Boolean = true, onFallback: () -> Unit = {},
+    tryFast: Boolean = true, onFallback: () -> Unit = {}, onFastRetry: () -> Unit = {},
     recovery: HeadMotionGapRecovery? = null,
     recoveryActive: () -> Boolean = { true },
+    gameMode: StateFlow<NativeGameModeController.State>? = null,
     submit: (SpatialPose, Long) -> Unit) {
     val owner = Any()
     try {
         check(current()) { "owner_changed" }
         val startedAt = now()
-        val fast = tryFast && device.startHeadTracking(owner, 10.milliseconds)
-        if (!fast) {
+        fun request(interval: Long) = current() && device.startHeadTracking(owner, interval.microseconds)
+        val initiallyPlayingGame = gameMode?.value?.active == true
+        val initialPoll = initiallyPlayingGame && request(POLL_INTERVAL_US)
+        val fast = !initialPoll && tryFast && request(PUSH_INTERVAL_US)
+        if (!initialPoll && !fast) {
             timing.fallingBack(now(), if (tryFast) "fast_request_refused" else "socket_fallback")
             onFallback()
-            check(current() && device.startHeadTracking(owner, 20.milliseconds)) { "motion_unavailable" }
+            check(request(POLL_INTERVAL_US)) { "motion_unavailable" }
         }
-        timing.begin(startedAt); timing.requested(if (fast) 10_000 else 20_000, fallback = !fast)
+        var interval = if (fast) PUSH_INTERVAL_US else POLL_INTERVAL_US
+        var normalInterval = if (fast || initialPoll && tryFast) PUSH_INTERVAL_US else POLL_INTERVAL_US
+        timing.begin(startedAt); timing.requested(interval, fallback = !fast && !initialPoll)
         val converter = SpatialPoseConverter(profile, discontinuity, fenceStartupZeros = true)
+        if (initialPoll) converter.reprimeClock()
         var previousCounter: Long? = null
         var lastSubmittedReceipt = 0L
+        var lastSubmittedTime = 0L
+        var poseOffsetNs = 0L
+        var rebasePoseTime = false
         var blockedSince: Long? = null
         val firstPose = kotlinx.coroutines.CompletableDeferred<Unit>()
         val lastAttitudeAt = AtomicLong()
+        val steadyAttitudeSince = AtomicLong()
+        val lastPoseAt = AtomicLong()
+        val changedAt = AtomicLong(if (initialPoll) startedAt else 0)
         kotlinx.coroutines.coroutineScope {
-            val fallback = if (fast) launch(Dispatchers.IO) {
-                // Cold audio startup can take ~1.8 s; leave 2 s for fallback within the sink's 5 s startup budget.
-                // A retained nonzero tail is not ready: startup zeros can still follow it.
-                val received = withTimeoutOrNull(3_000) { firstPose.await(); true } == true
-                var fallbackAt = now()
-                var fallbackLastAttitudeAt = lastAttitudeAt.get()
-                if (received) {
+            val rates = launch(Dispatchers.IO) {
+                fun changeInterval(next: Long): Boolean {
+                    if (interval == next) return true
+                    val previousBoundary = changedAt.get()
+                    if (gameMode != null) changedAt.set(Long.MAX_VALUE)
+                    val at = now()
+                    val written = request(next)
+                    if (gameMode != null) changedAt.set(if (written) maxOf(at, 1) else previousBoundary)
+                    if (written) interval = next
+                    return written
+                }
+
+                suspend fun waitForStall() {
                     while (current()) {
                         delay(25)
-                        fallbackAt = now()
-                        fallbackLastAttitudeAt = lastAttitudeAt.get()
-                        if (fallbackAt - fallbackLastAttitudeAt >= 150_000_000L) break
+                        if (now() - lastAttitudeAt.get() >= ATTITUDE_STALL_NANOS) return
                     }
                 }
-                if (current()) {
-                    // Keep this socket at its working rate even if root freshness closes during this write.
-                    timing.fallingBack(fallbackAt, if (received) "attitude_stall" else "attitude_startup_timeout",
-                        fallbackLastAttitudeAt)
+
+                fun slowDown(reason: String): Long {
+                    val at = now()
+                    timing.fallingBack(at, reason, lastAttitudeAt.get())
                     onFallback()
-                    check(device.startHeadTracking(owner, 20.milliseconds)) { "motion_unavailable" }
-                    timing.requested(20_000, fallback = true)
+                    check(changeInterval(POLL_INTERVAL_US)) { "motion_unavailable" }
+                    normalInterval = POLL_INTERVAL_US
+                    timing.requested(POLL_INTERVAL_US, fallback = true)
+                    return at
                 }
-            } else null
+
+                var firstPolicy = true
+                val policies = gameMode?.map { it.active }?.distinctUntilChanged() ?: flowOf(false)
+                policies.collectLatest { active ->
+                    val first = firstPolicy
+                    firstPolicy = false
+                    if (!current()) return@collectLatest
+                    if (active) {
+                        if (first && initiallyPlayingGame && !initialPoll) return@collectLatest
+                        val wasRunning = lastPoseAt.get() > 0
+                        if (!changeInterval(POLL_INTERVAL_US)) return@collectLatest
+                        timing.requested(POLL_INTERVAL_US)
+                        if (normalInterval != PUSH_INTERVAL_US) return@collectLatest
+
+                        val boundary = maxOf(startedAt, changedAt.get())
+                        val usable = withTimeoutOrNull(if (wasRunning) 150L else 3_000L) {
+                            while (current() && lastPoseAt.get() <= boundary) {
+                                if (wasRunning && now() - lastPoseAt.get() >= ATTITUDE_STALL_NANOS) break
+                                delay(25)
+                            }
+                            current() && lastPoseAt.get() > boundary
+                        } == true
+                        if (usable) {
+                            while (current() && now() - lastPoseAt.get() < ATTITUDE_STALL_NANOS) delay(25)
+                        }
+                        if (current() && changeInterval(PUSH_INTERVAL_US)) {
+                            timing.fallingBack(now(), "game_poll_stalled", lastAttitudeAt.get())
+                            timing.requested(PUSH_INTERVAL_US, fallback = true)
+                        }
+                        return@collectLatest
+                    }
+
+                    if (!changeInterval(normalInterval)) {
+                        delay(250)
+                        if (!changeInterval(normalInterval)) {
+                            timing.requested(interval, fallback = true)
+                            return@collectLatest
+                        }
+                    }
+                    timing.requested(normalInterval, fallback = normalInterval != PUSH_INTERVAL_US)
+                    if (normalInterval != PUSH_INTERVAL_US) return@collectLatest
+                    // Cold audio startup can take ~1.8 s; leave 2 s for fallback within the sink's 5 s startup budget.
+                    // A retained nonzero tail is not ready: startup zeros can still follow it.
+                    val received = withTimeoutOrNull(3_000) { firstPose.await(); true } == true
+                    if (received) waitForStall()
+                    if (!current()) return@collectLatest
+                    val slowedAt = slowDown(if (received) "attitude_stall" else "attitude_startup_timeout")
+                    if (!received) return@collectLatest
+
+                    // Retry only once, after a running stream has delivered steady attitude at the safe rate.
+                    while (current()) {
+                        delay(250)
+                        val at = now()
+                        val steadySince = maxOf(steadyAttitudeSince.get(), slowedAt)
+                        if (at - steadySince >= RATE_RETRY_STABLE_NANOS &&
+                            at - lastAttitudeAt.get() < ATTITUDE_STALL_NANOS / 2) break
+                    }
+                    if (!changeInterval(PUSH_INTERVAL_US)) return@collectLatest
+                    normalInterval = PUSH_INTERVAL_US
+                    timing.requested(PUSH_INTERVAL_US)
+                    onFastRetry()
+                    waitForStall()
+                    if (current()) slowDown("attitude_stall")
+                }
+            }
+            var appliedBoundary = if (initialPoll) startedAt else 0
             try {
                 motion.filterNotNull().collect { sample ->
                     val callbackStartedAt = now()
@@ -87,14 +182,28 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                         if (collectedAt - sample.arrivalNs > HeadTrackerUhidProtocol.FRESH_NANOS) {
                             timing.stale(); return@collect
                         }
+                        val boundary = changedAt.get()
+                        if (sample.arrivalNs < boundary) return@collect
+                        if (appliedBoundary != boundary) {
+                            appliedBoundary = boundary
+                            converter.reprimeClock()
+                            previousCounter = null
+                            lastAttitudeAt.set(boundary)
+                            steadyAttitudeSince.set(boundary)
+                            timing.begin(boundary)
+                            rebasePoseTime = lastSubmittedTime > 0
+                        }
                         var latest: SpatialPose? = null
                         for (index in 0..sample.earlierInRead.size) {
                             val item = sample.earlierInRead.getOrNull(index) ?: sample
                             val report = item.report
-                            if (report.counter != null && report.counter == previousCounter) continue
+                            val duplicate = report.counter != null && report.counter == previousCounter
+                            if (item.arrivalNs < boundary || duplicate) continue
                             previousCounter = report.counter
                             timing.sample(item, collectedAt)
-                            val pose = converter.accept(report)
+                            val clockSwitchGrace = boundary > 0 &&
+                                item.arrivalNs - boundary < HeadTrackerUhidProtocol.FRESH_NANOS
+                            val pose = converter.accept(report, clockSwitchGrace)
                             val savedReference = profile.referenceTimestampNs != null &&
                                 report.timestampNs == profile.referenceTimestampNs && report.counter == profile.referenceCounter
                             if (!converter.invalidated && !savedReference && report.attitudeQ15.any { it != 0 })
@@ -102,16 +211,26 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                             if (converter.invalidated) throw CalibratedHeadMotionFault(converter.invalidReason ?: "motion_changed",
                                 converter.verifiedSensorGap)
                             if (pose != null || report.attitudeQ15.any { it != 0 }) {
-                                lastAttitudeAt.set(sample.arrivalNs)
+                                val previous = lastAttitudeAt.getAndSet(sample.arrivalNs)
+                                if (previous == 0L || sample.arrivalNs - previous >= ATTITUDE_STALL_NANOS)
+                                    steadyAttitudeSince.set(sample.arrivalNs)
                                 if (pose != null) firstPose.complete(Unit)
                             }
                             if (pose != null) latest = pose
                         }
                         val pose = latest
                         // Both sinks require increasing timestamps, even when one read contains multiple reports.
-                        if (pose != null && sample.arrivalNs > lastSubmittedReceipt) {
+                        if (pose != null && sample.arrivalNs > lastSubmittedReceipt && changedAt.get() == boundary) {
+                            // Keep source epochs ordered on the Bluetooth receipt clock when the producer changes.
+                            val nextTime = if (rebasePoseTime || pose.timestampNs + poseOffsetNs <= lastSubmittedTime) {
+                                val time = lastSubmittedTime + (sample.arrivalNs - lastSubmittedReceipt)
+                                poseOffsetNs = time - pose.timestampNs
+                                rebasePoseTime = false
+                                time
+                            } else pose.timestampNs + poseOffsetNs
                             try {
-                                submit(pose, sample.arrivalNs)
+                                submit(if (nextTime == pose.timestampNs) pose else pose.copy(timestampNs = nextTime),
+                                    sample.arrivalNs)
                                 blockedSince = null
                             } catch (e: android.system.ErrnoException) {
                                 if (e.errno != android.system.OsConstants.EAGAIN) throw e
@@ -120,6 +239,8 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                                 return@collect
                             }
                             lastSubmittedReceipt = sample.arrivalNs
+                            lastSubmittedTime = nextTime
+                            lastPoseAt.set(sample.arrivalNs)
                             val submittedAt = now()
                             timing.poseSubmitted(submittedAt)
                             recovery?.let { budget ->
@@ -130,7 +251,7 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                     } finally { timing.collectorFinished(callbackStartedAt, now()) }
                 }
                 error("motion_ended")
-            } finally { fallback?.cancelAndJoin() }
+            } finally { rates.cancelAndJoin() }
         }
     } finally { device.stopHeadTracking(owner) }
 }

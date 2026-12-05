@@ -2,8 +2,9 @@
 
 This page preserves the inherited project background, historical feature
 information, acknowledgments and license notices from this fork's earlier
-README. Current downloads and setup are on the [main page](../README.md) and in
-the [Android guide](../android/README.md).
+README. Use the [main page](../README.md) and [Android guide](../android/README.md)
+for this fork's current downloads, features and setup. See the
+[Linux guide](../linux/README.md) for the desktop builds.
 
 > [!WARNING]
 > librepods.org is not an official website of the LibrePods project. It inaccurately claims to be the official website of the project by claiming copyrights and using the LibrePods logo in the footer. And at the same time, they say that the project is not affiliated with the LibrePods project or its developers.

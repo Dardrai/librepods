@@ -86,7 +86,11 @@ internal class WearMediaController(
         val shouldPause = new == EarPresence.NONE || old == EarPresence.FULL && new == EarPresence.PARTIAL
         if (shouldPause) {
             val owner = WearMedia(transport)
-            wearMediaEpochs[pod.macAddress] = owner
+            val previous = wearMediaEpochs.compute(pod.macAddress) { _, pause ->
+                // Removing the second bud keeps the first bud's pending or acknowledged pause.
+                if (old == EarPresence.PARTIAL && pause?.transport === transport) pause else owner
+            }
+            if (previous !== owner) return
             scope.launch {
                 try {
                     fun current() = !destroying() && devices.value[pod.macAddress] === pod && wearMediaEpochs[pod.macAddress] === owner &&
@@ -98,6 +102,7 @@ internal class WearMediaController(
                     if (withTimeoutOrNull(2000) { bridge().state.first { it.connected } } == null || !current()) return@launch
                     owner.paused = bridge().pauseOwnedMedia(pod.macAddress.value, ::current)
                 } finally {
+                    if (!owner.paused) wearMediaEpochs.remove(pod.macAddress, owner)
                     owner.pauseCompleted.complete(Unit)
                 }
             }

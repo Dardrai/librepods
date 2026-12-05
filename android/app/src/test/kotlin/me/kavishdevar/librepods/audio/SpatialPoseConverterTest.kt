@@ -144,6 +144,26 @@ class SpatialPoseConverterTest {
         }
     }
 
+    @Test fun newMotionClockReprimesVelocityWithoutRecenteringTheReference() {
+        val converter = SpatialPoseConverter(checkNotNull(calibrate()), 17)
+        val turned = neutral * axis(0.0, 0.0, 1.0, 10.0)
+        assertNull(converter.accept(report(neutral * mount.inverse(), 1_000_000_000)))
+        val before = checkNotNull(converter.accept(report(turned * mount.inverse(), 1_000_000_000 + tick)))
+
+        converter.reprimeClock()
+        assertNull(converter.accept(report(turned * mount.inverse(), 0)))
+        assertNull(converter.accept(report(turned * mount.inverse(), 100_000_000)))
+        assertNull(converter.accept(report(turned * mount.inverse(), 100_000_000 + tick)
+            .copy(attitudeQ15 = listOf(0, 0, 0))))
+        assertNull(converter.accept(report(turned * mount.inverse(), 100_000_000 + tick * 2)))
+        val after = checkNotNull(converter.accept(report(turned * mount.inverse(), 100_000_000 + tick * 3)))
+
+        assertEquals(before.rotationVector, after.rotationVector)
+        vector(listOf(0.0, 0.0, 0.0), after.angularVelocity.map(Float::toDouble), 0.0001)
+        assertEquals(17, after.discontinuity)
+        assertFalse(converter.invalidated)
+    }
+
     @Test fun calibrationAllowsIdentitySamplesInEstablishedNeutralAndReturnHolds() {
         var time = 100_000_000L
         fun capture(head: TQ) = report(head, time).also { time += tick }

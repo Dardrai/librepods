@@ -319,6 +319,7 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_pollNativeGame(JNIEnv* env, job
     // Only the authenticated transport's owner+serial POLL renews a held lease.
     // QUERY, diagnostic snapshots and failed/stale polls never extend it.
     eld::pixel17_game_heartbeat(static_cast<uint64_t>(lease),static_cast<uint64_t>(serial));
+    eld::pixel17_game_refresh();
     return game_snapshot(env);
 }
 
@@ -328,16 +329,25 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_restoreNativeGame(JNIEnv* env,j
     eld::pixel17_game_restore(static_cast<uint64_t>(lease),static_cast<uint64_t>(serial));
     return game_snapshot(env);
 }
-extern "C" JNIEXPORT jlongArray JNICALL
-Java_me_kavishdevar_librepods_utils_NativeBridge_beginNativeGameClock(JNIEnv* env,jobject,
-        jlong lease,jlong serial,jbyteArray peer,jlong media,jlong encoder,jint acl,jint interval,jint drift) {
+static jlongArray begin_game_clock(JNIEnv* env,jlong lease,jlong serial,jbyteArray peer,jlong media,
+        jlong encoder,jint acl,jint interval,jint drift,bool pace_drain) {
     eld::Pixel17HciOwner owner{};
     if(!game_lease(lease,serial) || (interval!=9 && interval!=11) || drift<1 || drift>500 ||
        !game_owner(env,peer,media,encoder,acl,&owner))
         return env->ExceptionCheck() ? nullptr : env->NewLongArray(0);
     const auto request=eld::pixel17_game_clock_begin(static_cast<uint64_t>(lease),static_cast<uint64_t>(serial),
-        owner,static_cast<uint32_t>(interval),static_cast<uint32_t>(drift));
+        owner,static_cast<uint32_t>(interval),static_cast<uint32_t>(drift),pace_drain);
     return request ? game_snapshot(env,request) : env->NewLongArray(0);
+}
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_me_kavishdevar_librepods_utils_NativeBridge_beginNativeGameClock(JNIEnv* env,jobject,
+        jlong lease,jlong serial,jbyteArray peer,jlong media,jlong encoder,jint acl,jint interval,jint drift) {
+    return begin_game_clock(env,lease,serial,peer,media,encoder,acl,interval,drift,false);
+}
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_me_kavishdevar_librepods_utils_NativeBridge_beginNativeGamePacedDrain(JNIEnv* env,jobject,
+        jlong lease,jlong serial,jbyteArray peer,jlong media,jlong encoder,jint acl,jint drift) {
+    return begin_game_clock(env,lease,serial,peer,media,encoder,acl,11,drift,true);
 }
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_me_kavishdevar_librepods_utils_NativeBridge_cancelNativeGameClock(JNIEnv* env,jobject,jlong lease,jlong serial) {

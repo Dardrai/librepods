@@ -65,6 +65,84 @@ class ShizukuAudioClientLifecycleTest {
         } finally { client.close(); shadowOf(Looper.getMainLooper()).idle() }
     }
 
+    @Test fun wearPauseDeclinesDuringInspectionOrDisconnectAndKeepsThePreviousPause() = runBlocking<Unit> {
+        val client = ShizukuAudioClient(context)
+        val bridge = Bridge()
+        val address = "AA:BB:CC:DD:EE:FF"
+        val prior = AtomicReference<IPlaybackRecoveryOwner>()
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val previousCaller = Binder.getCallingUid()
+        `when`(bridge.remote.pauseOwnedMedia(eq(address), any())).thenAnswer { prior.set(it.getArgument(1)); true }
+        `when`(bridge.remote.inspectNativePlayback(eq(address), any())).thenAnswer {
+            entered.countDown()
+            check(finish.await(5, TimeUnit.SECONDS))
+            true
+        }
+        try {
+            assertFalse(client.pauseOwnedMedia(address) { true })
+            accept.invoke(client, bridge.binder, 0, true)
+            assertTrue(client.pauseOwnedMedia(address) { true })
+            val inspection = async(Dispatchers.IO) { client.inspectNativePlayback(address) { true } }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(client.pauseOwnedMedia(address) { true })
+            ShadowBinder.setCallingUid(0)
+            assertTrue(prior.get().isCurrent)
+            finish.countDown()
+            assertTrue(inspection.await())
+            client.finishOwnedMedia(true)
+            verify(bridge.remote).finishOwnedMedia(prior.get(), true)
+            disconnect.invoke(client, "Root stopped", bridge.binder)
+            assertFalse(client.pauseOwnedMedia(address) { true })
+            verify(bridge.remote, times(1)).pauseOwnedMedia(eq(address), any())
+        } finally {
+            finish.countDown()
+            ShadowBinder.setCallingUid(previousCaller)
+            client.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test fun rootVolumeOwnershipSurvivesACarVisitAndEndsAtDisconnect() {
+        val client = ShizukuAudioClient(context)
+        val bridge = Bridge()
+        val address = "AA:BB:CC:DD:EE:FF"
+        val device = Any()
+        val visits = CopyOnWriteArrayList<IBinder>()
+        val owners = CopyOnWriteArrayList<IPlaybackRecoveryOwner>()
+        `when`(bridge.remote.checkSelectedVolumeSync(eq(address), any(), any())).thenAnswer {
+            owners += it.getArgument<IPlaybackRecoveryOwner>(1)
+            visits += it.getArgument<IBinder>(2)
+            true
+        }
+        val previousCaller = Binder.getCallingUid()
+        try {
+            accept.invoke(client, bridge.binder, 0, true)
+            ShadowBinder.setCallingUid(0)
+            client.selectVolumeSyncRoute(address)
+            assertTrue(client.checkVolumeSync(address, device) { true })
+            client.selectVolumeSyncRoute("10:20:30:40:50:60")
+            assertFalse(owners.first().isCurrent)
+            assertFalse(client.checkVolumeSync(address, device) { true })
+            client.selectVolumeSyncRoute(address)
+            assertFalse("The old repair must stay retired even after a rapid return", owners.first().isCurrent)
+            assertTrue(client.checkVolumeSync(address, device) { true })
+            assertSame(owners[0].asBinder(), owners[1].asBinder())
+            assertNotSame(visits[0], visits[1])
+            client.selectVolumeSyncRoute(address.lowercase())
+            assertTrue(client.checkVolumeSync(address, device) { true })
+            assertSame(visits[1], visits[2])
+            client.forgetVolumeSync(address)
+            assertFalse(owners.first().isCurrent)
+            assertTrue(client.checkVolumeSync(address, device) { true })
+            assertNotSame(owners[0].asBinder(), owners[3].asBinder())
+        } finally {
+            ShadowBinder.setCallingUid(previousCaller)
+            client.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
     @Test fun mediaInspectionReportsMissingBridgeAndSettingsBusyWithoutCallingTheHelper() = runBlocking<Unit> {
         val client = ShizukuAudioClient(context)
         try {

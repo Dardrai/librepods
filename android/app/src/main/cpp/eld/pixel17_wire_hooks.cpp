@@ -6,6 +6,9 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#ifndef LIBREPODS_PACKET_PAIR_TRIAL
+#define LIBREPODS_PACKET_PAIR_TRIAL 0
+#endif
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK) && defined(LIBREPODS_NATIVE_TRACE) && LIBREPODS_NATIVE_TRACE
 #include <android/log.h>
 #include <cstdio>
@@ -78,12 +81,32 @@ bool timestamp(const uint8_t* info, const uint8_t* bytes, uint32_t* out) {
 }
 bool build_header(const uint8_t* info, PacketHeader* packet, uint16_t frames) {
     if (candidate(info)) {
-        if (!packet || frames != 1 || !configured(info)) return false;
+        if (!packet || (frames != 1 && !(LIBREPODS_PACKET_PAIR_TRIAL && frames == 2)) ||
+            !configured(info)) return false;
         PacketHeader header;
         std::memcpy(&header, packet, sizeof(header));
-        return header.layer_specific == 1 && header.offset >= sizeof(uint32_t) &&
-            header.len > kAuHeaderSize && header.len <= kAuHeaderSize + max_au_bytes(bitrate(info, kPixel17WireStorage)) &&
-            static_cast<uint32_t>(header.offset) + header.len <= UINT16_MAX;
+        const auto limit = max_au_bytes(bitrate(info, kPixel17WireStorage));
+        if (header.layer_specific != frames || header.offset < sizeof(uint32_t) ||
+            header.len <= frames * kAuHeaderSize || header.len > frames * (kAuHeaderSize + limit) ||
+            static_cast<uint32_t>(header.offset) + header.len > UINT16_MAX) return false;
+#if LIBREPODS_PACKET_PAIR_TRIAL
+        if (frames == 2) {
+            const auto* au = reinterpret_cast<const uint8_t*>(packet + 1) + header.offset;
+            size_t remaining = header.len;
+            uint16_t sequence = static_cast<uint16_t>((au[0] & 15) << 8 | au[1]);
+            for (unsigned index = 0; index < 2; ++index) {
+                if (remaining <= kAuHeaderSize || au[0] >> 4 != 0xb || au[2] >> 4 != 1 ||
+                    ((au[0] & 15) << 8 | au[1]) != sequence) return false;
+                const size_t size = (au[2] & 15) << 8 | au[3];
+                if (!size || size > limit || size > remaining - kAuHeaderSize) return false;
+                au += kAuHeaderSize + size;
+                remaining -= kAuHeaderSize + size;
+                sequence = static_cast<uint16_t>((sequence + 1) & 0xfff);
+            }
+            return remaining == 0;
+        }
+#endif
+        return true;
     }
     const auto next = original<bool (*)(const uint8_t*, PacketHeader*, uint16_t)>(Header);
     return next && next(info, packet, frames);

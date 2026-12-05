@@ -1,5 +1,6 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp.packet
 
+import com.google.protobuf.CodedInputStream
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorDataWX
 import me.kavishdevar.librepods.core.bluetooth.aacp.RemoteHid
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.RemoteHidBuddyPayload
@@ -63,15 +64,7 @@ data class RTBuddyPacket(
                     require(RemoteHid.packets(data) != null) { "Malformed RemoteHID batch" }
                     RemoteHidBuddyPayload(data)
                 }
-                RTBuddyDescriptor.SENSOR_DATA_WX -> {
-                    val trailer = data.size >= 2 && data[data.size - 1] == 0xff.toByte() &&
-                        data[data.size - 2] == 0xff.toByte()
-                    val decoded = SensorDataWX.parseFrom(if (trailer) data.copyOf(data.size - 2) else data)
-                    require((decoded.logType == 5) == trailer) { "Unexpected SensorDataWX trailer" }
-                    SensorDataWxBuddyPayload(
-                        data = decoded,
-                    )
-                }
+                RTBuddyDescriptor.SENSOR_DATA_WX -> SensorDataWxBuddyPayload(decodeSensorData(data))
 
                 else -> {
                     UnknownBuddyPayload(
@@ -88,6 +81,34 @@ data class RTBuddyPacket(
                 destination = destination,
             )
         }
+
+        private fun decodeSensorData(data: ByteArray): SensorDataWX {
+            val knownTrailer = data.size >= 2 && data[data.size - 1] == 0xff.toByte() &&
+                data[data.size - 2] == 0xff.toByte()
+            val motionTrailer = hasMotionTrailer(data)
+            val hasTrailer = knownTrailer || motionTrailer
+            val size = if (hasTrailer) data.size - 2 else data.size
+            val decoded = SensorDataWX.parser().parseFrom(data, 0, size)
+            require((decoded.logType == 5) == hasTrailer || motionTrailer) { "Unexpected SensorDataWX trailer" }
+            return decoded
+        }
+
+        private fun hasMotionTrailer(data: ByteArray): Boolean {
+            // 9B47 short motion carries this footer in type 5 on Tahoe and type 7 on the Pixel.
+            if (data.size !in 64..67) return false
+            val input = CodedInputStream.newInstance(data)
+            var tag = input.readTag()
+            if (tag == 0x08) {
+                input.readInt32() // Field 1, envelope sequence.
+                tag = input.readTag()
+            }
+            if (tag != 0x10 || input.readInt32() !in setOf(5, 7) || input.readTag() != 0x1a) return false
+            val recordSize = input.readRawVarint32()
+            val start = input.totalBytesRead
+            return recordSize == 58 && start + recordSize + 2 == data.size &&
+                data[start].toInt() in 1..127 && data[start + 1] == 0.toByte() && data[start + 2] == 1.toByte()
+        }
+
         fun create(
             rtBuddyPayload: RTBuddyPayload,
             destination: PacketDestination = PacketDestination.DEVICE,

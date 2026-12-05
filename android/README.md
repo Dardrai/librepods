@@ -2,277 +2,223 @@
 
 **[Download Android APK](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
 
-[Current release: notes, checksums and encoder source](https://github.com/Ripthulhu/librepods/releases/latest)
+[Latest published release, notes, checksums and encoder source](https://github.com/Ripthulhu/librepods/releases/latest)
 
-This fork provides Apple-style AirPods controls, native AAC-ELD/PCM32 on supported
-rooted Android builds, and Pico dongle integration. The signed APK updates existing
-fork installations in place. Apple is the default design; Material remains
-available in the app settings.
-
-For upgrade history and known limitations, see
+This fork uses the Android rewrite. Apple is the default design and Material is
+available in Settings. For development builds and hardware test history, see
 [Pixel fork on the Android rewrite](PIXEL-REWRITE.md).
-
-LibrePods can control the Pixel Dolby decoder through its local spatial-audio interface.
-On a supported Android 17 build, root access allows LibrePods to calibrate the
-AirPods Pro 3 and use Android's native spatial audio and head tracking. A
-separate app signed with the same key can bind to the calibrated motion service
-while Spatial Audio and Head Tracking are enabled.
-
-The standard APK includes the calibrated motion service and the ARM64 Pixel
-Dolby control client. Install the separate Pixel Dolby decoder on supported
-devices to use that route.
-
-## Root Requirement
-
-- The APK requires Android 13 or later. Rootless control also needs the updated
-  Android Bluetooth stack. The app's compatibility check accepts:
-  - Devices running Android 17+
-  - Oppo/OnePlus/Realme devices running Android 16
-  - Google Pixel devices running Android 16 with a build ID beginning `CP1A`
-    **and the Google Play system update**
-- This fork has been tested on a Pixel 10 Pro XL. Other accepted configurations
-  depend on their Bluetooth implementation; they have not all been tested here.
-- On older Bluetooth stacks, LibrePods needs root with an Xposed framework to
-  work around the Fluoride/AirPods connection issue. Shizuku does not replace
-  that workaround. [This issue was tracked here](https://issuetracker.google.com/issues/371713238).
-  **Please do not comment on the issue thread.**
-- Older stacks use the Xposed Vendor ID hook. Android 17 can use the optional
-  [native Device ID module](tools/bluetooth-identity-module/README.md) instead.
-  Protected controls require successful ATT discovery and current-session
-  readback; an identity setting alone does not enable them. See
-  [Android ATT access](PROTOCOL.md#android-att-access).
-
-> [!IMPORTANT]
-> This workaround with Xposed is not guaranteed to work on all devices.
 
 ## Installation
 
 ### Install the APK
 
-Use **Download Android APK** at the top of this page. Keep an existing fork
-installation in place to preserve its settings and root or Shizuku authorization.
-An APK signed with a different certificate cannot update an existing installation.
+LibrePods requires Android 13 or later. Update an existing fork install in
+place to keep its app settings. Android requires the same signing certificate
+and an equal or higher version code. Use the signed release APK for updates to
+a signed fork installation.
 
-For a Pico dongle, follow the [dongle connection guide](DONGLE.md). For direct
-phone Bluetooth, continue below.
+Pair directly with Android, or use the [Pico dongle guide](DONGLE.md) for a
+compatible USB or Bluetooth dongle.
+
+### Direct Bluetooth compatibility
+
+The rootless compatibility check accepts these configurations:
+
+- Android 17 or later.
+- OnePlus, Oppo and Realme on Android 16 or later.
+- Google Pixel on Android 16 with a build ID beginning `CP1A`. Keep Android and
+  Google Play system updates current so the Bluetooth stack has its fixes.
+
+These are app compatibility checks. Individual models, OS builds and AirPods
+firmware can still behave differently. The fork's recent direct Bluetooth
+testing has focused on Pixel 10 Pro XL and AirPods Pro 3.
+
+Older Bluetooth stacks may need root and an Xposed framework for the
+[Fluoride connection workaround](https://issuetracker.google.com/issues/371713238).
+Shizuku can grant access to the app's selected Bluetooth operations on compatible
+stacks. Loading a hook into Bluetooth is a separate root/Xposed setup. Android 17
+also has an optional [native Device ID module](tools/bluetooth-identity-module/README.md)
+for Apple identity experiments.
 
 ### Bluetooth access with root or Shizuku
 
-1. Install the signed APK and open LibrePods. Grant Nearby devices and allow
-   notifications when requested. Allow display over other apps if you
-   want nearby pairing cards and the Dynamic Island.
-2. Open Settings â†’ **Bluetooth access** and grant LibrePods access through your
-   root manager. Rooted phones do not need Shizuku. Without root, start Shizuku
-   using wireless debugging and authorize LibrePods there. Shizuku may need to
-   be started again after a phone restart.
-   KernelSU users need its standard **SU compatibility** interface enabled and
-   LibrePods allowed under Superuser. A root ADB shell alone does not grant the app access.
-3. For a new pair, open the case near the phone and follow the pairing card's
-   instructions until the case light flashes white, then tap **Connect**.
-   Authorized root or Shizuku can confirm the selected pair's consent request; Android's
-   normal confirmation remains the fallback.
-4. Access is reused for subsequent connections. Opening Settings or starting the
-   background service does not request a first root grant.
+1. Open LibrePods and allow Nearby devices. Allow notifications for background
+   status and display over other apps for nearby pairing and the Dynamic Island.
+2. Open **Settings → Bluetooth access**. Use the app's root option on rooted
+   phones, or start Shizuku using wireless debugging and authorize LibrePods
+   there. Start Shizuku again if it stops after a reboot. KernelSU users need
+   **SU compatibility** enabled and LibrePods allowed under Superuser.
+3. For a new pair, open the case close to the phone. Follow the pairing card
+   until the case light flashes white, then tap **Connect**. Authorized root or
+   Shizuku can confirm the selected pairing. Android's confirmation dialog is
+   the fallback.
+4. For an already paired set connected elsewhere, tap **Connect** on the
+   nearby island to take it over. Opening the case shows nearby status and
+   leaves audio ownership with the current host.
 
-Ordinary Bluetooth music playback stays on Android. The privileged helper is used for the
-nearby island's explicit Connect action, pairing consent, background volume
-access/recovery and Recorder playback recovery. Opening the case
-alone does not take audio from another host. The root helper belongs to LibrePods
-and stops after its last client leaves. It exposes only the existing fixed
-Bluetooth and media operations, with selected-pair, permission and cancellation
-checks; it does not expose a shell-command interface.
+LibrePods uses Android's Bluetooth audio route for ordinary playback. The
+root or Shizuku grant helps with selected-pair consent, profile reconnects,
+app-owned playback controls, and volume recovery. The root helper is scoped to
+LibrePods and shuts down after its last client leaves.
 
 ### Link NTPods on a PC
 
-The experimental **PC audio switching** section in app settings links an already
-paired PC over Bluetooth. Select the PC and the same AirPods used by NTPods, then
-paste NTPods' private linking code. The code is encrypted with Android Keystore
-and excluded from backups. Both apps must explicitly trust the other host.
+Use **Settings → PC connection → Link PC** in LibrePods and **Settings →
+Phone connection** in [NTPods](https://github.com/Ripthulhu/ntpods). Pair the phone
+and PC in Bluetooth settings first. Select the same AirPods pair in both apps
+and enter NTPods' linking code on Android. Recent versions show an eight-digit
+code. Older versions can use the full linking code.
 
-Keep **Act as an Apple device** off on Android and authorize root or Shizuku
-through **Bluetooth access**. The PC keeps its existing Bluetooth identity. Pause source music,
-then choose **Move audio to this phone** or **Move audio to PC**. A transfer first
-confirms release of the source's media, headset and control connections, then
-confirms the destination's native audio route. Manual transfer does not start
-music, change pairings or connection policies, or run when the case opens.
-Calls, microphone work and unavailable platform access block manual transfer.
-A failed or cancelled transfer never blindly reconnects the source.
+The native Android route works with root or Shizuku. Keep **Act as an Apple
+device** off for the Shizuku route. With Apple identity enabled, Android needs
+the app's root helper and a supported profile-management backend. Pause the
+source, then choose **Move audio to this phone** or **Move audio to PC**.
+Each transfer verifies release on the source and routing on the destination.
+Start playback from the destination yourself.
 
-The PC link is optional. With the PC offline, choose **Phone** or tap your
-AirPods' device card to connect locally. If phone audio already works, LibrePods
-reconnects its controls without restarting the audio connection.
-
-If Android independently reconnects the selected AirPods' audio, LibrePods can
-reattach their controls even while a saved PC handover hold remains. This does
-not clear the hold or request an audio connection. Missing local audio or an
-active transfer still blocks passive control attachment.
-
-Companion v2 shares a fixed 15-key whitelist: host auto-pause, theme,
-conversation policy, popup and disconnected-battery preferences, call options,
-and supported saved, unconfirmed accessory choices. Synced choices do not become
-device readback or automatically write to the AirPods. Host-specific settings
-and permissions remain local.
-
-Incoming mobile-call takeover requires an explicit opt-in in each app and
-phone-state permission on Android. Only its matching incoming-call reservation
-gets a narrow call-acquire exception; other busy guards remain. Return defaults
-on but stays inactive until takeover is enabled. After verified return, the PC
-resumes only the same player NTPods paused, provided no newer choice revoked it.
-Update both apps together; v2 preference sync and calls are not yet validated on
-hardware.
-
-See [the companion protocol](COMPANION-PROTOCOL.md) for the implementation contract.
-End-to-end switching still requires physical validation on each host pair.
-
-Pilot limitation (`shortcut:`): app actions retire the pending transfer, but a
-manual route change in Android's Bluetooth settings has no separate user-intent
-generation. Use the app's transfer buttons and avoid changing the OS route during
-a transfer. Add profile-event intent arbitration before supporting that overlap.
-Bluetooth shutdown, unpairing, unrelated calls and microphone work retain their
-existing cleanup and busy guards.
+When the PC is offline, choose **Phone** or connect from the AirPods device card.
+If Android already has the audio route, LibrePods can reattach its controls.
+The link also supports limited preference sync and experimental opt-in mobile
+call takeover. See the [companion protocol and pilot limits](COMPANION-PROTOCOL.md)
+for prerequisites and the published test evidence.
 
 ### As a system app (root module)
 
-The upstream root module provides privileged Bluetooth permissions to
+The inherited upstream root module grants system Bluetooth permissions for
+battery reporting and some system UI integrations. It is separate from the
+app's root helper and Android 17 Device ID module. See the
+[upstream background](../docs/UPSTREAM.md) for the original installation notes.
 
-- show battery status in the system settings and widgets
-- show AirPods icon in the system settings (xposed is also currently required for this)
-- switch audio to phone speakers when you are not wearing your AirPods
+## AirPods controls
 
-These system-app features are separate from the app-owned root helper and the
-optional Android 17 Device ID module. The Device ID module does not install the
-APK as a system app or grant global permissions.
+- **Listening modes and Quick Settings.** The AirPods tile opens the slider and
+  your selected live toggles. Configure them in **Settings → Quick Settings**.
+  The Apple theme uses glass on supported Android versions. The slider remains
+  legible when system blur is unavailable. Adjusting the on-screen slider
+  leaves the Dynamic Island quiet. Stem-initiated mode changes can still show it.
+- **Battery, ear detection and Conversation Awareness.** Availability depends
+  on the AirPods and connection. The island can show battery reports from a
+  case opening before the phone connects. Changes made automatically by
+  Conversation Awareness stay quiet in the island.
+- **Headphone Accommodations and hearing settings.** Custom Transparency, Loud
+  Sound Reduction, Hearing Aid and Media Assist have separate model and
+  current-session checks. An accepted write alone cannot establish that the
+  earbuds processed the audio. See [Android ATT access](PROTOCOL.md#android-att-access)
+  and [Headphone Accommodations](PROTOCOL.md#headphone-accommodations).
+- **Recorder and calls.** Recorder retains its experimental high-quality
+  microphone test. Standard calls use Android's Bluetooth route by default.
+  Supported rooted Android 17 setups may offer the opt-in **High-Quality Calls**
+  control. See the [call-routing preview and validation limits](HQ-COMMUNICATION.md).
+- **Off listening mode.** Enable **Allow Off** in the AirPods settings first
+  if Off does not appear on supported firmware. If Android still displays an
+  old Bluetooth name after LibrePods confirms a rename, re-pairing can
+  refresh Android's cached name.
 
-### A few notes on this rewrite
+### Native AAC-ELD, Game Mode and spatial audio
 
-- Listening modes, Adaptive strength, Allow Off, ear detection, battery status,
-  Conversation Awareness, nearby pairing, the Dynamic Island, Quick Settings and
-  widgets use the rewrite's per-device state. Features vary by model and firmware.
-- Tap the AirPods tile in Android's Quick Settings for the Control Center-style
-  listening rail and your chosen live toggles. Choose them in LibrePods â†’
-  **Settings â†’ Quick Settings**. Unsupported controls are hidden automatically;
-  supported controls remain visible during temporary loading or busy states.
-  Native Bluetooth and the USB dongle use their existing setting paths. The panel
-  adapts to larger text and scrolls on smaller screens.
-- Recorder retains experimental high-quality microphone recording. The failed
-  app microphone injection and cellular-call relay experiments have been removed.
-  Microphone Mode contains only the native Automatic, Always Right and Always
-  Left choices. Older-fork hardware tests do not validate this rewrite. Sensors,
-  head gestures and call audio have not been retested on hardware here.
-- High-quality two-way call audio is unavailable; ordinary Android/HFP calls
-  continue to use the native Bluetooth route. The proposed root integration and
-  its remaining checks are documented in [High-quality microphone routing for calls](HQ-COMMUNICATION.md).
-- Native hearing settings, Custom Transparency and Loud Sound Reduction use
-  discovered Classic ATT characteristics and confirmed current-session data.
-  Identity spoofing alone does not authorize these controls. Hearing Aid and
-  Media Assist retain their fitting and mode guards; the dongle currently has
-  no typed Loud Sound Reduction control.
+Native AAC-ELD/PCM32 and Game Mode are experimental on supported rooted Pixel
+Bluetooth builds. AAC-ELD requires the [Xposed hook and codec opt-in](AAC-ELD-XPOSED.md).
+To use Game Mode, connect the AirPods directly, start media playback, and open
+**AirPods settings → Audio → Game Mode**. The **Receiver target** is a buffer
+request. The supported range is 15–60 ms, with 60 ms as the default in this
+checkout. See [target validation and recovery](GAME-MODE.md).
+
+After installing an APK that changes the native Bluetooth hook or its tuning,
+restart Bluetooth and reconnect the AirPods. Android can keep the earlier hook
+loaded across an app update, causing Game Mode to fail before the target
+request. Features hooked into `system_server` require a phone restart.
+
+On supported rooted Android 17 builds, AirPods Pro 3 can use native spatial
+audio and calibrated head tracking with compatible media. The APK contains the
+calibrated motion service and an ARM64 client for the
+[separate Pixel Dolby decoder](app/src/main/cpp/spatial/README.md). Install that
+decoder to use its route. A companion app signed with the same key can request
+calibrated motion while Spatial Audio and Head Tracking are enabled.
+
+### Troubleshooting
+
+- If direct rootless connection fails, check Android updates and the Shizuku
+  grant. Pair normally in Android Bluetooth settings if the pop-up is unavailable.
+- If an Xposed feature is missing, check LibrePods' scope in LSPosed or Vector
+  and confirm the Bluetooth hook has loaded. Restart Bluetooth after changing
+  the hook and restart the phone for changes to system-server hooks.
+- For Game Mode, start audio through the selected AirPods and end any active
+  microphone session. After an update, reload the hook as described above.
+  The **Waiting for audio timing** state means the app still needs an eligible
+  timing report. Lower targets can be less stable on the same connection.
 
 ## Development builds
 
-The [Android CI workflow](https://github.com/Ripthulhu/librepods/actions/workflows/ci-android.yml)
-checks Android changes on pushes and pull requests. Successful runs provide an
-`apk-debug` artifact containing `app-debug.apk`. Builds from this fork's `main`
-and release tags in its history use the existing fork signing certificate, so
-they update the installed fork in place. Manual builds check out the workflow's
-selected ref, with no separate source-ref override. They use that certificate
-only when the workflow runs on `main` and checks out its current tip. Pull requests, other
-branches and untrusted manual refs use a development certificate and cannot
-update the installed signed app. CI verifies the certificate before uploading
-trusted APKs.
+From `android/`, run:
 
-Normal Debug and Release APKs build the full AAC-ELD encoder and PCM32/Q31 path
-from the pinned source, with optimized native code in both variants. The signed
-`main` CI APK is the Pixel installation input; no older native library is
-overlaid afterward. Each APK includes the FDK, wrapper and modification notices,
-and CI supplies the corresponding encoder source bundle alongside it. CI checks
-the packaged native build contract and notices before upload. Runtime opt-in,
-phone-image validation and codec/session guards still apply; including the
-encoder does not enable it on an unsupported device.
+```sh
+./gradlew :app:verifyPixel
+```
 
-The `apk-debug` and signed release artifacts contain the APK,
-`aac-eld-source.tar.gz`, `aac-eld-source.json` and `SHA256SUMS`. The source archive
-contains the complete linked, Q31-modified FDK tree and owned wrapper; its JSON
-records the pinned upstream source, app commit and source hashes.
+Use JDK 21 to launch Gradle. The checked-in daemon configuration selects JDK
+25. Match the [Android CI toolchain](../.github/workflows/ci-android.yml), which
+installs Android API 37, Build-Tools 36.0.0 and NDK 30.0.14904198. On Windows,
+use `gradlew.bat`. The verification task runs app and core unit tests, Android
+lint, Detekt and both APK builds.
 
-The full build retains the existing GPL and FDK licenses. FDK/GPL compatibility
-remains a known distribution issue; notices and source availability do not
-resolve it. See the [encoder license boundary](tools/native-owned-fdk-tests/README.md#build-and-license-boundary).
+`./gradlew :app:collectReleaseArtifacts` copies the APKs to `release/` at the
+repository root. The default preview name and Android version code are defined
+in [version.properties](version.properties), shared by Gradle and CI. The
+release task uses the fork key configured in untracked `android/local.properties`
+via `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and
+`RELEASE_KEY_PASSWORD`. A build without that configuration produces an unsigned
+release APK.
 
-From `android/`, run `./gradlew :app:verifyPixel` with JDK 21 and the SDK/NDK
-versions declared in the project. This runs core and app unit tests, Android
-lint, detekt, and debug and minified release APK builds. There is one Android
-distribution, with no Play flavors or app-bundle release flow.
+The [Android workflow](https://github.com/Ripthulhu/librepods/actions/workflows/ci-android.yml)
+publishes `apk-debug` artifacts on successful builds. Trusted builds from the
+fork's `main` or release tags on `main` history use the established signing key.
+Pull requests and other untrusted refs use a development certificate. A manual
+signed build requires the current `main` commit.
+
+Successful pushes to `main` publish signed preview releases with unique
+`v<app-version>-<commit>` tags. For an explicit tag, dispatch the workflow on
+`main` with `publish_release` and `release_tag`, or push a `v*` or `pixel-*`
+tag from `main` history. Publishing requires matching
+`android/release-notes/<app-version>.md` and the existing GitHub signing
+secrets, including `RELEASE_KEYSTORE_FILE` for the base64-encoded keystore.
+
+Debug and Release compile the optimized, pinned AAC-ELD/PCM32 encoder from
+source. CI verifies the packaged build contract and notices. Released APKs
+include the codec notices and are accompanied by `aac-eld-source.tar.gz`,
+`aac-eld-source.json` and `SHA256SUMS`. See the
+[encoder license boundary](tools/native-owned-fdk-tests/README.md#build-and-license-boundary).
+GitHub Releases is this fork's Android distribution channel.
 
 ### Static analysis
 
-`verifyPixel` runs Android lint and [detekt](https://detekt.dev) on `:app` and
-`:core`. Both fail the build on any finding that is not already recorded in the
-module's baseline, so existing issues do not block work, but new ones do:
+- `./gradlew :core:detektMain :app:detektMain` runs Detekt on production code.
+  Rules are in `config/detekt/detekt.yml` and reports are under
+  `<module>/build/reports/detekt/`.
+- `./gradlew :core:lintDebug :app:lintDebug` runs Android lint. Reports are
+  written to `<module>/build/reports/lint-results-debug.*`.
 
-- `./gradlew :core:detektMain :app:detektMain` runs detekt with type resolution on
-  production sources (the debug variant; release has no sources of its own). Rules
-  are in `config/detekt/detekt.yml`, which builds on detekt's defaults and turns off
-  pure style rules. Reports go to `<module>/build/reports/detekt/`.
-- `./gradlew :core:lintDebug :app:lintDebug` runs Android lint with warnings treated
-  as errors. Checks that depend on newly published library versions are disabled so
-  an unchanged commit cannot start failing. Reports go to
-  `<module>/build/reports/lint-results-debug.*`.
+The existing baselines are `<module>/detekt-baseline-debug.xml` and
+`<module>/lint-baseline.xml`. Fix new findings. Regenerate the baselines after
+fixing an existing entry and verify that the fixed entry disappears. Record
+deliberate baseline changes for tool upgrades or imported code separately.
 
-The baselines are `<module>/detekt-baseline-debug.xml` and
-`<module>/lint-baseline.xml`. **Baselines only shrink.** Fix new findings instead
-of recording them; if a finding is a false positive, suppress it at the site with
-a short reason. When you fix existing findings, regenerate the baseline so the
-fixed entries cannot come back, and check in review that the diff only removes
-entries:
-
-```
+```sh
 ./gradlew :core:detektBaselineMain :app:detektBaselineMain
 ./gradlew :core:updateLintBaseline :app:updateLintBaseline
 ```
 
-Regenerating to absorb new findings is only acceptable for a deliberate tool or
-rule upgrade (new detekt, lint or AGP version), or right after merging code from
-another repository that does not run these checks. Either way that change should be
-its own commit so the added entries are visible. detekt baseline entries are keyed by rule,
-file, enclosing declaration and a short signature (for caught exceptions, the
-variable name), not by line, so a new identical finding in a function or class
-that already has one can still be masked.
-
-Run `./gradlew :app:collectReleaseArtifacts` to collect the APKs in `release/`
-at the repository root. Release signing uses the existing `RELEASE_STORE_FILE`,
-`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` entries
-in an untracked `android/local.properties`. Without those entries, the release
-APK is unsigned. Keep signing material out of the repository.
-
-Successful `main` builds automatically publish a signed release with a unique
-`v<app-version>-<commit>` tag. Download its `LibrePods.apk` from
-[the latest release](https://github.com/Ripthulhu/librepods/releases/latest);
-the matching encoder source, provenance and checksums accompany it. Releases
-are marked as previews in their title and notes. Older build completions cannot
-replace a newer build as Latest, and existing tags and release assets are not overwritten.
-Before publishing a version, add its user-facing changes and verification results
-to `android/release-notes/<app-version>.md`. CI requires that version's notes and
-includes them in the GitHub release.
-To publish an explicit tag, run the workflow against `main` with its
-`publish_release` and `release_tag` inputs, or push a `v*` or `pixel-*` tag on
-`main` history. Trusted CI builds require the fork's existing
-`RELEASE_KEYSTORE_FILE` (base64 keystore), `RELEASE_STORE_PASSWORD`,
-`RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` secrets. The same key signs debug
-and release APKs; no new key is generated. Publishing from a manual workflow
-requires the current `main` commit. Signing material is removed after the job.
-
-Detailed call, packet, sensor and Game Mode logs are off by default, including in
-debug APKs. For a targeted investigation, enable only the required log tag with
-`adb shell setprop log.tag.LibrePodsCallAudio DEBUG`, then restore it to `INFO`
-afterward. Warnings, errors and diagnostic counters remain available. Verbose
-native hook tracing requires an explicit CMake build with
-`-DLIBREPODS_NATIVE_TRACE=ON`; its default is `OFF` for all build types.
+Detailed packet, call and sensor logging is opt-in. A targeted debug build can
+enable the relevant tag with `adb shell setprop log.tag.LibrePodsCallAudio DEBUG`
+and restore it to `INFO` afterward. Native hook tracing requires an explicit
+CMake build with `-DLIBREPODS_NATIVE_TRACE=ON`.
 
 ## Screenshots
 
-These are upstream screenshots and a demo. This fork uses the Android rewrite's
-UI; the hearing/transparency screens below do not indicate working ATT access.
+<details>
+<summary>Upstream screenshots and demo</summary>
+
+These screenshots show upstream builds. Use the setup and feature notes above
+for this fork's current availability.
 
 |                                                                                 |                                            |                                                                      |
 | ------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------- |
@@ -281,68 +227,6 @@ UI; the hearing/transparency screens below do not indicate working ATT access.
 | ![transparency](./imgs/transparency.png)                                        | ![hearing-aid](./imgs/hearing-aid.png)     | ![hearing-test](./imgs/hearing-test.png)   |
 | ![hearing-aid-adjustments](./imgs/hearing-aid-adjustments.png)                  | ![Battery Notification and QS Tile for NC Mode](./imgs/notification-and-qs.png) | ![Widget](./imgs/widget.png)               |
 
+[Upstream demo video](https://github.com/user-attachments/assets/43911243-0576-4093-8c55-89c1db5ea533)
 
-here's a very unprofessional demo video
-
-https://github.com/user-attachments/assets/43911243-0576-4093-8c55-89c1db5ea533
-
-### Troubleshooting steps for common errors
-
-- For rootless use, check your Android/Google Play system updates and restart
-  Shizuku if it has stopped. Confirm that LibrePods is authorized in Shizuku.
-- The following steps apply only to the optional root/Xposed setup:
-- Ensure the correct scope is set in LSPosed/Vector.
-- Ensure there is no root-hiding module preventing the hook from loading on the Bluetooth app.
-- Restart your phone after confirming the scope.
-
-### A few notes
-
-- Due to recent AirPods' firmware upgrades, you must enable `Off listening mode` to switch to `Off`. This is because in this mode, loud sounds are not reduced.
-
-- When renaming your AirPods through the app, you'll need to re-pair them with your phone for the name change to take effect. This is a limitation of how Bluetooth device naming works on Android.
-### Companion settings and mobile calls
-
-The v2 companion link syncs a typed whitelist over the existing authenticated Bluetooth connection:
-host auto-pause, appearance theme, conversation volume policy (absolute or relative cap, two stages,
-optional media pause), automatic popup feedback, disconnected component-battery retention, and desired
-call takeover/return policies. Theme has one global revision; the other fields are scoped to the linked
-AirPods pair. Each field reconciles by a durable unsigned Lamport revision with PC winning equal counters.
-Reconnect reconciles values; it never replays a transfer or writes accessory settings.
-
-Supported saved microphone-side, ear-detection, noise-mode-cycle, swipe-duration, case-sound/volume and
-silent Allow Off choices are separate unconfirmed intent. They are used only when fresh accessory
-readback is absent and pass model/capability checks. Android's host-delegated hold actions are not
-hardware hold configuration, so that field remains unsupported. The shared swipe values are semantic
-Default/Longer/Longest; Android preserves its existing one-based raw setter, while Windows preserves
-its existing zero-based setter. These adapters do not claim a new hardware calibration.
-
-Incoming mobile-call takeover is off until explicitly enabled on this phone. Only that local action
-requests READ_PHONE_STATE; syncing a desired policy cannot grant permission or local consent.
-Return after call defaults on but is inert until takeover is enabled. All active subscriptions must
-have known state. Startup inside a call, outgoing calls, unknown coverage, and internet calling apps
-do not start automatic takeover. The new feature does not answer or end calls and does not use the
-experimental duplex-audio path. Existing head-gesture answering remains a separate permission feature.
-
-The phone reserves one fresh ringing episode using a PC-ready token received before ringing.
-Selected live HFP connection plus active-device proof is readiness, not proof of answered/SCO audio.
-The ordinary selected-SCO/microphone/call release guards stay in force for return. Natural end drains
-pending call work and waits up to eight seconds for all calls idle, normal audio mode, live selected
-SCO idle and no app operation owner. A newer action, call, policy, route change, lost permission/link
-or restart retires return/resume eligibility. Route changes are detected through the available profile
-and audio events; Android does not expose an omniscient record of every OS Settings user intent.
-There is no persisted call/resume lease. PC resumes only the exact player it paused, after verified
-return and unchanged player/track/user intent; a player that was already paused is never started.
-
-Host ear auto-pause is independent of accessory ear detection. Exact-player pause/resume needs the
-authorized Shizuku bridge, a single identifiable local player and its actual selected AirPods output.
-Unknown or ambiguous media identity refuses the operation; there is no generic Play fallback or new
-notification-listener permission. A newer playback/metadata/session or observed route change revokes
-the pause claim. Existing legacy global media-key behavior is replaced by this conservative policy.
-
-Android BLE scanning, microphone/codec/OS permissions, delegated gestures/calibration, heart-rate
-alerts, detailed Island layout, widgets, material/font/accessibility/navigation/debug choices and
-unused legacy takeover flags stay local. Language remains local without a common locale adapter.
-No credentials, device identity, permission grants, battery samples or diagnostic history sync.
-Percentages that cannot round-trip through Android's existing saved Float are unsupported rather
-than silently rounded. The native bridge's hidden HFP service signatures and actual cellular-call
-routing still require a separate hardware compatibility check; source tests do not establish hearing.
+</details>

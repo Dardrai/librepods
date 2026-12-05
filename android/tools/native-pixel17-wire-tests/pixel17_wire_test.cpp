@@ -197,6 +197,20 @@ void own_codec() {
                             PacketHeader{0, 5, 0, 1}, PacketHeader{0, 5, 32, 2},
                             PacketHeader{0, 324, UINT16_MAX, 1}})
         check(!hook<Header>(header_symbol)(info.data(), &bad, 1));
+#if LIBREPODS_PACKET_PAIR_TRIAL
+    struct {
+        PacketHeader header{0, 10, 32, 2};
+        std::array<uint8_t, 42> data{};
+    } pair;
+    check(write_au_header(pair.data.data() + 32, 4, 4095, 1));
+    check(write_au_header(pair.data.data() + 37, 4, 0, 1));
+    check(hook<Header>(header_symbol)(info.data(), &pair.header, 2));
+    pair.data[38] = 1;
+    check(!hook<Header>(header_symbol)(info.data(), &pair.header, 2));
+    pair.data[38] = 0;
+    pair.data[40] = 2;
+    check(!hook<Header>(header_symbol)(info.data(), &pair.header, 2));
+#endif
     check(forwarded == 0);
 }
 

@@ -192,9 +192,12 @@ internal fun SpatialCalibrationScreen(
 }
 
 internal fun spatialCalibrationCompleted(result: SpatialHeadTrackingProbeResult?) = result?.let {
-    it.calibrated && it.calibrationFailure == null && it.reason in setOf("deadline", "duration_complete", "finished") &&
-        it.cleanup?.getBoolean("restored") == true && it.cleanup.getBoolean("sink_closed") &&
-        it.cleanup.getBoolean("cleanup_complete", true)
+    it.calibrated && it.calibrationFailure == null && when (it.reason) {
+        "profile_saved" -> it.cleanup == null
+        "deadline", "duration_complete", "finished" -> it.cleanup?.getBoolean("restored") == true &&
+            it.cleanup.getBoolean("sink_closed") && it.cleanup.getBoolean("cleanup_complete", true)
+        else -> false
+    }
 } == true
 
 @StringRes

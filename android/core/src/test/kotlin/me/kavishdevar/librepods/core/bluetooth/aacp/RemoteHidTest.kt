@@ -69,7 +69,7 @@ class RemoteHidTest {
             assertEquals(77L, report.counter)
             val wx = SensorDataWX.newBuilder().setLogType(3).setCommand(SensorCommand.newBuilder()
                 .setServiceValue(16).setPayload(ByteString.copyFrom(packet.payload))).build()
-            assertEquals(report, SensorReports().receive(wx, 16).motion?.report)
+            assertEquals(report, SensorReports().receive(wx, 16).motions.single().report)
             assertEquals(listOf(1.0, 0.0, 0.0, 0.0), report.airPods3Quaternion())
             assertEquals(report.airPods3Quaternion(), report.quaternionQ15PositiveW())
             assertEquals(listOf(-3.66, 2.44, 1.22), report.airPods3Rates(listOf(0.0, 1.0, 0.0)))

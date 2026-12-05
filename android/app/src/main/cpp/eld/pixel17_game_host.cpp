@@ -17,6 +17,7 @@ std::atomic<bool> prepared{false};
 std::mutex mutex;
 Pixel17GameHostState state{};
 const void* state_scb = nullptr;
+bool sco_demand = false;
 uint64_t revision = 0, next_generation = 0, next_delay_serial = 0;
 std::thread::id event_thread;
 
@@ -71,7 +72,7 @@ bool collect(const void* scb,Candidate* out) {
     Candidate result;
     uint8_t started=0, avdt_handle=0;
     uint16_t reporting=0;
-    std::array<uint8_t,45> codec{};
+    std::array<uint8_t,kCodecInfoSize> codec{};
     const Pixel17GameRead scb_reads[]={
         {layout.bta_handle,sizeof(result.value.bta_handle),&result.value.bta_handle},
         {layout.avdt_handle,sizeof(result.value.avdt_handle),&result.value.avdt_handle},
@@ -137,6 +138,8 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
     {
         std::lock_guard<std::mutex> lock(mutex);
         if(revision!=expected || !prepared.load()) return false;
+        // Fluoride can announce SCO use before the controller creates a link.
+        next.value.native_sco |= sco_demand;
         // An unrelated pre-Open peer cannot displace the actual selected route.
         if(state.route_valid && !next.actual_peer && !equal_peer(state.peer,next.value.peer)) return false;
         previous=state;
@@ -144,9 +147,11 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
         if(!same) {
             if(next_generation==UINT64_MAX) return false;
             next.value.media_generation=++next_generation;
+            next.value.transport_generation=next.value.media_generation;
             invalidate=previous.media_generation!=0;
         } else {
             next.value.media_generation=state.media_generation;
+            next.value.transport_generation=state.transport_generation;
             next.value.started_ns=state.started_ns;
             next.value.streaming=state.streaming && next.co_started && next.actual_peer;
             next.value.delay_serial=state.delay_serial;
@@ -179,18 +184,27 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
     if(invalidate) notify(reason,previous);
     return true;
 }
-void retire(Pixel17GameInvalidation reason,const void* scb=nullptr,uint8_t bta=0,const void* address=nullptr) {
+void retire(Pixel17GameInvalidation reason,const void* scb=nullptr,uint8_t bta=0,const void* address=nullptr,
+            bool keep_channel=false) {
     Pixel17GameHostState previous;
     {
         std::lock_guard<std::mutex> lock(mutex);
         if((scb && state_scb!=scb) || (bta && state.bta_handle!=bta) ||
             (address && !equal_peer(state.peer,static_cast<const uint8_t*>(address)))) return;
         previous=state;
-        if(reason==Pixel17GameInvalidation::Stop || reason==Pixel17GameInvalidation::Sco) {
+        if(reason==Pixel17GameInvalidation::Stop) {
             state.streaming=false; state.started_ns=0;
-            if(reason==Pixel17GameInvalidation::Sco) state.native_sco=true;
         } else {
-            state={}; state_scb=nullptr;
+            state={};
+            if(keep_channel) {
+                // In-place Reconfigure retires the Game lease. The RTP channel is still open.
+                state.transport_generation=previous.transport_generation;
+                state.media_cid=previous.media_cid;
+                state.acl_handle=previous.acl_handle;
+                state.bta_handle=previous.bta_handle;
+                state.avdt_handle=previous.avdt_handle;
+                std::memcpy(state.peer,previous.peer,sizeof(state.peer));
+            } else state_scb=nullptr;
             if(next_generation!=UINT64_MAX) state.media_generation=++next_generation;
         }
         ++revision;
@@ -219,7 +233,8 @@ void closed(uint8_t bta,const void* peer) {
 }
 void reconfigured(void* scb,void* data) {
     const bool ready=enter();
-    if(ready) retire(Pixel17GameInvalidation::Reconfigure,scb);
+    // The pinned BTA confirmation passes null on an in-place change, and Open data on a reopen.
+    if(ready) retire(Pixel17GameInvalidation::Reconfigure,scb,0,nullptr,data==nullptr);
     const auto before=fence();
     const auto next=original<void (*)(void*,void*)>(Reconfigure); if(next) next(scb,data);
     if(ready && enter()) observe(scb,before,false);
@@ -230,11 +245,27 @@ void delayed(uint8_t bta,const void* peer,uint16_t tenths) {
     const auto next=original<void (*)(uint8_t,const void*,uint16_t)>(Delay); if(next) next(bta,peer,tenths);
     if(valid && enter()) observe(host.scb(bta),before,false,true,tenths,bta,saved);
 }
-void sco_changed(uint32_t status,uint8_t id,uint8_t app,const void* peer) {
+void sco_changed(uint32_t status,uint8_t links,uint8_t app,const void* peer) {
     const bool ready=enter();
-    if(ready) retire(Pixel17GameInvalidation::Sco);
+    if(ready) {
+        Pixel17GameHostState previous;
+        bool entered=false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if(prepared.load()) {
+                sco_demand=links!=0;
+                entered=sco_demand && !state.native_sco;
+                if(entered) {
+                    // This callback can leave the A2DP stream running. Only a
+                    // media event can retire its accepted Start.
+                    previous=state; state.native_sco=true; ++revision;
+                }
+            }
+        }
+        if(entered) notify(Pixel17GameInvalidation::Sco,previous);
+    }
     const auto next=original<void (*)(uint32_t,uint8_t,uint8_t,const void*)>(Sco);
-    if(next) next(status,id,app,peer);
+    if(next) next(status,links,app,peer);
     if(ready) pixel17_game_host_refresh_on_event_thread();
 }
 const Pixel17WireHookSpec hooks[]={
@@ -253,7 +284,7 @@ bool pixel17_game_host_prepare(const Pixel17GameBindings& bindings,const Pixel17
         !bindings.avdt_scb || !bindings.media_cid || !bindings.cid_acl || !bindings.peer_acl ||
         !bindings.active_peer || !bindings.sco_count || !bindings.peer_sco || !bindings.encoder ||
         !bindings.now_ns || !bindings.invalidated) return false;
-    host=bindings; layout=validated_layout;
+    host=bindings; layout=validated_layout; sco_demand=false;
     prepared.store(true,std::memory_order_release); return true;
 }
 const Pixel17WireHookSpec* pixel17_game_host_hook_specs(size_t* count) {
@@ -265,6 +296,14 @@ bool pixel17_game_host_refresh_on_event_thread() {
     const void* scb; uint64_t before;
     { std::lock_guard<std::mutex> lock(mutex); scb=state_scb; before=revision; }
     return scb && observe(scb,before,false);
+}
+bool pixel17_game_host_rtp_owner(Pixel17GameHostState& route,uint32_t packet_generation) {
+    if(route.streaming && packet_generation>route.encoder_generation) {
+        pixel17_game_host_refresh_on_event_thread();
+        route=pixel17_game_host_snapshot();
+    }
+    return route.route_valid && route.streaming && route.encoder_ready && !route.native_sco &&
+        route.encoder_generation==packet_generation;
 }
 bool pixel17_game_host_is_event_thread() noexcept {
     std::lock_guard<std::mutex> lock(mutex);
@@ -281,7 +320,7 @@ void pixel17_game_host_disable() {
 #ifdef ELD_PIXEL17_GAME_HOST_TESTING
 void pixel17_game_host_reset_for_test() {
     std::lock_guard<std::mutex> lock(mutex);
-    prepared.store(false); host={}; layout={}; state={}; state_scb=nullptr;
+    prepared.store(false); host={}; layout={}; state={}; state_scb=nullptr; sco_demand=false;
     revision=next_generation=next_delay_serial=0; event_thread={};
     for(auto& value:originals) value=nullptr;
 }

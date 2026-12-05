@@ -105,6 +105,9 @@ class SpatialCalibrationScreenTest {
         }
         compose.onNodeWithText("Calibration complete").assertIsDisplayed()
         compose.onNodeWithText("Done").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { current.value = SpatialHeadTrackingProbeResult("profile_saved", 0, null, calibrated = true) }
+        compose.onNodeWithText("Calibration complete").assertIsDisplayed()
+        compose.onNodeWithText("Done").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { current.value = result("sink_stopped") }
         compose.onNodeWithText("Calibration worked").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Try Again").performScrollTo().assertIsDisplayed()

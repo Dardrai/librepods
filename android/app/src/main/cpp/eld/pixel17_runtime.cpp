@@ -13,12 +13,20 @@
 #include "pixel17_packet_policy.h"
 #include "encoder_interface.h"
 #include "hook_transaction.h"
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+#include "pixel17_rtp_trial.h"
+#include "pixel17_rtp_packet.h"
+#include "rtp_overwait_ledger.h"
+#include <mutex>
+#endif
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <new>
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 #include "owned_fdk_encoder.h"
 #include <android/log.h>
+#include <cerrno>
 #include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
@@ -29,6 +37,18 @@
 #include <unistd.h>
 #include <memory>
 #include <time.h>
+#if LIBREPODS_PACKET_PAIR_TRIAL || LIBREPODS_SHORT_MOTION_TRIAL
+#include <sys/system_properties.h>
+#endif
+#if LIBREPODS_SHORT_MOTION_TRIAL
+#include "../fluoride_hooks.h"
+#endif
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+#include <stdlib.h>
+extern "C" {
+#include "xz_private.h"
+}
+#endif
 #endif
 
 namespace eld {
@@ -38,6 +58,14 @@ std::atomic<bool> initial_slot_free{false};
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 constexpr bool kPixel17CatchUpExperiment = true;
 void log(const char* text) { __android_log_print(ANDROID_LOG_INFO,"LibrePodsELD","Pixel17: %s",text); }
+#if LIBREPODS_PACKET_PAIR_TRIAL
+bool pair_frames(uint64_t generation) {
+    char mode[PROP_VALUE_MAX]{};
+    if (__system_property_get("log.tag.LibrePodsTwoAu", mode) != 2 || std::strcmp(mode, "on")) return false;
+    const auto game = pixel17_game_status();
+    return game.holding && !game.cancelled && game.owner.encoder_generation == generation;
+}
+#endif
 struct Loaded {
     uintptr_t base=0;
     const Elf64_Phdr* phdr=nullptr;
@@ -177,6 +205,212 @@ bool admissible() {
 }
 bool wire_active() { return prepared.load(std::memory_order_acquire); }
 bool quarantined() { return poisoned.load() || !enabled.load(); }
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+std::atomic<bool> rtp_installed{false};
+std::atomic<uint64_t> rtp_stamped{0};
+uint64_t rtp_cookie = 0;
+void* original_write = nullptr;
+void* (*rtp_avdt_scb)(uint8_t) = nullptr;
+uint64_t boottime_ns() noexcept;
+struct RtpStats {
+    uint64_t eligible = 0, rejected = 0, retries = 0, adjusted = 0, skips = 0;
+    pixel17_rtp::WriteCounters l2cap;
+    pixel17_rtp::WriteTiming timing;
+    uint64_t timing_media_generation = 0, timing_started_ns = 0;
+    uint32_t timing_encoder = 0;
+    uint64_t media = 0;
+    uintptr_t stream = 0;
+    uint16_t cid = 0, stock = 0, sent = 0, au = 0, offset = 0;
+    uint32_t timestamp = 0;
+    uint16_t skip = 0, skip_stock = 0, skip_sent = 0, skip_au = 0;
+    uint32_t skip_ts = 0;
+    uint64_t skip_gap_us = 0;
+    uint16_t prev_stock = 0, prev_sent = 0, prev_au = 0;
+    uint32_t prev_ts = 0;
+};
+RtpStats rtp_stats;
+RtpOverwaitLedger rtp_ledger;
+std::mutex rtp_mutex;
+struct RtpWarmBoundary {
+    uint64_t media_generation = 0, started_ns = 0, ready_us = 0;
+    uint32_t encoder_generation = 0;
+};
+RtpWarmBoundary rtp_boundary;
+uint64_t rtp_revision = 0;
+
+struct RtpWrite {
+    RtpOverwaitLedger ledger;
+    RtpWarmBoundary boundary;
+    uint64_t revision, channel, gap_us;
+    uintptr_t identity;
+    uint32_t timestamp;
+    uint16_t cid, stock, sent, au, skip;
+    bool active, measure_timing;
+};
+enum class RtpWriteScope { OtherRoute, SelectedRoute, NewPacket };
+
+RtpWriteScope prepare_rtp_write(void* stream, PacketHeader* packet, RtpWrite& write) {
+    // The pinned AVDT media caller owns the packet through this call. Validate the
+    // selected channel and original, single-AU allocation before touching its RTP.
+    if (!pixel17_game_host_is_event_thread()) return RtpWriteScope::OtherRoute;
+    auto route = pixel17_game_host_snapshot();
+    if (!route.transport_generation || !route.avdt_handle || !route.media_cid ||
+        rtp_avdt_scb(route.avdt_handle) != stream) return RtpWriteScope::OtherRoute;
+    const auto identity = reinterpret_cast<uintptr_t>(stream);
+    const auto channel = route.transport_generation;
+    const auto sent_cookie = rtp_cookie ^ identity ^ channel;
+    pixel17_rtp::Media m{};
+    const bool owned = pixel17_rtp::read_media(packet, rtp_cookie, sent_cookie, &m);
+    const bool active = owned && m.tag.phase != pixel17_rtp::Phase::Sent &&
+        pixel17_game_host_rtp_owner(route, m.tag.generation) && !quarantined();
+    const bool steady = active && m.tag.phase == pixel17_rtp::Phase::QueuedWarm &&
+        route.started_ns && route.media_generation;
+    const bool warm = steady && (!m.tag.value || encoder_rtp_can_adjust(m.tag.generation));
+    std::lock_guard<std::mutex> lock(rtp_mutex);
+    const bool same = channel == rtp_stats.media && identity == rtp_stats.stream;
+    // Keep an established serial translation through feeding reset, Stop and A/B
+    // changes. Only a current, independently validated owner may add a new skip.
+    if (!owned || route.transport_generation != channel || (!active && !same)) {
+        ++rtp_stats.rejected;
+        rtp_boundary = {};
+        rtp_stats.timing.break_run();
+        ++rtp_revision;
+        return RtpWriteScope::SelectedRoute;
+    }
+    if (m.tag.phase == pixel17_rtp::Phase::Sent) {
+        if (same) {
+            m.rtp[2] = static_cast<uint8_t>(m.tag.value >> 8);
+            m.rtp[3] = static_cast<uint8_t>(m.tag.value);
+            ++rtp_stats.retries;
+        }
+        return RtpWriteScope::SelectedRoute;
+    }
+    const auto now_us = warm ? boottime_ns() / 1000 : 0;
+    const bool continuous = same && rtp_boundary.media_generation == route.media_generation &&
+        rtp_boundary.started_ns == route.started_ns && rtp_boundary.encoder_generation == m.tag.generation;
+    // Both the producer and the selected media channel must have gone quiet.
+    // In particular, draining AVDT's queue is not an encoder supply stall.
+    const uint16_t candidate = continuous && rtp_overwait_skip(rtp_boundary.ready_us, now_us) ? m.tag.value : 0;
+    const uint16_t prior = same ? rtp_ledger.offset() : 0;
+    auto ledger = rtp_ledger;
+    const uint16_t sent = ledger.adjust(channel, identity, m.stock, m.timestamp, m.au, candidate);
+    m.rtp[2] = static_cast<uint8_t>(sent >> 8);
+    m.rtp[3] = static_cast<uint8_t>(sent);
+    pixel17_rtp::write_tag(packet, {m.tag.generation, sent, pixel17_rtp::Phase::Sent}, sent_cookie);
+    write = {ledger, {route.media_generation, route.started_ns, now_us, m.tag.generation},
+        ++rtp_revision, channel, candidate ? now_us - rtp_boundary.ready_us : 0,
+        identity, m.timestamp, route.media_cid, m.stock, sent, m.au,
+        static_cast<uint16_t>(ledger.offset() - prior), active, steady};
+    rtp_boundary = {};
+    return RtpWriteScope::NewPacket;
+}
+
+void complete_rtp_write(const RtpWrite& write, RtpWriteScope scope, uint8_t result,
+                        uint64_t entry_us, uint64_t submit_us, uint64_t ended_us) {
+    // The pinned L2CAP writer consumes the allocation on every return path.
+    std::lock_guard<std::mutex> lock(rtp_mutex);
+    const auto outcome = rtp_stats.l2cap.observe(result);
+    if (scope != RtpWriteScope::NewPacket || write.revision != rtp_revision) return;
+    if (outcome == pixel17_rtp::WriteResult::Refused) {
+        rtp_stats.timing.break_run();
+        return;
+    }
+    const auto& boundary = write.boundary;
+    auto& timing = rtp_stats.timing;
+    if (rtp_stats.media != write.channel || rtp_stats.stream != write.identity ||
+        rtp_stats.timing_media_generation != boundary.media_generation ||
+        rtp_stats.timing_started_ns != boundary.started_ns ||
+        rtp_stats.timing_encoder != boundary.encoder_generation) {
+        timing = {};
+        rtp_stats.timing_media_generation = boundary.media_generation;
+        rtp_stats.timing_started_ns = boundary.started_ns;
+        rtp_stats.timing_encoder = boundary.encoder_generation;
+    }
+    timing.observe(entry_us, submit_us, ended_us, write.sent, write.timestamp);
+    rtp_ledger = write.ledger;
+    if (outcome == pixel17_rtp::WriteResult::Accepted) rtp_boundary = write.boundary;
+    rtp_stats.eligible += write.active;
+    rtp_stats.adjusted += write.sent != write.stock;
+    rtp_stats.offset = write.ledger.offset();
+    if (write.skip) {
+        rtp_stats.prev_stock = rtp_stats.stock;
+        rtp_stats.prev_sent = rtp_stats.sent;
+        rtp_stats.prev_au = rtp_stats.au;
+        rtp_stats.prev_ts = rtp_stats.timestamp;
+        ++rtp_stats.skips;
+        rtp_stats.skip = write.skip;
+        rtp_stats.skip_stock = write.stock;
+        rtp_stats.skip_sent = write.sent;
+        rtp_stats.skip_au = write.au;
+        rtp_stats.skip_ts = write.timestamp;
+        rtp_stats.skip_gap_us = write.gap_us;
+    }
+    rtp_stats.media = write.channel;
+    rtp_stats.stream = write.identity;
+    rtp_stats.cid = write.cid;
+    rtp_stats.stock = write.stock;
+    rtp_stats.sent = write.sent;
+    rtp_stats.au = write.au;
+    rtp_stats.timestamp = write.timestamp;
+}
+uint8_t rtp_write(uint8_t channel, void* ccb, void* stream, PacketHeader* packet) {
+    const auto forward = reinterpret_cast<decltype(&rtp_write)>(original_write);
+    if (!forward) return 0; // L2CAP_DW_FAILED. A valid detour always has its trampoline.
+    RtpWrite write{};
+    const bool probe = channel == 1 && ccb && stream && packet && rtp_installed.load(std::memory_order_acquire);
+    const auto entry_us = probe ? boottime_ns() / 1000 : 0;
+    const auto scope = probe ? prepare_rtp_write(stream, packet, write) : RtpWriteScope::OtherRoute;
+    const auto submit_us = write.measure_timing ? boottime_ns() / 1000 : 0;
+    const auto result = forward(channel, ccb, stream, packet);
+    if (scope != RtpWriteScope::OtherRoute) {
+        const auto ended_us = submit_us ? boottime_ns() / 1000 : 0;
+        complete_rtp_write(write, scope, result, entry_us, submit_us, ended_us);
+    }
+    return result;
+}
+bool prepare_rtp(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
+    // Only the SDK 37 artifact whose RTP/SCMS/fragment/write path was inspected.
+    static constexpr uint8_t expected[32] = {
+        0x5d,0x96,0xa1,0xd6,0xd9,0x13,0x26,0x5d,0x5b,0x91,0x83,0x39,0xac,0xa2,0xf2,0x13,
+        0xe0,0xde,0xbe,0x27,0xff,0x52,0x6d,0xab,0x79,0x90,0xed,0x18,0x48,0x7b,0xe7,0x54};
+    xz_sha256 hash;
+    xz_sha256_reset(&hash);
+    xz_sha256_update(image.data, image.size, &hash);
+    if (!xz_sha256_validate(expected, &hash)) return false;
+    const char* callers[] = {"_Z32bta_av_co_audio_source_data_pathPKhPj", "_Z16bta_av_data_pathP11tBTA_AV_SCBP12tBTA_AV_DATA",
+        "_Z22avdt_scb_hdl_write_reqP8AvdtpScbP13tAVDT_SCB_EVT", "_Z20avdt_scb_chk_snd_pktP8AvdtpScbP13tAVDT_SCB_EVT"};
+    for (const auto* caller : callers) if (!image.function(caller)) return false;
+    rtp_avdt_scb = reinterpret_cast<decltype(rtp_avdt_scb)>(image.function(kPixel17GameAvdtScb));
+    auto* target = image.function("_Z17avdt_ad_write_reqhP8AvdtpCcbP8AvdtpScbP6BT_HDR");
+    if (!rtp_avdt_scb || !target) return false;
+    arc4random_buf(&rtp_cookie, sizeof(rtp_cookie));
+    const ResolvedHook hook{target, reinterpret_cast<void*>(rtp_write), &original_write};
+    if (!hook_transaction(&hook, 1, install, remove)) return false;
+    rtp_installed.store(true, std::memory_order_release);
+    return true;
+}
+void dump_rtp(int fd) {
+    RtpStats s;
+    { std::lock_guard<std::mutex> lock(rtp_mutex); s = rtp_stats; }
+    dprintf(fd, "  RTP boundary: ready=%d stamped=%llu eligible=%llu rejected=%llu retries=%llu adjusted=%llu skips=%llu media=%llu cid=%u stock=%u sent=%u au=%u ts=%u offset=%u last_skip=%u skip_stock=%u skip_sent=%u skip_au=%u skip_ts=%u prev_stock=%u prev_sent=%u prev_au=%u prev_ts=%u l2cap_congested=%llu l2cap_refused=%llu skip_gap_us=%llu\n",
+        pixel17_rtp_ready(), (unsigned long long)rtp_stamped.load(), (unsigned long long)s.eligible,
+        (unsigned long long)s.rejected, (unsigned long long)s.retries, (unsigned long long)s.adjusted,
+        (unsigned long long)s.skips, (unsigned long long)s.media, s.cid, s.stock, s.sent, s.au,
+        s.timestamp, s.offset, s.skip, s.skip_stock, s.skip_sent, s.skip_au, s.skip_ts,
+        s.prev_stock, s.prev_sent, s.prev_au, s.prev_ts, (unsigned long long)s.l2cap.congested,
+        (unsigned long long)s.l2cap.refused, (unsigned long long)s.skip_gap_us);
+    const auto& t = s.timing;
+    dprintf(fd, "  RTP send timing: encoder=%u media_generation=%llu samples=%llu last_send_us=%llu max_gap_us=%llu gaps_ge_15ms=%llu last_gap_us=%llu last_gap_end_us=%llu last_gap_seq=%u last_gap_ts=%u max_call_us=%llu calls_ge_5ms=%llu last_slow_end_us=%llu"
+                " max_prepare_us=%llu last_gap_prepare_us=%llu max_gap_end_us=%llu max_gap_seq=%u max_gap_ts=%u max_gap_prepare_us=%llu\n",
+        s.timing_encoder, (unsigned long long)s.timing_media_generation, (unsigned long long)t.samples,
+        (unsigned long long)t.last_send_us, (unsigned long long)t.max_gap_us, (unsigned long long)t.gaps,
+        (unsigned long long)t.last_gap_us, (unsigned long long)t.last_gap_end_us, t.last_gap_seq,
+        t.last_gap_timestamp, (unsigned long long)t.max_call_us, (unsigned long long)t.slow_calls,
+        (unsigned long long)t.last_slow_end_us, (unsigned long long)t.max_prepare_us,
+        (unsigned long long)t.last_gap_prepare_us, (unsigned long long)t.max_gap_end_us,
+        t.max_gap_seq, t.max_gap_timestamp, (unsigned long long)t.max_gap_prepare_us);
+}
+#endif
 const EncoderInterface* selected_encoder() {
     // Provider policy is checked on selection, never on the 100 Hz packet/header path.
     if(quarantined() || !provider || provider(5)) {
@@ -198,6 +432,11 @@ uint64_t boottime_ns() noexcept {
     return uint64_t(now.tv_sec)*1000000000+uint64_t(now.tv_nsec);
 }
 uint64_t boottime_us() { return boottime_ns()/1000; }
+void wait_until_boottime_us(uint64_t deadline_us) {
+    const timespec deadline{static_cast<time_t>(deadline_us / 1000000),
+                            static_cast<long>(deadline_us % 1000000) * 1000};
+    while (clock_nanosleep(CLOCK_BOOTTIME, TIMER_ABSTIME, &deadline, nullptr) == EINTR) {}
+}
 uint64_t game_now(void*) { return boottime_us(); }
 bool game_copy(const void* source,size_t bytes,void* out) noexcept {
     if(!out || !readable(source,bytes)) return false;
@@ -365,6 +604,10 @@ void debug_codec(const void* codec,int fd) {
     if(fd<0) return;
     Pixel17NativeConfig config{};
     if(!pixel17_codec_get_config(codec,&config)) return;
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+    dump_rtp(fd);
+    encoder_rtp_trial_dump(fd);
+#endif
     const auto status=encoder_status();
     const auto clock=encoder_clock_status(false); // A diagnostics read must not advance/cancel an adjustment.
     dprintf(fd,"\nApple AAC-ELD source: index=%d priority=%d rate_mask=%u bits_mask=%u channels_mask=%u\n"
@@ -402,6 +645,15 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(status.pcm_read_duration_counts[2]),static_cast<unsigned long long>(status.pcm_read_duration_counts[3]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[4]),static_cast<unsigned long long>(status.pcm_read_duration_counts[5]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[6]));
+    const auto& continuity = status.continuity;
+    dprintf(fd,"  Feeding continuity (us): last_media=%llu max_gap=%llu max_gap_end=%llu last_underflow=%llu "
+        "underflow_read=%llu underflow_due_lag=%llu underflow_next_due=%llu underflow_run=%llu max_underflow_run=%llu\n",
+        static_cast<unsigned long long>(continuity.last_media_us),static_cast<unsigned long long>(continuity.max_gap_us),
+        static_cast<unsigned long long>(continuity.max_gap_end_us),static_cast<unsigned long long>(continuity.last_underflow_us),
+        static_cast<unsigned long long>(continuity.last_underflow_read_us),
+        static_cast<unsigned long long>(continuity.last_underflow_due_lag_us),
+        static_cast<unsigned long long>(continuity.last_underflow_next_due_us),
+        static_cast<unsigned long long>(continuity.underflow_run),static_cast<unsigned long long>(continuity.max_underflow_run));
     const auto negotiation=pixel17_codec_negotiation_status(codec);
     dprintf(fd,"  Negotiation object-lifetime: config_calls=%llu peer_calls=%llu rejects=",
         static_cast<unsigned long long>(negotiation.config_calls),static_cast<unsigned long long>(negotiation.peer_calls));
@@ -436,8 +688,75 @@ bool transaction(const Image& image,Hook* hooks,size_t count,RuntimeHook install
     if(!ok) poisoned.store(true);
     return ok;
 }
+#if LIBREPODS_SHORT_MOTION_TRIAL
+using SetDiRecord = uint16_t (*)(const tSDP_DI_RECORD*, uint32_t*);
+using AddSdpAttribute = bool (*)(uint32_t, uint16_t, uint8_t, uint32_t, uint8_t*);
+void* original_set_di_record = nullptr;
+AddSdpAttribute add_sdp_attribute = nullptr;
+std::atomic<bool> short_motion_hook_ready{false};
+
+uint16_t set_di_record(const tSDP_DI_RECORD* info, uint32_t* handle) {
+    const auto status = reinterpret_cast<SetDiRecord>(original_set_di_record)(info, handle);
+    if (short_motion_hook_ready.load() && status == 0 && info && info->primary_record &&
+        info->vendor == 0x004c && info->vendor_id_source == 1 && handle && *handle) {
+        // 9B47 uses bit 3 of the low uint32 of the big-endian A001 peer value.
+        uint8_t short_motion[8]{0, 0, 0, 0, 0, 0, 0, 8};
+        const bool ok = add_sdp_attribute(*handle, 0xa001, 1, sizeof(short_motion), short_motion);
+        log(ok ? "SDP short-motion trial: published A001 bit 3" : "SDP short-motion trial: A001 registration failed");
+    }
+    return status;
+}
+
+void prepare_short_motion(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
+    char mode[PROP_VALUE_MAX]{};
+    if (__system_property_get("log.tag.LibrePodsShortMotion", mode) != 2 || std::strcmp(mode, "on")) return;
+    constexpr uint8_t build_note[]{4, 0, 0, 0, 16, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0,
+                                  0x53, 0x94, 0xda, 0xb3, 0xfd, 0x30, 0x7d, 0xb3,
+                                  0x56, 0xe0, 0xdf, 0x84, 0x8f, 0xf5, 0x35, 0xd6};
+    bool known = false;
+    for (size_t i = 0; i < image.loaded.count; ++i) {
+        const auto& segment = image.loaded.phdr[i];
+        if (segment.p_type != PT_NOTE || segment.p_offset > image.size ||
+            segment.p_filesz > image.size - segment.p_offset) continue;
+        const auto* begin = image.data + segment.p_offset;
+        const auto* end = begin + segment.p_filesz;
+        known |= std::search(begin, end, build_note, build_note + sizeof(build_note)) != end;
+    }
+    if (!known) { log("SDP short-motion trial: Bluetooth image unverified"); return; }
+    add_sdp_attribute = reinterpret_cast<AddSdpAttribute>(image.function("_Z16SDP_AddAttributejthjPh"));
+    const ResolvedHook hook{image.function("_Z20SDP_SetLocalDiRecordPK15t_sdp_di_recordPj"),
+                            reinterpret_cast<void*>(set_di_record), &original_set_di_record};
+    if (!add_sdp_attribute || !hook_transaction(&hook, 1, install, remove)) {
+        log("SDP short-motion trial: registration hook unavailable");
+        return;
+    }
+    short_motion_hook_ready.store(true);
+}
+#endif
 #endif
 }
+
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+bool pixel17_rtp_ready() noexcept {
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
+    return rtp_installed.load(std::memory_order_acquire) && !quarantined();
+#else
+    return false;
+#endif
+}
+void pixel17_rtp_stamp(PacketHeader* packet, uint16_t skip, uint64_t generation, bool warm) noexcept {
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
+    if (!rtp_installed.load(std::memory_order_acquire) || !packet || !generation || generation > UINT32_MAX ||
+        packet->offset != pixel17_rtp::au_offset || packet->layer_specific != 1 ||
+        packet->len <= kAuHeaderSize || packet->len > kAuHeaderSize + kMaximumAu) return;
+    const auto phase = warm ? pixel17_rtp::Phase::QueuedWarm : pixel17_rtp::Phase::Queued;
+    pixel17_rtp::write_tag(packet, {static_cast<uint32_t>(generation), skip, phase}, rtp_cookie);
+    ++rtp_stamped;
+#else
+    (void)packet; (void)skip; (void)generation; (void)warm;
+#endif
+}
+#endif
 
 bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remove,void (*registered)()) {
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
@@ -506,6 +825,11 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
            config.frame_samples!=480 || config.pcm_sample_bytes!=kPixel17PcmBits/8) { log("owned PCM/ELD contract rejected"); return false; }
         EncoderHost encoder{api,packet_allocate,packet_release,encoder_failed,actual_peer,pixel17_codec_info,peer_mtu,
             kPixel17CatchUpExperiment,boottime_us,pixel17_game_clock_opportunity,kPixel17PcmBits/8};
+        encoder.compact_silence_primer = true;
+        encoder.wait_until_us = wait_until_boottime_us;
+#if LIBREPODS_PACKET_PAIR_TRIAL
+        encoder.pair_frames = pair_frames;
+#endif
         if(!encoder_prepare(encoder) || !pixel17_wire_prepare({wire_active,quarantined,selected_encoder,5})) return false;
         registries={allocate,release,lock,unlock,balance,readable,provider,contract.config_size==80?11:7};
         // Actual trampoline addresses are populated transactionally before any Bluetooth init executes.
@@ -527,11 +851,18 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         }
         if(!pixel17_wire_ready()) { pixel17_runtime_quarantine("wire hooks unavailable"); return false; }
         prepared.store(true,std::memory_order_release);
+#if LIBREPODS_SHORT_MOTION_TRIAL
+        prepare_short_motion(image, install, remove);
+#endif
         bool game=false;
         try { game=prepare_game(image,install,remove); }
         catch(...) { pixel17_game_runtime_disable(); pixel17_game_host_disable(); }
         log(game ? "optional native Game observation/HCI boundary prepared" :
             "optional native Game boundary unavailable; ELD unchanged");
+#if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
+        log(game && prepare_rtp(image, install, remove) ? "RTP sequence trial boundary prepared" :
+            "RTP sequence trial boundary unavailable");
+#endif
         log("native hooks prepared; waiting for complete codec registry initialization");
         return true;
     } catch(...) { pixel17_runtime_quarantine("native preparation exception"); log("native preparation failed; AAC retained"); return false; }

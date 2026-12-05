@@ -111,7 +111,7 @@ class SensorTransportTest {
     }
     private fun frame(log: Int = 3) = RTBuddyPacket.create(SensorDataWxBuddyPayload(
         SensorDataWX.newBuilder().setSeq(7).setLogType(log)
-            .setAnotherSensorStream(ByteString.copyFrom(ByteArray(58))).build())).rawPacket
+            .addAnotherSensorStream(ByteString.copyFrom(ByteArray(58))).build())).rawPacket
 
     @Test fun framesSurviveEveryReadBoundaryAndAdjacentRecordsWithoutAcceptingOversizedLengths() {
         val record = frame()
@@ -139,6 +139,25 @@ class SensorTransportTest {
         }
         assertThrows(IllegalArgumentException::class.java) { RTBuddyPacket.parse(noTrailer) }
         assertThrows(IllegalArgumentException::class.java) { RTBuddyPacket.parse(record + byteArrayOf(0)) }
+    }
+
+    @Test fun logFiveMotionAcceptsTheVaryingTwoByteTrailerFromTahoe() {
+        val motion = ByteArray(58).apply {
+            this[0] = 16 // Negotiated service in the captured connection.
+            this[2] = 1 // HID input report ID.
+        }
+        for (sequence in listOf(0, 10, 129)) {
+            val message = SensorDataWX.newBuilder().setSeq(sequence).setLogType(5)
+                .addAnotherSensorStream(ByteString.copyFrom(motion)).build()
+            val record = RTBuddyPacket.create(SensorDataWxBuddyPayload(message)).rawPacket
+            for (trailer in listOf(byteArrayOf(0x23, 0), byteArrayOf(0x68, 1))) {
+                trailer.copyInto(record, record.size - trailer.size)
+                val decoded = RTBuddyPacket.parse(record).rtBuddyPayload as SensorDataWxBuddyPayload
+                assertEquals(message, decoded.data)
+            }
+            val wrongReport = record.copyOf().apply { this[size - motion.size] = 2 }
+            assertThrows(IllegalArgumentException::class.java) { RTBuddyPacket.parse(wrongReport) }
+        }
     }
 
     @Test fun failedDescriptorWriteCanRetryAndSuccessfulWriteIsDeduplicated() {

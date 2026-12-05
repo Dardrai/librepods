@@ -13,7 +13,7 @@ std::function<void()> during_refresh;
 eld::EncoderClockStatus mock_clock;
 uint64_t next_clock=100;
 size_t clock_begins=0,clock_cancels=0;
-size_t clock_attempts=0;
+size_t clock_attempts=0, paced_attempts=0;
 eld::EncoderClockRejection clock_rejection=eld::EncoderClockRejection::None;
 std::function<void()> during_clock_begin;
 Pixel17PacketPolicy packet_policy;
@@ -67,8 +67,9 @@ uint64_t encoder_clock_begin(const uint8_t* peer,size_t size,uint64_t generation
     return mock_clock.serial;
 }
 uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t generation,
-                                     uint32_t interval,uint32_t drift,EncoderClockAdmission* result) {
+                                     uint32_t interval,uint32_t drift,EncoderClockAdmission* result,bool pace_drain) {
     ++clock_attempts;
+    if(pace_drain) { assert(interval==11 && drift<=111); ++paced_attempts; }
     if(result) { *result={}; result->reason=clock_rejection; }
     return clock_rejection==EncoderClockRejection::None ? encoder_clock_begin(peer,size,generation,interval,drift) : 0;
 }
@@ -415,12 +416,15 @@ int main(int argc,char** argv) {
         assert(!pixel17_game_clock_begin(42,held,wrong,9,100));
         assert(!pixel17_game_clock_begin(42,held,expected(),10,100));
         assert(!pixel17_game_clock_begin(42,held,expected(),9,501));
+        assert(!pixel17_game_clock_begin(42,held,expected(),9,100,true));
+        assert(!pixel17_game_clock_begin(42,held,expected(),11,112,true));
         if(scenario.rfind("clock-retry",0)==0) clock_rejection=EncoderClockRejection::DueDebt;
         if(scenario=="clock-static-refusal") clock_rejection=EncoderClockRejection::Priming;
-        const auto request=pixel17_game_clock_begin(42,held,expected(),9,100);
+        const bool paced=scenario=="clock-retry-success";
+        const auto request=pixel17_game_clock_begin(42,held,expected(),paced?11:9,100,paced);
         assert(request && pixel17_game_status().clock_pending && !clock_begins);
         if(scenario.rfind("clock-retry",0)==0 || scenario=="clock-static-refusal") {
-            loop.run(); assert(!clock_begins && clock_attempts==1);
+            loop.run(); assert(!clock_begins && clock_attempts==1 && paced_attempts==size_t(paced));
             if(scenario=="clock-static-refusal") {
                 assert(!pixel17_game_status().clock_pending);
                 pixel17_game_clock_opportunity(); loop.run(); assert(clock_attempts==1);
@@ -442,7 +446,7 @@ int main(int argc,char** argv) {
                     else if(scenario=="clock-retry-success") clock_rejection=EncoderClockRejection::None;
                     loop.run();
                     if(scenario=="clock-retry-success") {
-                        assert(clock_begins==1 && clock_attempts==2 && !pixel17_game_status().clock_pending);
+                        assert(clock_begins==1 && clock_attempts==2 && paced_attempts==2 && !pixel17_game_status().clock_pending);
                         assert(pixel17_game_status().clock_request_serial==request && pixel17_game_status().clock.serial);
                         pixel17_game_clock_cancel(42,held);
                     } else if(scenario=="clock-retry-cancel") assert(!clock_begins && clock_attempts==1);

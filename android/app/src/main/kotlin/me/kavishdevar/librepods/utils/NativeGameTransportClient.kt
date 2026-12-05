@@ -23,7 +23,7 @@ import kotlin.coroutines.resume
 @android.annotation.SuppressLint("NewApi")
 internal class NativeGameTransportClient private constructor(private val context: Context,
     private val bluetoothPackage: String) : AutoCloseable {
-    data class Reply(val status: Int, val values: LongArray = longArrayOf()) {
+    data class Reply(val status: Int, val values: LongArray = longArrayOf(), val server: String? = null) {
         val successful get() = status == NativeGameTransportRules.OK
     }
     private data class Pending(val continuation: CancellableContinuation<Reply>, val operation: Int,
@@ -69,34 +69,47 @@ internal class NativeGameTransportClient private constructor(private val context
         request(NativeGameTransportRules.READ_FLUSH, peer, mediaGeneration, encoderGeneration, aclHandle)
     suspend fun probeFlush(peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int) =
         request(NativeGameTransportRules.PROBE_FLUSH, peer, mediaGeneration, encoderGeneration, aclHandle)
-    suspend fun poll(nativeSerial: Long) = request(NativeGameTransportRules.POLL, nativeSerial = nativeSerial)
+    fun ownsServer(expected: String?) = synchronized(guard) {
+        !closed && expected != null && serverNonce == expected
+    }
+
+    suspend fun poll(nativeSerial: Long, expectedServer: String? = null) =
+        request(NativeGameTransportRules.POLL, nativeSerial = nativeSerial, expectedServer = expectedServer)
+    suspend fun heartbeat(nativeSerial: Long, expectedServer: String? = null): Reply {
+        val first = request(NativeGameTransportRules.POLL, nativeSerial = nativeSerial,
+            expectedServer = expectedServer, timeoutMs = HEARTBEAT_TIMEOUT_MS, retryOnTimeout = true)
+        return if (first.status == NativeGameTransportRules.UNAVAILABLE)
+            request(NativeGameTransportRules.POLL, nativeSerial = nativeSerial, expectedServer = expectedServer,
+                timeoutMs = HEARTBEAT_TIMEOUT_MS)
+        else first
+    }
     suspend fun cancel() = request(NativeGameTransportRules.CANCEL)
-    suspend fun prepare(peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int) =
-        request(NativeGameTransportRules.PREPARE, peer, mediaGeneration, encoderGeneration, aclHandle)
-    suspend fun restore(holdSerial: Long) = request(NativeGameTransportRules.RESTORE, holdSerial = holdSerial)
-    suspend fun cancelClock(holdSerial: Long) = request(NativeGameTransportRules.CANCEL_CLOCK, holdSerial = holdSerial)
+    suspend fun prepare(peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int,
+        expectedServer: String? = null) =
+        request(NativeGameTransportRules.PREPARE, peer, mediaGeneration, encoderGeneration, aclHandle,
+            expectedServer = expectedServer)
+    suspend fun restore(holdSerial: Long, expectedServer: String? = null) =
+        request(NativeGameTransportRules.RESTORE, holdSerial = holdSerial, expectedServer = expectedServer)
+    suspend fun cancelClock(holdSerial: Long, expectedServer: String? = null) =
+        request(NativeGameTransportRules.CANCEL_CLOCK, holdSerial = holdSerial, expectedServer = expectedServer)
     suspend fun beginClock(holdSerial: Long, peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long,
-        aclHandle: Int, intervalTenths: Int, driftMs: Int) = request(NativeGameTransportRules.BEGIN_CLOCK,
+        aclHandle: Int, intervalTenths: Int, driftMs: Int, expectedServer: String? = null, paceDrain: Boolean = false) =
+        request(if (paceDrain) NativeGameTransportRules.BEGIN_PACED_DRAIN else NativeGameTransportRules.BEGIN_CLOCK,
             peer, mediaGeneration, encoderGeneration, aclHandle, holdSerial = holdSerial,
-            interval = intervalTenths, drift = driftMs)
+            interval = intervalTenths, drift = driftMs, expectedServer = expectedServer)
 
     private suspend fun request(operation: Int, peer: ByteArray? = null, generation: Long = 0,
         encoderGeneration: Long = 0, aclHandle: Int = 0, nativeSerial: Long = 0,
-        holdSerial: Long = 0, interval: Int = 0, drift: Int = 0): Reply {
+        holdSerial: Long = 0, interval: Int = 0, drift: Int = 0,
+        expectedServer: String? = null, timeoutMs: Long = RESPONSE_TIMEOUT_MS,
+        retryOnTimeout: Boolean = false): Reply {
         if (!NativeGameTransportRules.validPayload(operation, peer, generation, nativeSerial,
                 encoderGeneration, aclHandle, holdSerial, interval, drift)) return Reply(NativeGameTransportRules.INVALID)
         return suspendCancellableCoroutine { continuation ->
             synchronized(guard) {
-                if (closed || requestId == Long.MAX_VALUE) {
-                    continuation.resume(Reply(NativeGameTransportRules.CLOSED))
-                    return@synchronized
-                }
-                if (pending.size >= NativeGameTransportRules.MAX_PENDING) {
-                    continuation.resume(Reply(NativeGameTransportRules.BUSY))
-                    return@synchronized
-                }
-                if (operation != NativeGameTransportRules.QUERY && serverNonce == null) {
-                    continuation.resume(Reply(NativeGameTransportRules.STALE))
+                val rejection = rejectRequest(operation, expectedServer)
+                if (rejection != null) {
+                    continuation.resume(Reply(rejection))
                     return@synchronized
                 }
                 val id = ++requestId
@@ -105,16 +118,16 @@ internal class NativeGameTransportClient private constructor(private val context
                     diagnostic("timeout operation=${expired.operation}")
                     if (expired.continuation.isActive)
                         expired.continuation.resume(Reply(NativeGameTransportRules.UNAVAILABLE))
-                    sendOwnedRestore(expired.restoreSerial)
+                    if (!retryOnTimeout) sendOwnedRestore(expired.restoreSerial, expired.server)
                 }
                 pending[id] = Pending(continuation, operation, serverNonce, timeout,
                     NativeGameTransportRules.timeoutRestoreSerial(operation, nativeSerial, holdSerial))
-                handler.postDelayed(timeout, RESPONSE_TIMEOUT_MS)
+                handler.postDelayed(timeout, timeoutMs)
                 continuation.invokeOnCancellation {
                     val cancelled = synchronized(guard) { pending.remove(id) }
-                    cancelled?.let {
-                        handler.removeCallbacks(it.timeout)
-                        sendOwnedRestore(it.restoreSerial)
+                    cancelled?.let { request ->
+                        handler.removeCallbacks(request.timeout)
+                        sendOwnedRestore(request.restoreSerial, request.server)
                     }
                 }
                 if (!continuation.isActive || pending[id] == null) return@synchronized
@@ -129,6 +142,15 @@ internal class NativeGameTransportClient private constructor(private val context
                 }
             }
         }
+    }
+
+    private fun rejectRequest(operation: Int, expectedServer: String?): Int? {
+        if (closed || requestId == Long.MAX_VALUE) return NativeGameTransportRules.CLOSED
+        if (pending.size >= NativeGameTransportRules.MAX_PENDING) return NativeGameTransportRules.BUSY
+        val serverChanged = expectedServer != null && serverNonce != expectedServer
+        if (operation != NativeGameTransportRules.QUERY && (serverNonce == null || serverChanged))
+            return NativeGameTransportRules.STALE
+        return null
     }
 
     private fun envelope(operation: Int, id: Long, peer: ByteArray? = null, generation: Long = 0,
@@ -198,12 +220,13 @@ internal class NativeGameTransportClient private constructor(private val context
         (obsolete + accepted).forEach { handler.removeCallbacks(it.timeout) }
         obsolete.forEach { if (it.continuation.isActive) it.continuation.resume(Reply(NativeGameTransportRules.STALE)) }
         if (accepted.continuation.isActive) accepted.continuation.resume(Reply(acceptedStatus,
-            if (acceptedStatus == NativeGameTransportRules.OK) values.copyOf() else longArrayOf()))
+            if (acceptedStatus == NativeGameTransportRules.OK) values.copyOf() else longArrayOf(), nonce))
         diagnostic("reply-accepted status=$acceptedStatus values=${values.size}")
     }
 
-    private fun sendOwnedRestore(serial: Long) = synchronized(guard) {
-        if (serial <= 0 || closed || serverNonce == null || requestId == Long.MAX_VALUE) return@synchronized
+    private fun sendOwnedRestore(serial: Long, expectedServer: String?) = synchronized(guard) {
+        if (serial <= 0 || closed || requestId == Long.MAX_VALUE) return@synchronized
+        if (expectedServer == null || serverNonce != expectedServer) return@synchronized
         try { send(envelope(NativeGameTransportRules.RESTORE, ++requestId, holdSerial = serial)) }
         catch (_: RuntimeException) {}
     }
@@ -227,6 +250,7 @@ internal class NativeGameTransportClient private constructor(private val context
 
     companion object {
         private const val RESPONSE_TIMEOUT_MS = 3000L
+        private const val HEARTBEAT_TIMEOUT_MS = 500L
         private val REPLY_KEYS = setOf("version", "client", "request", "server", "status", "values")
         private var instance: NativeGameTransportClient? = null
 

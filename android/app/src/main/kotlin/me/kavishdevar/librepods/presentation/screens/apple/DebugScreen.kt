@@ -20,10 +20,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacketType
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.BatteryInfoPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.ControlCommandPacket
@@ -48,6 +53,7 @@ import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
+import me.kavishdevar.librepods.utils.NativeGameModeController.AudioRecoveryResult
 import me.kavishdevar.librepods.utils.nonScaledSp
 
 @Composable
@@ -62,6 +68,7 @@ fun DebugRoute(
         navigateBack = navigateBack,
         sendPacket = viewModel::sendRawPacket,
         updateSettings = viewModel::updateSettings,
+        recoverAudio = viewModel.gameModeController?.let { it::recoverAudio },
     )
 }
 
@@ -71,6 +78,7 @@ fun DebugScreen(
     navigateBack: (() -> Unit)?,
     sendPacket: (ByteArray) -> Boolean,
     updateSettings: ((AppleSettings) -> AppleSettings) -> Unit,
+    recoverAudio: (suspend () -> AudioRecoveryResult)? = null,
 ) {
     val state = uiState.state
 
@@ -88,6 +96,30 @@ fun DebugScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
+            if (recoverAudio != null) {
+                val scope = rememberCoroutineScope()
+                var recovering by remember { mutableStateOf(false) }
+                var recoveryResult by remember { mutableStateOf<AudioRecoveryResult?>(null) }
+                StyledButton(modifier = Modifier.fillMaxWidth(), enabled = !recovering, onClick = {
+                    recovering = true
+                    recoveryResult = null
+                    scope.launch {
+                        try { recoveryResult = recoverAudio() } finally { recovering = false }
+                    }
+                }) {
+                    Text(stringResource(if (recovering) R.string.aac_eld_recovering else R.string.aac_eld_recover))
+                }
+                val message = when (recoveryResult) {
+                    AudioRecoveryResult.RESTARTED -> R.string.aac_eld_recovery_restarted
+                    AudioRecoveryResult.NOT_AVAILABLE -> R.string.aac_eld_recovery_unavailable
+                    AudioRecoveryResult.UNCONFIRMED -> R.string.aac_eld_recovery_unconfirmed
+                    null -> null
+                }
+                if (message != null) {
+                    Text(stringResource(message), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
             StyledList(title = "Host identity experiments",
                 description = "Applied on the next AirPods connection. Test one change at a time.") {
                 styledToggle(label = "Advertise hearing support", checked = uiState.settings.experimentalHearingCapability,
@@ -103,7 +135,7 @@ fun DebugScreen(
             val firstPacketSent = remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
-                focusRequester.requestFocus()
+                if (recoverAudio == null) focusRequester.requestFocus()
             }
 
             LaunchedEffect(inputState.text) {

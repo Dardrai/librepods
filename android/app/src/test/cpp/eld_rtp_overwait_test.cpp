@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../../main/cpp/eld/rtp_overwait_ledger.h"
+#include "../../main/cpp/eld/rtp_trial_control.h"
+#include "eld_rtp_packet_cases.h"
+#include <cassert>
+
+int main() {
+    test_rtp_packet();
+    using eld::rtp_overwait_skip;
+    constexpr uint64_t start = 1000000;
+    assert(rtp_overwait_skip(0, start) == 0);
+    assert(rtp_overwait_skip(start, start - 1) == 0);
+    assert(rtp_overwait_skip(start, start) == 0);
+    assert(rtp_overwait_skip(start, start + 10000) == 0);
+    assert(rtp_overwait_skip(start, start + 30000) == 0);
+    assert(rtp_overwait_skip(start, start + 30001) == 3);
+    assert(rtp_overwait_skip(start, start + 39999) == 3);
+    assert(rtp_overwait_skip(start, start + 40000) == 4);
+    assert(rtp_overwait_skip(start, start + 335000) == 33);
+    assert(rtp_overwait_skip(start, start + 500000) == 50);
+    assert(rtp_overwait_skip(start, start + 500001) == 0);
+    assert(rtp_overwait_skip(1, UINT64_MAX) == 0);
+    assert(rtp_overwait_skip(UINT64_MAX - 70000, UINT64_MAX) == 7);
+    assert(eld::rtp_armed_gap_candidate(86999) == 0);
+    assert(eld::rtp_armed_gap_candidate(89636) == 9);
+    assert(eld::rtp_armed_gap_candidate(90333) == 9);
+    assert(eld::rtp_armed_gap_candidate(93000) == 9);
+    assert(eld::rtp_armed_gap_candidate(93001) == 0);
+
+    eld::RtpOverwaitLedger ledger;
+    constexpr uintptr_t stream = 42;
+    assert(ledger.adjust(7, stream, 65534, 9600, 4094, 3) == 65534);
+    assert(ledger.adjust(7, stream, 65535, 10080, 4095, 3) == 2);
+    assert(ledger.adjust(7, stream, 65535, 10080, 4095, 3) == 2); // Retry with original header.
+    assert(ledger.adjust(7, stream, 2, 10080, 4095, 3) == 2);     // Retry with adjusted header.
+    assert(ledger.adjust(7, stream, 0, 10560, 0, 0) == 3);        // Both packet counters wrap.
+    assert(ledger.adjust(7, stream, 1, 11040, 1, 4) == 8);        // Another stall accumulates.
+    assert(ledger.adjust(7, stream, 4, 11520, 2, 4) == 11);       // Stock already signaled a gap.
+    assert(ledger.adjust(7, stream, 5, 12480, 3, 4) == 12);       // Timestamp jump.
+    assert(ledger.adjust(7, stream, 6, 12960, 5, 4) == 13);       // AU jump.
+    assert(ledger.adjust(7, stream, 7, 13440, 6, 0) == 14);       // Stop treatment, retain offset.
+    assert(ledger.adjust(7, stream, 8, 13920, 7, 51) == 15);      // Out of the experiment's range.
+    assert(ledger.adjust(6, stream, 9, 960, 8, 3) == 9);          // Late packet from older stream.
+    assert(ledger.adjust(7, stream + 1, 9, 0, 0, 3) == 9);
+    assert(ledger.adjust(8, 0, 9, 0, 0, 3) == 9);
+    assert(ledger.adjust(0, stream, 9, 0, 0, 3) == 9);
+    assert(ledger.offset() == 7);
+    auto refused = ledger;
+    assert(refused.adjust(7, stream, 9, 14400, 8, 3) == 19);
+    assert(ledger.adjust(7, stream, 10, 14880, 9, 3) == 17);     // Only commit accepted writes.
+    assert(ledger.adjust(7, stream, 11, 0, 0, 0) == 18);         // Feeding reset in same transport.
+    assert(ledger.adjust(8, stream, 11, 0, 0, 3) == 11);         // Reopened at same address.
+    assert(ledger.offset() == 0);
+    assert(ledger.adjust(8, stream, 65535, UINT32_MAX - 479, 4095, 0) == 65535);
+    assert(ledger.adjust(8, stream, 0, 0, 0, 3) == 3);           // RTP sequence, time and AU wrap.
+
+    using eld::rtp_trial_arm;
+    assert(rtp_trial_arm("42:9:10000:A", 42, 9, 10000) == 'A');
+    assert(rtp_trial_arm("42:9:15000:B", 42, 9, 10000) == 'B');
+    assert(rtp_trial_arm("42:9:15000:C", 42, 9, 10000) == 'C');
+    assert(rtp_trial_arm("42:9:15001:B", 42, 9, 10000) == 0);
+    assert(rtp_trial_arm("42:9:9999:B", 42, 9, 10000) == 0);
+    assert(rtp_trial_arm("42:9:10000:A", 43, 9, 10000) == 0);
+    assert(rtp_trial_arm("42:9:10000:A", 42, 10, 10000) == 0);
+    for (const auto* malformed : {"", "on", "42:9:10000", "42::10000:B", "42:9:10000:BB", "42:9:10000:D",
+                                  "42:9:10000:B:", "42:9:-1:B", "42:9:18446744073709551616:B"}) {
+        assert(rtp_trial_arm(malformed, 42, 9, 10000) == 0);
+    }
+}

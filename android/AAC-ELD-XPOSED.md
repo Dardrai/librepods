@@ -7,14 +7,16 @@ PCM32/Q31 path from the pinned source, using optimized native code in both
 variants. The legacy CMake names `LIBREPODS_PRIVATE_OWNED_FDK` and
 `LIBREPODS_PRIVATE_WIDE_PCM` remain for compatibility; ordinary app builds enable
 both. The APK carries all three encoder notices, and CI supplies the linked
-encoder source bundle alongside the signed APK. The Pixel installation uses
-the signed `main` CI APK directly, without substituting an older `libfluoride_hooks.so`.
+encoder source bundle alongside the signed APK. Use the complete signed APK
+and restart Bluetooth after updating the native hook. The Bluetooth process
+can retain the hook from the previous APK until it restarts. See the
+[Pixel183 Game Mode check](GAME-MODE.md#direct-bluetooth-setup).
 The [license boundary](tools/native-owned-fdk-tests/README.md#build-and-license-boundary)
 remains documented; packaging source and notices is not a new linking permission.
 
-This packaging change does not broaden runtime support. The prior listening
-results below belong to their recorded local builds; a newly compiled APK needs
-its own device startup, negotiation and listening checks.
+Runtime use still depends on the supported system image, Xposed hook,
+codec opt-in and negotiated route. The listening results below apply to the
+recorded devices and builds.
 
 The Note8 adapter remains build-pinned. The SDK37 Pixel prototype now has its
 own exact-symbol resolver, native codec registration, extended Java identity,

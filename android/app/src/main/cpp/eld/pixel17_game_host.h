@@ -42,7 +42,8 @@ struct Pixel17GameEncoder {
     bool failed = false;
 };
 struct Pixel17GameHostState {
-    uint64_t media_generation = 0; // Native channel incarnation, never a Java connection generation.
+    uint64_t media_generation = 0; // Game ownership changes on reconfiguration as well as channel replacement.
+    uint64_t transport_generation = 0; // RTP numbering lasts until the physical media channel closes.
     uint64_t encoder_generation = 0;
     uint64_t started_ns = 0; // CLOCK_BOOTTIME; only an accepted Start observation sets this.
     uint64_t delay_serial = 0;
@@ -93,6 +94,8 @@ bool pixel17_game_host_prepare(const Pixel17GameBindings& bindings, const Pixel1
 const Pixel17WireHookSpec* pixel17_game_host_hook_specs(size_t* count);
 // Dispatch this onto the same native Bluetooth event thread, not a JNI/Binder polling thread.
 bool pixel17_game_host_refresh_on_event_thread();
+// Called on the AVDT thread for an authenticated producer packet, before taking the RTP lock.
+bool pixel17_game_host_rtp_owner(Pixel17GameHostState& route, uint32_t packet_generation);
 // Pure thread-identity check for the dispatcher's HCI boundary; never latches an arbitrary caller.
 bool pixel17_game_host_is_event_thread() noexcept;
 // Pure immutable copy: no platform getters, host locks or callbacks are invoked here.

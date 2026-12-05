@@ -119,6 +119,25 @@ class NativeGameSnapshotTest {
         assertFalse(NativeGameSnapshot.parse(source)!!.sameHost(parsed.peer))
     }
 
+    @Test fun recoveryRequiresNewStartOnTheOriginalBluetoothChannel() {
+        val source = snapshot().apply {
+            this[1] = 1; this[24] = 4; this[25] = 7; this[26] = 100_000_000; this[31] = 11; this[35] = 7
+            for (i in 0..5) this[36 + i] = (i + 1).toLong()
+        }
+        val before = NativeGameSnapshot.parse(source)!!
+        val stopped = NativeGameSnapshot.parse(source.copyOf().apply { this[26] = 0; this[35] = 0 })!!
+        assertTrue(stopped.sameMediaChannel(before))
+        assertFalse(stopped.isFreshStartAfter(before))
+        assertFalse(before.isFreshStartAfter(before))
+
+        source[26] = 101_000_000
+        assertTrue(NativeGameSnapshot.parse(source)!!.isFreshStartAfter(before))
+        for ((index, value) in listOf(1 to 0L, 24 to 5L, 31 to 12L, 35 to 3L, 35 to 39L, 36 to 9L)) {
+            val changed = NativeGameSnapshot.parse(source.copyOf().apply { this[index] = value })!!
+            assertFalse("index $index value $value", changed.isFreshStartAfter(before))
+        }
+    }
+
     @Test fun ownedClockTokenNeverReusesGlobalClockCompletion() {
         val source = snapshot().apply {
             this[43] = 4; this[44] = 900 // A previous/unrelated encoder clock completed.

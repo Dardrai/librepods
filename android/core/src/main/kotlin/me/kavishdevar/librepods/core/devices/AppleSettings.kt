@@ -16,6 +16,7 @@ data class AppleSettings(
     // Host playback automation is independent of the accessory's ear-detection configuration.
     val hostAutoPause: Boolean = true,
     val nativeGameModeEnabled: Boolean = false,
+    val nativeGameReceiverTargetMs: Int? = null,
     val experimentalHearingCapability: Boolean = false,
     val experimentalMacSourceAnnouncement: Boolean = false,
     val callTakeoverEnabled: Boolean = false,

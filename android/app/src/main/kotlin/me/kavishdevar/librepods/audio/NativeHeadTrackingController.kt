@@ -24,6 +24,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -42,6 +43,7 @@ import me.kavishdevar.librepods.core.utils.MotionSample
 import me.kavishdevar.librepods.shizuku.HeadTrackerUhidProtocol
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import me.kavishdevar.librepods.shizuku.SpatialBackendSnapshot
+import me.kavishdevar.librepods.utils.NativeGameModeController
 
 data class NativeHeadTrackingState(val enabled: Boolean? = null, val calibrated: Boolean = false,
     val available: Boolean = false, val active: Boolean = false, val busy: Boolean = false,
@@ -50,7 +52,7 @@ data class NativeHeadTrackingState(val enabled: Boolean? = null, val calibrated:
     val spatialSupported: Boolean = false, val actualAudio: Boolean = false,
     val renderedSpatial: Boolean? = null, val renderedTracking: Boolean? = null,
     val appliedGeneration: Long = 0, val desiredSpatialEnabled: Boolean? = null,
-    val desiredTrackingEnabled: Boolean? = null)
+    val desiredTrackingEnabled: Boolean? = null, val externalMotionConnected: Boolean = false)
 
 /** Native preference is the user's choice; reporting owns only this controller's motion source. */
 class NativeHeadTrackingController internal constructor(
@@ -63,11 +65,15 @@ class NativeHeadTrackingController internal constructor(
     private val motion: Flow<MotionSample?>,
     dispatcher: CoroutineDispatcher,
     private val enableAtmos: Boolean = false,
+    private val gameMode: StateFlow<NativeGameModeController.State>? = null,
 ) : AutoCloseable {
     constructor(device: AppleDevice, parentScope: CoroutineScope, hostBlocked: () -> Boolean,
-        deviceCurrent: () -> Boolean) : this(device, parentScope, hostBlocked, deviceCurrent,
+        deviceCurrent: () -> Boolean, gameMode: StateFlow<NativeGameModeController.State>? = null) :
+        this(device, parentScope, hostBlocked, deviceCurrent,
         ShizukuAudioClient(device.context, requireRoot = true), SpatialPoseProfileStore(device.context),
-        HeadTracking.motionSamples, Dispatchers.Default, enableAtmos = true)
+        HeadTracking.motionSamples, Dispatchers.Default, enableAtmos = true, gameMode = gameMode)
+
+    private fun motionGameMode() = gameMode?.takeIf { device.metadata.value.publicFirmware == "9B47" }
 
     private data class Choice(val epoch: Long, val enabled: Boolean, val started: Long, val spatial: Boolean = false)
     private val preferences = device.context.getSharedPreferences("spatial-controls", android.content.Context.MODE_PRIVATE)
@@ -109,6 +115,7 @@ class NativeHeadTrackingController internal constructor(
     private val gapRecoveries = HeadMotionGapRecovery.Scopes()
     @Volatile private var fallbackSocket: BluetoothSocket? = null
     @Volatile private var timing = HeadTrackingTiming()
+    @Volatile private var externalTiming: HeadTrackingTiming? = null
     @Volatile private var previousSessionTiming: Bundle? = null
     @Volatile private var activeLease: ShizukuAudioClient.HeadTrackerLease? = null
     @Volatile private var sinkTiming: Bundle? = null
@@ -134,6 +141,7 @@ class NativeHeadTrackingController internal constructor(
         sinkTiming?.let { putBundle("sink", Bundle(it)) }
         putLong("sink_snapshot_age_ms", if (sinkTimingAt == 0L) -1 else SystemClock.elapsedRealtime() - sinkTimingAt)
         previousSessionTiming?.let { putBundle("previous_session", Bundle(it)) }
+        externalTiming?.let { putBundle("external_motion", it.snapshot()) }
     }
 
     private fun replaceSessionTiming(): HeadTrackingTiming {
@@ -326,6 +334,7 @@ class NativeHeadTrackingController internal constructor(
                 spatialAvailable = writable && nativeSpatialOn != null,
                 actualAudio = actual, renderedSpatial = if (actual) backend.flag("actual_spatial") else null,
                 renderedTracking = if (actual) backend.flag("actual_tracking") else null,
+                externalMotionConnected = externalMotion.get(),
                 appliedGeneration = backend?.getLong("applied_generation", 0) ?: 0,
                 desiredSpatialEnabled = desiredSpatial, desiredTrackingEnabled = desiredTracking)
         }
@@ -423,8 +432,7 @@ class NativeHeadTrackingController internal constructor(
         val choice = choiceEpoch.get()
         val epoch = SystemClock.elapsedRealtimeNanos()
         val reset = (epoch and DISCONTINUITY_COUNTER_MASK.toLong()).toInt()
-        val allowed = { offersSpatialMotion() && choiceEpoch.get() == choice &&
-            currentBasis?.headFromRaw == profile.headFromRaw && sourceCurrent(socket, key) }
+        val allowed = { ownsSpatialMotion(choice, profile, socket, key) }
         if (!allowed() || !externalMotion.compareAndSet(false, true)) return null
         return try {
             val basis = java.nio.ByteBuffer.allocate(HEAD_FROM_RAW_MATRIX_BYTES).apply { profile.headFromRaw.flatten().forEach(::putDouble) }.array()
@@ -442,15 +450,26 @@ class NativeHeadTrackingController internal constructor(
                 putInt("discontinuity", reset)
             }
             ExternalSpatialMotion(scope, owner, uid, identity, allowed, produce = { submit ->
-                streamCalibratedHeadMotion(device, motion, profile, reset, allowed,
+                val externalSession = HeadTrackingTiming().also { externalTiming = it }
+                streamCalibratedHeadMotion(device, motion, profile, reset, allowed, externalSession,
                     tryFast = fallbackSocket !== socket,
-                    onFallback = { fallbackSocket = socket }, submit = submit)
+                    onFallback = { fallbackSocket = socket },
+                    onFastRetry = { if (fallbackSocket === socket) fallbackSocket = null },
+                    gameMode = motionGameMode()) { pose, arrival ->
+                    submit(pose, arrival)
+                    externalSession.submitted()
+                }
             }, release = { externalMotion.set(false) }).takeIf { it.watch() }
         } catch (failure: Exception) {
             externalMotion.set(false)
             throw failure
         }
     }
+
+    private fun ownsSpatialMotion(choice: Long, profile: SpatialPoseProfile,
+        socket: BluetoothSocket, key: SpatialPoseProfileKey): Boolean =
+        offersSpatialMotion() && choiceEpoch.get() == choice &&
+            currentBasis?.headFromRaw == profile.headFromRaw && sourceCurrent(socket, key)
 
     private fun sourceCurrent(socket: BluetoothSocket, key: SpatialPoseProfileKey) = sourceRejection(socket, key) == null
 
@@ -669,7 +688,9 @@ class NativeHeadTrackingController internal constructor(
                             streamCalibratedHeadMotion(device, motion, profile,
                                 discontinuity.getAndIncrement() and DISCONTINUITY_COUNTER_MASK, ::owns, sessionTiming,
                                 tryFast = fallbackSocket !== socket, onFallback = { fallbackSocket = socket },
-                                recovery = recovery, recoveryActive = { reporting.value && owns() }) { pose, arrivalNs ->
+                                onFastRetry = { if (fallbackSocket === socket) fallbackSocket = null },
+                                recovery = recovery, recoveryActive = { reporting.value && owns() },
+                                gameMode = motionGameMode()) { pose, arrivalNs ->
                                 val frame = HeadTrackerUhidProtocol.little(ByteArray(HeadTrackerUhidProtocol.FRAME_BYTES))
                                     .putInt(HeadTrackerUhidProtocol.FRAME_MAGIC).putInt(pose.discontinuity)
                                     .putLong(arrivalNs)

@@ -1,26 +1,32 @@
 ---
 opcode: 0x001D
 title: Device Information
-description: Information about AirPods, such as model, firmware version, and serial number. This can not be requested from the accessory; it is only sent by the accessory to the host upon connection.
+description: Accessory information including the device name, model, serials and version strings.
 ---
 
-## Device information
+# Device information
 
-The device information packet is sent by the accessory to the host upon connection. It contains various details about the AirPods, including model number, software version, and serial number.
+The accessory sends Information reports on AACP service `0x04`. The Android
+parser checks the header `04 00 04 00 1D 00`, skips the first five payload
+bytes, and reads 11 null-terminated UTF-8 fields in this order:
 
-Each `null` indicates the start of a new string field.
+1. Name
+2. Model number
+3. Manufacturer
+4. Accessory serial number
+5. First version string
+6. Second version string
+7. Hardware revision
+8. Updater identifier
+9. Left bud serial number
+10. Right bud serial number
+11. Third version string
 
-The data is in this order:
-- Name
-- Model number
-- Manufacturer (always "Apple Inc.")
-- Serial number
-- Version 1
-- Version 2
-- Hardware revision (?) (I have `1.0.0`)
-- Updater app version (?) (I have `com.apple.accessory.updater.app.71`)
-- Serial number (Left Bud)
-- Serial number (Right Bud)
-- Version (?) (I have `8454371`)
-- A few more bytes, I don't know what they are
+The version fields and their interpretation can vary by model. The parser
+preserves the original payload, including any bytes after the known fields.
+
+Information reports are used during connection and to confirm a
+[rename](../android/PROTOCOL.md#device-name). The app can refresh its owned
+control connection to obtain a fresh report. Opcode `0x0024` is a separate
+[host identity message](../android/PROTOCOL.md#host-identity-experiments).
 

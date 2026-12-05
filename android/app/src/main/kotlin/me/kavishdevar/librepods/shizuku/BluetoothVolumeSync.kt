@@ -29,7 +29,7 @@ internal class BluetoothVolumeSync(
         fun setVolume(index: Int)
         fun setAbsolute(route: Route)
     }
-    private class Observation(val owner: Any, @Volatile var healthyIndex: Int? = null,
+    private class Observation(val owner: Any, var routeGeneration: Long, var healthyIndex: Int? = null,
         var variableSince: Long? = null, var lastAttempt: Long? = null,
         var pendingCeiling: Int? = null, var pendingMaximum: Int? = null, var expectedVolume: Int? = null) {
         fun abandon() { pendingCeiling = null; pendingMaximum = null; expectedVolume = null }
@@ -38,12 +38,15 @@ internal class BluetoothVolumeSync(
     private var closed = false
     private var checking = false
     private var selectedRoute: String? = null
+    private var selectedVisit: IBinder? = null
+    private var routeGeneration = 0L
 
-    /** Route changes retire work and restoration intent, while connected owners keep their capability. */
-    @Synchronized fun selectRoute(address: String?) {
-        if (closed || selectedRoute.equals(address, ignoreCase = true)) return
+    /** A route change stops the old check. An enrolled owner can still restore its temporary volume. */
+    @Synchronized fun selectRoute(address: String?, visit: IBinder? = null) {
+        if (closed || selectedRoute.equals(address, ignoreCase = true) && selectedVisit === visit) return
         selectedRoute = address
-        observations.replaceAll { _, previous -> Observation(previous.owner, previous.healthyIndex) }
+        selectedVisit = visit
+        routeGeneration++
     }
 
     /** The caller holds its audio-operation reservation and excludes conversation volume changes. */
@@ -54,61 +57,65 @@ internal class BluetoothVolumeSync(
         val observation = synchronized(this) {
             if (closed || checking || !selected.equals(selectedRoute, true)) return false
             checking = true
-            observations[selected]?.takeIf { it.owner === owner }
-                ?: Observation(owner).also { observations[selected] = it }
+            val enrolled = observations[selected]?.takeIf { it.owner === owner }
+                ?: Observation(owner, routeGeneration).also { observations[selected] = it }
+            if (enrolled.routeGeneration != routeGeneration) {
+                enrolled.routeGeneration = routeGeneration
+                enrolled.variableSince = null
+                enrolled.lastAttempt = null
+            }
+            enrolled
         }
+        val generation = observation.routeGeneration
         fun eligible(): Boolean = now() < deadline && runCatching {
             stillCurrent() && granted()
         }.getOrDefault(false) && synchronized(this) {
-            !closed && observations[selected] === observation
+            !closed && routeGeneration == generation && observations[selected] === observation
         }
         fun read(): Snapshot? {
             if (!eligible()) return null
             val value = audio.snapshot()
             val route = value.routes.singleOrNull()
-            if (value.maximum <= 0 || value.volume !in 0..value.maximum || route?.role != 2 ||
-                route.type != 8 || !route.address.equals(selected, true)) {
+            if (!eligible() || value.mode != AudioManager.MODE_NORMAL) return null
+            if (route?.role != 2 || route.type != 8 || !route.address.equals(selected, true)) return null
+            if (value.maximum <= 0 || value.volume !in 0..value.maximum) {
                 observation.abandon()
                 return null
             }
-            return value.takeIf { eligible() && it.mode == AudioManager.MODE_NORMAL }
+            return value
         }
         try {
             val initial = read() ?: run { observation.variableSince = null; return false }
             if (observation.pendingCeiling != null && (initial.volume != observation.expectedVolume ||
                     initial.maximum != observation.pendingMaximum)) observation.abandon()
-            when (initial.routes.single().behavior) {
-                3 -> {
-                    if (observation.pendingCeiling == null) {
-                        if (observation.healthyIndex == null)
-                            Log.i("BluetoothVolumeSync", "Observed healthy AirPods volume sync for the current connection")
-                        observation.healthyIndex = initial.volume
-                        observation.variableSince = null
-                        observation.lastAttempt = null
-                        return false
-                    }
-                }
-                0 -> Unit
-                else -> { observation.abandon(); observation.variableSince = null; return false }
+            val behavior = initial.routes.single().behavior
+            if (behavior != 0 && behavior != 3) {
+                observation.abandon()
+                observation.variableSince = null
+                return false
+            }
+            if (behavior == 3 && observation.pendingCeiling == null) {
+                if (observation.healthyIndex == null)
+                    Log.i("BluetoothVolumeSync", "Observed healthy AirPods volume sync for the current connection")
+                observation.healthyIndex = initial.volume
+                observation.variableSince = null
+                observation.lastAttempt = null
+                return false
             }
             val healthy = observation.healthyIndex ?: return false
-            val since = observation.variableSince ?: now().also { observation.variableSince = it }
-            if (now() - since < 500 || observation.lastAttempt?.let { now() - it < 30_000 } == true) return false
+            if (observation.pendingCeiling == null) {
+                val since = observation.variableSince ?: now().also { observation.variableSince = it }
+                if (now() - since < 500 || observation.lastAttempt?.let { now() - it < 30_000 } == true) return false
+            }
             if (!audio.syncEnabled(selected)) return false
             val ceiling = minOf(observation.pendingCeiling ?: initial.volume, healthy,
                 (initial.maximum.toLong() * 44 / 100).toInt())
             val before = read() ?: return false
             if (before.volume != initial.volume || before.maximum != initial.maximum ||
                 before.routes.single().behavior != initial.routes.single().behavior) { observation.abandon(); return false }
-            observation.lastAttempt = now()
+            if (observation.pendingCeiling == null) observation.lastAttempt = now()
             observation.pendingCeiling = ceiling
             observation.pendingMaximum = initial.maximum
-            observation.expectedVolume = 0
-            // Muting before restoring host gain avoids a burst from the earbuds' independent volume.
-            if (before.volume != 0) {
-                if (!eligible()) return false
-                audio.setVolume(0)
-            }
             fun awaitVolume(expected: Int, previous: Int, behavior: Int, allowAbsolute: Boolean = false): Snapshot? {
                 val deadline = now() + 500
                 while (true) {
@@ -124,40 +131,34 @@ internal class BluetoothVolumeSync(
                     pause(25)
                 }
             }
-            val muted = awaitVolume(0, before.volume, before.routes.single().behavior, allowAbsolute = true) ?: return false
-            val ready = read() ?: return false
-            if (ready.volume != 0 || ready.maximum != muted.maximum ||
-                ready.routes.single().behavior !in setOf(before.routes.single().behavior, 3)) {
-                observation.abandon()
-                return false
-            }
-            if (!eligible()) return false
-            if (ready.routes.single().behavior == 0) {
-                if (!audio.syncEnabled(selected)) return false
-                val confirmed = read() ?: return false
-                if (confirmed.volume != 0 || confirmed.maximum != initial.maximum ||
-                    confirmed.routes.single().behavior !in setOf(0, 3)) { observation.abandon(); return false }
-                if (!eligible()) return false
-                if (confirmed.routes.single().behavior == 0) audio.setAbsolute(confirmed.routes.single())
-            }
-            val behaviorDeadline = now() + 500
-            while (true) {
-                val current = read() ?: return false
-                if (current.volume != 0 || current.maximum != initial.maximum) { observation.abandon(); return false }
-                when (current.routes.single().behavior) {
-                    3 -> break
-                    0 -> if (now() >= behaviorDeadline) return false else pause(25)
-                    else -> { observation.abandon(); return false }
+            var rampFrom = before.volume
+            if (before.routes.single().behavior == 0) {
+                // Muting before restoring host gain avoids a burst from the earbuds' independent volume.
+                observation.expectedVolume = 0
+                if (before.volume != 0) {
+                    if (!eligible()) return false
+                    audio.setVolume(0)
                 }
+                val muted = awaitVolume(0, before.volume, 0, allowAbsolute = true) ?: return false
+                if (muted.routes.single().behavior == 0) {
+                    if (!audio.syncEnabled(selected)) return false
+                    val confirmed = read() ?: return false
+                    if (confirmed.volume != 0 || confirmed.maximum != initial.maximum ||
+                        confirmed.routes.single().behavior !in setOf(0, 3)) { observation.abandon(); return false }
+                    if (!eligible()) return false
+                    if (confirmed.routes.single().behavior == 0) audio.setAbsolute(confirmed.routes.single())
+                }
+                if (!awaitMutedAbsolute(initial.maximum, observation, ::read)) return false
+                rampFrom = 0
             }
-            for (index in 1..ceiling) {
+            for (index in rampFrom + 1..ceiling) {
                 pause(40)
                 val current = read() ?: return false
                 if (current.volume != index - 1 || current.maximum != initial.maximum ||
                     current.routes.single().behavior != 3) { observation.abandon(); return false }
                 if (!eligible()) return false
-                audio.setVolume(index)
                 observation.expectedVolume = index
+                audio.setVolume(index)
                 if (awaitVolume(index, index - 1, 3) == null) return false
             }
             observation.healthyIndex = ceiling
@@ -172,6 +173,22 @@ internal class BluetoothVolumeSync(
             return false
         } finally {
             synchronized(this) { checking = false }
+        }
+    }
+
+    private fun awaitMutedAbsolute(maximum: Int, observation: Observation, read: () -> Snapshot?): Boolean {
+        val deadline = now() + 500
+        while (true) {
+            val current = read() ?: return false
+            if (current.volume != 0 || current.maximum != maximum) {
+                observation.abandon()
+                return false
+            }
+            when (current.routes.single().behavior) {
+                3 -> return true
+                0 -> if (now() >= deadline) return false else pause(25)
+                else -> { observation.abandon(); return false }
+            }
         }
     }
 

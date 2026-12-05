@@ -10,6 +10,15 @@ endif()
 option(ELD_KEEP_GAME_FLUSH_BASELINE "Preserve the captured controller flush timeout in Game Mode" ON)
 option(ELD_KEEP_GAME_PACKET_BASELINE "Preserve captured controller packet permissions in Game Mode" ON)
 option(LIBREPODS_NATIVE_TRACE "Verbose native hook diagnostics" OFF)
+option(LIBREPODS_RTP_TRIAL "Enable the Pixel AAC-ELD RTP recovery experiment" OFF)
+option(LIBREPODS_PACKET_PAIR_TRIAL "Enable the Pixel AAC-ELD packet grouping comparison" OFF)
+option(LIBREPODS_SHORT_MOTION_TRIAL "Enable the Pixel 9B47 SDP short-motion comparison" OFF)
+if(LIBREPODS_PACKET_PAIR_TRIAL AND LIBREPODS_RTP_TRIAL)
+    message(FATAL_ERROR "The single-AU RTP recovery experiment cannot run with the packet-pair trial")
+endif()
+if(LIBREPODS_SHORT_MOTION_TRIAL AND (LIBREPODS_PACKET_PAIR_TRIAL OR LIBREPODS_RTP_TRIAL))
+    message(FATAL_ERROR "The short-motion trial requires ordinary single-AU RTP")
+endif()
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     add_subdirectory(spatial)
@@ -86,6 +95,8 @@ target_compile_definitions(fluoride_hooks PRIVATE
         ELD_PRIVATE_WIDE_PCM=$<BOOL:${LIBREPODS_PRIVATE_WIDE_PCM}>
         ELD_KEEP_GAME_FLUSH_BASELINE=$<BOOL:${ELD_KEEP_GAME_FLUSH_BASELINE}>
         ELD_KEEP_GAME_PACKET_BASELINE=$<BOOL:${ELD_KEEP_GAME_PACKET_BASELINE}>
+        LIBREPODS_PACKET_PAIR_TRIAL=$<BOOL:${LIBREPODS_PACKET_PAIR_TRIAL}>
+        LIBREPODS_SHORT_MOTION_TRIAL=$<BOOL:${LIBREPODS_SHORT_MOTION_TRIAL}>
         XZ_DEC_X86
         XZ_DEC_ARM
         XZ_DEC_ARMTHUMB
@@ -95,6 +106,9 @@ target_compile_definitions(fluoride_hooks PRIVATE
         XZ_USE_SHA256
         XZ_DEC_CONCATENATED
 )
+if(LIBREPODS_RTP_TRIAL AND ANDROID_ABI STREQUAL "arm64-v8a")
+    target_compile_definitions(fluoride_hooks PRIVATE LIBREPODS_RTP_TRIAL=1)
+endif()
 
 target_link_libraries(fluoride_hooks
         PRIVATE

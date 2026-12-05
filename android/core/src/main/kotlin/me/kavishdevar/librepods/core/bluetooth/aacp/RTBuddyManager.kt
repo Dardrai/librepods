@@ -148,11 +148,13 @@ internal class RTBuddyManager(
             }
             if (batch.motionMappingChanged && motionWanted && !suspended) startMotion()
             if (suspended) continue
-            if (motionWanted && !motionStopping && batch.motion != null) {
+            if (motionWanted && !motionStopping && batch.motions.isNotEmpty()) {
                 lastMotion = now()
                 timed(MotionSourceTiming.Stage.ACTIVE_CALLBACK) { onMotionState(BuddyState.ACTIVE) }
-                timed(MotionSourceTiming.Stage.MOTION_CALLBACK) { onMotion(batch.motion, readAtNanos) }
-                sourceTiming?.motionPublished(batch.motion.report, readAtNanos, sourceClockNanos.asLong)
+                for (motion in batch.motions) {
+                    timed(MotionSourceTiming.Stage.MOTION_CALLBACK) { onMotion(motion, readAtNanos) }
+                    sourceTiming?.motionPublished(motion.report, readAtNanos, sourceClockNanos.asLong)
+                }
             }
             if (heartWanted && batch.heartRate != null) {
                 lastHeart = now()
@@ -314,8 +316,14 @@ internal class RTBuddyManager(
         motionLive = service
         motionNative = native
         motionRemote = false
-        val period = interval(native)
-        if ((native && !command(service, 1, report = 4)) || !command(service, period)) {
+        if (native && !command(service, 1, report = 4)) {
+            clearMotionRequest()
+            stopMotion()
+            onMotionState(BuddyState.INACTIVE)
+            return
+        }
+        val period = interval(motionNative)
+        if (!command(service, period)) {
             clearMotionRequest()
             stopMotion()
             onMotionState(BuddyState.INACTIVE)

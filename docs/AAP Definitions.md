@@ -1,6 +1,8 @@
-# AAP Definitions (As per AirPods Pro 2 (USB-C) Firmware 7A305)
+# AACP captures from AirPods Pro 2 (USB-C), firmware 7A305
 
-AAP runs on top of L2CAP, with a PSM of 0x1001 or 4097.
+AACP runs over Classic Bluetooth L2CAP PSM `0x1001` (4097). These captures
+describe the recorded model and firmware. See the [AACP opcode index](opcodes.md)
+and [Android protocol contracts](../android/PROTOCOL.md) for current handling.
 
 # Handshake
 This packet is necessary to establish a connection with the AirPods. Or else, the AirPods will not respond to any packets.
@@ -61,8 +63,9 @@ AirPods occasionally send battery status packets. The packet format is as follow
 |------------- |------------|
 | Unknown      | 00         |
 | Charging     | 01         |
-| Discharging  | 02         |
+| Not charging | 02         |
 | Disconnected | 04         |
+| Optimized charging | 05   |
 
 
 Example packet from AirPods Pro 2
@@ -74,12 +77,12 @@ Example packet from AirPods Pro 2
 | Byte      | Interpretation                     |
 |-----------|------------------------------------|
 | 7th byte  | Battery Count - 3                  |
-| 8th byte  | Battery type - Left                |
+| 8th byte  | Battery type - Right               |
 | 9th byte  | Spacer, value = 0x01               |
 | 10th byte | Battery level 100%                 |
-| 11th byte | Battery status - Discharging       |
+| 11th byte | Battery status - Not charging      |
 | 12th byte | Battery component end value = 0x01 |
-| 13th byte | Battery type - Right               |
+| 13th byte | Battery type - Left                |
 | 14th byte | Spacer, value = 0x01               |
 | 15th byte | Battery level 99%                  |
 | 16th byte | Battery status - Charging          |
@@ -87,7 +90,7 @@ Example packet from AirPods Pro 2
 | 18th byte | Battery type - Case                |
 | 19th byte | Spacer, value = 0x01               |
 | 20th byte | Battery level 17%                  |
-| 21st byte | Battery status - Discharging       |
+| 21st byte | Battery status - Not charging      |
 | 22nd byte | Battery component end value = 0x01 |
 
 ## Noise Control
@@ -209,10 +212,12 @@ The airpods will respond with the same packet after the mode has been changed.
 
 ## Renaming AirPods
 
-We can send a packet to rename the AirPods. The packet format is as follows:
+The name length counts UTF-8 bytes and is encoded as a little-endian 16-bit
+integer. See [Device name](../android/PROTOCOL.md#device-name) for the current
+validation and confirmation flow.
 
 ```plaintext
-04 00 04 00 1A 00 01 [size] 00 [name]
+04 00 04 00 1A 00 01 [length lo] [length hi] [UTF-8 name]
 ```
 
 ## Toggle case charging sounds

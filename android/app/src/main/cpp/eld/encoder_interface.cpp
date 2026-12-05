@@ -6,6 +6,15 @@
 #include <array>
 #include <cstring>
 #include <mutex>
+#if LIBREPODS_RTP_TRIAL
+#include "pixel17_rtp_trial.h"
+#include "rtp_overwait.h"
+#include "rtp_trial_control.h"
+#include <cinttypes>
+#include <cstdio>
+#include <sys/system_properties.h>
+#include <unistd.h>
+#endif
 
 namespace eld {
 namespace {
@@ -14,6 +23,10 @@ constexpr uint64_t kPeriodUs = 10000;
 constexpr uint64_t kClockSafeguardUs = 10000000;
 constexpr unsigned kPrimerFrames = 10;
 constexpr unsigned kCatchUpFrames = 4;
+struct AccessUnit {
+    std::array<uint8_t, kMaximumAu> data{};
+    size_t size = 0;
+};
 struct State {
     EncoderHost host{};
     EldFdkEncoder* encoder = nullptr;
@@ -25,11 +38,13 @@ struct State {
     std::array<int32_t, kFrameSamples * kChannels> pcm_q31{};
     size_t filled = 0;
     size_t queued = 0;
+    AccessUnit staged{};
+    uint64_t staged_at_us = 0;
     uint64_t due_us = 0;
     uint64_t last_send_us = 0;
-    uint64_t last_media_submit_us = 0;
     uint64_t clock_serial = 0;
     EncoderClockStatus clock{};
+    bool pace_drain = false;
     uint32_t timestamp = 0;
     uint16_t sequence = 0;
     unsigned primer = kPrimerFrames;
@@ -39,10 +54,90 @@ struct State {
 };
 std::mutex mutex;
 State state;
+#if LIBREPODS_RTP_TRIAL
+struct TrialProperty {
+    const prop_info* info = nullptr;
+    uint32_t serial = 0;
+
+    bool read(char (&value)[PROP_VALUE_MAX]) {
+        if (!info || __system_property_serial(info) == serial) return false;
+        struct Read { char* value; uint32_t serial; } result{value, 0};
+        __system_property_read_callback(info, [](void* out, const char*, const char* text, uint32_t version) {
+            auto& read = *static_cast<Read*>(out);
+            std::strncpy(read.value, text, PROP_VALUE_MAX - 1);
+            read.value[PROP_VALUE_MAX - 1] = '\0';
+            read.serial = version;
+        }, &result);
+        serial = result.serial;
+        return true;
+    }
+};
+struct RtpTrial {
+    TrialProperty policy, command;
+    uint32_t area_serial = 0;
+    bool available = false, enabled = false;
+    char arm = 0;
+    uint64_t last_ready_us = 0, release_us = 0;
+    bool awaiting_packet = false;
+    uint64_t fired = 0, gap_us = 0, end_us = 0;
+    uint16_t candidate = 0, requested = 0, au = 0;
+    uint32_t timestamp = 0;
+    unsigned arm_policy = 0;
+};
+RtpTrial trial;
+
+void queue_blocked_rtp() {
+    // Buffered packets can still be leaving the phone while the encoder waits for space.
+    trial.last_ready_us = trial.release_us = 0;
+    trial.arm = 0;
+    trial.awaiting_packet = false;
+}
+#endif
 
 bool clock_pending() {
     return state.clock.phase == EncoderClockPhase::Armed || state.clock.phase == EncoderClockPhase::Active;
 }
+#if LIBREPODS_RTP_TRIAL
+char poll_trial_control(uint64_t now_us, bool reset = false) {
+    const uint32_t serial = __system_property_area_serial();
+    if (reset || serial != trial.area_serial) {
+        trial.area_serial = serial;
+        if (!trial.policy.info) trial.policy.info = __system_property_find("log.tag.LibrePodsRtpTrial");
+        if (!trial.command.info) trial.command.info = __system_property_find("log.tag.LibrePodsRtpArm");
+    } else return 0;
+    char value[PROP_VALUE_MAX]{};
+    if (trial.policy.read(value)) {
+        if (std::string_view(value) == "on") trial.enabled = true;
+        if (std::string_view(value) == "off") trial.enabled = false;
+    }
+    // Consume an existing one-shot when a feed starts. Only a new command can arm it.
+    if (!trial.command.read(value) || reset) return 0;
+    return rtp_trial_arm(value, getpid(), state.status.generation, now_us / 1000);
+}
+// One private test build, one short source gap. Platform audio threads never sleep here.
+bool trial_holds_source(uint64_t now_us, uint64_t callback_us) {
+    if (!trial.available || !pixel17_rtp_ready()) return false;
+    const char arm = poll_trial_control(now_us);
+    const auto previous = trial.last_ready_us;
+    if (arm && !trial.arm && !state.primer && !clock_pending() && !state.filled && state.queued < 12 &&
+        previous && now_us >= previous && now_us - previous < 20000) {
+        trial.arm = arm;
+        // Release between callbacks so a normal 10 ms cadence reaches the 90 ms slot.
+        trial.release_us = previous + kRtpArmedGapUs - kRtpTrialPacketUs / 2;
+    }
+    if (!trial.release_us) return false;
+    if (clock_pending() || state.primer) {
+        trial.release_us = 0;
+        trial.arm = 0;
+        return false;
+    }
+    if (now_us < trial.release_us) return true;
+    trial.release_us = 0;
+    trial.awaiting_packet = true;
+    state.due_us = callback_us;
+    return false;
+}
+#endif
 uint64_t real_us() { return state.host.monotonic_us ? state.host.monotonic_us() : 0; }
 struct StageTiming {
     uint64_t& maximum;
@@ -83,8 +178,8 @@ void stop_clock(EncoderClockPhase phase, uint64_t now_us,
     clock_progress(now_us);
     state.clock.phase = phase;
     state.clock.stop_reason = reason;
-    state.clock.stop_media_age_us = state.last_media_submit_us && now_us >= state.last_media_submit_us ?
-        now_us - state.last_media_submit_us : 0;
+    const auto last_media = state.status.continuity.last_media_us;
+    state.clock.stop_media_age_us = last_media && now_us >= last_media ? now_us - last_media : 0;
     state.clock.stop_host_queue_length = state.queued;
     state.clock.effective_interval_tenths = 10;
     // Keep the next actual AU deadline: normalization must not erase queue debt.
@@ -92,12 +187,12 @@ void stop_clock(EncoderClockPhase phase, uint64_t now_us,
 void refresh_clock(uint64_t now_us) {
     if (!clock_pending()) return;
     const auto requested_us = state.clock.deadline_us - kClockSafeguardUs;
-    if (!now_us || now_us < requested_us || now_us < state.last_media_submit_us) {
+    const auto last_media = state.status.continuity.last_media_us;
+    if (!now_us || now_us < requested_us || now_us < last_media) {
         stop_clock(EncoderClockPhase::Cancelled, now_us, EncoderClockStopReason::InvalidTime);
     } else if (now_us >= state.clock.deadline_us) {
         stop_clock(EncoderClockPhase::Expired, state.clock.deadline_us, EncoderClockStopReason::Deadline);
-    } else if (state.last_media_submit_us &&
-               now_us - state.last_media_submit_us > kCatchUpFrames * std::max(kPeriodUs, period_us())) {
+    } else if (last_media && now_us - last_media > kCatchUpFrames * std::max(kPeriodUs, period_us())) {
         // Accept only gaps within the source's bounded catch-up capacity.
         stop_clock(EncoderClockPhase::Cancelled, now_us, EncoderClockStopReason::MediaGap);
     } else clock_progress(now_us);
@@ -159,14 +254,21 @@ void retire_locked(bool failed) {
     state.read = nullptr;
     state.enqueue = nullptr;
     state.filled = state.queued = 0;
+    state.staged.size = 0;
     state.due_us = 0;
 }
 void restart_clock_locked(bool new_transport = false) {
     stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::FeedingReset);
     state.filled = state.queued = 0;
+    state.staged.size = 0;
     state.due_us = 0;
     state.last_send_us = 0;
-    state.last_media_submit_us = 0;
+    state.status.continuity = {};
+#if LIBREPODS_RTP_TRIAL
+    trial = {};
+    trial.available = state.host.catch_up_after_stall && state.host.monotonic_us;
+    if (trial.available) poll_trial_control(0, true);
+#endif
     if (!new_transport) ++state.status.feeding_resets;
     state.status.feeding_read_calls = state.status.feeding_read_bytes = 0;
     // Feeding reset/flush is not a new RTP stream. Preserve AU/timestamp continuity.
@@ -243,32 +345,59 @@ int effective_frame_size() {
     std::lock_guard<std::mutex> lock(mutex);
     return state.status.active ? state.mtu : 0;
 }
-void rebase_clock_locked(uint64_t now_us) {
+void rebase_clock_locked(uint64_t now_us, bool preserve_phase = false) {
+    uint64_t interval_us = kPeriodUs;
     if (state.due_us) {
         ++state.status.clock_rebases;
-        if (now_us >= state.due_us)
-            state.status.rebased_periods += (now_us - state.due_us) / kPeriodUs + 1;
+        if (now_us >= state.due_us) {
+            const auto late_us = now_us - state.due_us;
+            state.status.rebased_periods += late_us / kPeriodUs + 1;
+            if (preserve_phase) interval_us -= late_us % kPeriodUs;
+        }
     }
-    state.due_us = following_period(now_us);
+    state.due_us = following_period(now_us, interval_us);
 }
 void send_frames(uint64_t now_us) {
     void (*failed)(uint64_t) = nullptr;
     void (*opportunity)() = nullptr;
     uint64_t generation = 0;
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::unique_lock<std::mutex> lock(mutex);
         if (!state.status.active) return;
-        const StageTiming callback_timing(state.status.callback_max_us);
         refresh_clock(real_us());
         ++state.status.send_calls;
         if (state.last_send_us && now_us >= state.last_send_us)
             state.status.max_gap_us = std::max(state.status.max_gap_us, now_us - state.last_send_us);
         state.last_send_us = now_us;
+        if (state.pace_drain && state.clock.phase == EncoderClockPhase::Active) {
+            now_us = real_us();
+            const auto deadline = state.due_us;
+            if (deadline > now_us) {
+                // A later stock callback can serve that slot. Wait only within this 10 ms tick.
+                if (deadline - now_us >= kPeriodUs) return;
+                const auto serial = state.clock.serial;
+                const auto wait_until = state.host.wait_until_us;
+                lock.unlock();
+                wait_until(deadline);
+                lock.lock();
+                now_us = real_us();
+                refresh_clock(now_us);
+                if (state.clock.phase != EncoderClockPhase::Active || state.clock.serial != serial ||
+                    state.due_us != deadline || now_us < deadline) return;
+            }
+        }
+        const StageTiming callback_timing(state.status.callback_max_us);
+#if LIBREPODS_RTP_TRIAL
+        if (trial_holds_source(callback_timing.started, now_us)) return;
+#endif
         if (state.due_us && now_us >= state.due_us)
             state.status.max_due_lag_us = std::max(state.status.max_due_lag_us, now_us - state.due_us);
         if (state.due_us && now_us < state.due_us && state.due_us - now_us > 2000) return;
         const bool catch_up = state.host.catch_up_after_stall;
         const bool priming = state.primer != 0;
+        const bool pair = catch_up && !priming && !clock_pending() && state.host.pair_frames &&
+            state.mtu >= 13 + 2 * (kAuHeaderSize + state.config.max_au_bytes) &&
+            state.host.pair_frames(state.status.generation);
         if (catch_up) {
             if (!state.due_us) state.due_us = now_us;
         } else if (state.due_us && now_us >= state.due_us && now_us - state.due_us < 2 * kPeriodUs) {
@@ -281,22 +410,36 @@ void send_frames(uint64_t now_us) {
         for (unsigned attempt = 0; attempt < budget; ++attempt) {
             if (attempt && state.due_us > now_us) break;
             if (queued >= 12) {
+#if LIBREPODS_RTP_TRIAL
+                queue_blocked_rtp();
+#endif
                 opportunity_blocked = true;
                 stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::QueueFull);
                 ++state.status.queue_deferrals;
                 break; // Keep opt-in debt: the next callback may see a drained native queue.
             }
-            bool fatal = false;
-            if (state.primer == 0) {
+            bool fatal = false, draining = false, stop_after_packet = false;
+            AccessUnit au;
+            auto drain_staged = [&] {
+                au = state.staged;
+                state.staged.size = 0;
+                draining = true;
+            };
+            const bool pair_expired = now_us < state.staged_at_us ||
+                now_us - state.staged_at_us > kPeriodUs + 5000;
+            if (state.staged.size && (!pair || pair_expired)) drain_staged();
+            if (!draining && state.primer == 0) {
                 const size_t remaining = kFrameSamples * kChannels * state.config.pcm_sample_bytes - state.filled;
                 void* pcm = state.config.pcm_sample_bytes == 4 ? static_cast<void*>(state.pcm_q31.data()) : state.pcm.data();
                 auto* destination = static_cast<uint8_t*>(pcm) + state.filled;
                 ++state.status.pcm_read_calls;
                 ++state.status.feeding_read_calls;
                 uint32_t count;
+                uint64_t read_started_us;
                 {
                     const StageTiming timing(state.status.pcm_read_max_us, &state.status.pcm_read_slow_calls,
                                              &state.status.pcm_read_duration_counts);
+                    read_started_us = timing.started;
                     count = state.read(destination, static_cast<uint32_t>(remaining));
                 }
                 if (count > remaining || count % (kChannels * state.config.pcm_sample_bytes) != 0) {
@@ -310,86 +453,167 @@ void send_frames(uint64_t now_us) {
                     if (state.filled < kFrameSamples * kChannels * state.config.pcm_sample_bytes) {
                         opportunity_blocked = true;
                         ++state.status.underflows;
-                        stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::Underflow);
-                        if (catch_up) rebase_clock_locked(now_us);
-                        break;
+                        auto& continuity = state.status.continuity;
+                        continuity.last_underflow_us = real_us();
+                        continuity.last_underflow_read_us = read_started_us && continuity.last_underflow_us >= read_started_us
+                            ? continuity.last_underflow_us - read_started_us : 0;
+                        continuity.last_underflow_due_lag_us = state.due_us && now_us >= state.due_us
+                            ? now_us - state.due_us : 0;
+                        ++continuity.underflow_run;
+                        continuity.max_underflow_run = std::max(continuity.max_underflow_run, continuity.underflow_run);
+                        stop_clock(EncoderClockPhase::Cancelled, continuity.last_underflow_us, EncoderClockStopReason::Underflow);
+                        // Keep the next normal timer slot even when this incomplete read started late.
+                        if (catch_up) rebase_clock_locked(now_us, /*preserve_phase=*/true);
+                        continuity.last_underflow_next_due_us = state.due_us;
+                        if (!state.staged.size) break;
+                        drain_staged();
+                        stop_after_packet = true;
+                    } else {
+                        state.status.continuity.underflow_run = 0;
                     }
                 }
-            } else {
+            } else if (priming) {
                 // Prime the AirPods before consuming music; do not replace its first 100 ms.
                 state.pcm.fill(0);
                 state.pcm_q31.fill(0);
             }
-            std::array<uint8_t, kMaximumAu> au{};
-            size_t bytes = 0;
-            if (!fatal) {
+            if (!fatal && !draining) {
                 {
                     const StageTiming timing(state.status.encode_max_us);
                     fatal = (state.config.pcm_sample_bytes == 4 ?
-                        eld_fdk_encode_q31(state.encoder, state.pcm_q31.data(), kFrameSamples, au.data(), au.size(), &bytes) :
-                        eld_fdk_encode(state.encoder, state.pcm.data(), kFrameSamples, au.data(), au.size(), &bytes)) != ELD_FDK_OK;
+                        eld_fdk_encode_q31(state.encoder, state.pcm_q31.data(), kFrameSamples,
+                            au.data.data(), au.data.size(), &au.size) :
+                        eld_fdk_encode(state.encoder, state.pcm.data(), kFrameSamples,
+                            au.data.data(), au.data.size(), &au.size)) != ELD_FDK_OK;
                 }
                 state.filled = 0;
             }
-            if (!fatal && bytes == 0) {
+            if (!fatal && au.size == 0) {
                 opportunity_blocked = true;
+#if LIBREPODS_RTP_TRIAL
+                queue_blocked_rtp();
+#endif
                 // FDK may buffer during startup, but a broken encoder must not stay silent forever.
                 if (++state.empty_outputs <= 16) {
                     stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::EmptyOutput);
-                    if (catch_up) rebase_clock_locked(now_us);
-                    break;
-                }
-                fatal = true;
+                    if (catch_up) rebase_clock_locked(now_us, /*preserve_phase=*/priming);
+                    if (!state.staged.size) break;
+                    drain_staged();
+                    stop_after_packet = true;
+                } else fatal = true;
             }
             if (!fatal) {
-                state.empty_outputs = 0;
+                if (!draining) state.empty_outputs = 0;
+                if (priming && state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate) {
+                    // Encoding the silent PCM above also primes FDK for the first music frame.
+                    std::copy(kStereoSilenceAu.begin(), kStereoSilenceAu.end(), au.data.begin());
+                    au.size = kStereoSilenceAu.size();
+                }
+                if (pair && !draining && !state.staged.size && au.size <= state.config.max_au_bytes) {
+                    // The next 10 ms source tick can coalesce this AU without changing the PCM cadence.
+                    state.staged = au;
+                    state.staged_at_us = now_us;
+                    state.due_us = following_period(state.due_us, period_us());
+                    continue;
+                }
+                const uint16_t frames = state.staged.size ? 2 : 1;
+                const size_t payload_size = frames * kAuHeaderSize + state.staged.size + au.size;
                 auto* packet = static_cast<PacketHeader*>(
-                    state.host.allocate(sizeof(PacketHeader) + kHeadroom + kAuHeaderSize + bytes));
+                    state.host.allocate(sizeof(PacketHeader) + kHeadroom + payload_size));
                 if (!packet) {
                     fatal = true; // The PCM frame was consumed; recover instead of replaying stale audio.
                 } else {
-                    *packet = {0, static_cast<uint16_t>(kAuHeaderSize + bytes),
-                               static_cast<uint16_t>(kHeadroom), 1};
+                    *packet = {0, static_cast<uint16_t>(payload_size), static_cast<uint16_t>(kHeadroom), frames};
                     auto* data = reinterpret_cast<uint8_t*>(packet + 1);
                     std::memset(data, 0, kHeadroom);
                     std::memcpy(data, &state.timestamp, sizeof(state.timestamp));
-                    if (!write_au_header(data + kHeadroom, kAuHeaderSize, state.sequence, bytes)) {
+                    auto* cursor = data + kHeadroom;
+                    auto append = [&cursor](const AccessUnit& unit, uint16_t sequence) {
+                        if (!write_au_header(cursor, kAuHeaderSize, sequence, unit.size)) return false;
+                        std::memcpy(cursor + kAuHeaderSize, unit.data.data(), unit.size);
+                        cursor += kAuHeaderSize + unit.size;
+                        return true;
+                    };
+                    const bool staged_written = frames == 1 || append(state.staged, state.sequence);
+                    state.staged.size = 0;
+                    if (!staged_written || !append(au, (state.sequence + frames - 1) & 0xfff)) {
                         state.host.release(packet);
                         fatal = true;
                     } else {
-                        std::memcpy(data + kHeadroom + kAuHeaderSize, au.data(), bytes);
                         // Both results transfer ownership. False is the native queue's normal
                         // tx-flush path during suspend, not an encoder/transport failure.
                         bool accepted;
+#if LIBREPODS_RTP_TRIAL
+                        const auto ready_us = real_us();
+                        const bool warm = !state.primer && !clock_pending();
+                        uint16_t candidate = warm ? rtp_overwait_skip(trial.last_ready_us, ready_us) : 0;
+                        if (trial.awaiting_packet && candidate) {
+                            const auto armed_candidate = rtp_armed_gap_candidate(ready_us - trial.last_ready_us);
+                            // Preserve ordinary recovery if the attempted test misses its window.
+                            if (armed_candidate) candidate = armed_candidate;
+                        }
+                        const unsigned policy = trial.awaiting_packet ? trial.arm - 'A' : trial.enabled;
+                        // The receiver counts the next packet's ordinary RTP step as one interval.
+                        const uint16_t requested = policy && candidate ? candidate - (policy == 2) : 0;
+                        if (state.host.catch_up_after_stall)
+                            pixel17_rtp_stamp(packet, requested, state.status.generation, warm);
+#endif
                         {
                             const StageTiming timing(state.status.enqueue_max_us);
-                            accepted = state.enqueue(packet, 1, kFrameSamples * kChannels * state.config.pcm_sample_bytes);
+                            accepted = state.enqueue(packet, frames,
+                                frames * kFrameSamples * kChannels * state.config.pcm_sample_bytes);
                         }
                         ++produced;
+#if LIBREPODS_RTP_TRIAL
+                        if (trial.awaiting_packet) {
+                            if (accepted && warm && trial.last_ready_us && ready_us >= trial.last_ready_us) {
+                                ++trial.fired;
+                                trial.end_us = ready_us;
+                                trial.gap_us = ready_us - trial.last_ready_us;
+                                trial.candidate = candidate;
+                                trial.requested = requested;
+                                trial.arm_policy = policy;
+                                trial.au = state.sequence;
+                                trial.timestamp = state.timestamp;
+                            }
+                            trial.awaiting_packet = false;
+                            trial.arm = 0;
+                        }
+                        trial.last_ready_us = accepted && warm ? ready_us : 0;
+#endif
                         state.status.burst_max = std::max(state.status.burst_max, produced);
-                        // The AU was encoded even if the host discarded it. Never reuse its
+                        // The AUs were encoded even if the host discarded them. Never reuse their
                         // RTP time or sequence when a queued timer races with suspension.
-                        state.timestamp += static_cast<uint32_t>(kFrameSamples);
-                        state.sequence = static_cast<uint16_t>((state.sequence + 1) & 0xfff);
-                        if (catch_up) state.due_us = following_period(state.due_us, period_us());
+                        state.timestamp += static_cast<uint32_t>(frames * kFrameSamples);
+                        state.sequence = static_cast<uint16_t>((state.sequence + frames) & 0xfff);
+                        if (catch_up && !draining) state.due_us = following_period(state.due_us, period_us());
                         if (accepted) {
                             ++state.status.packets;
-                            ++queued; // Include this callback's AUs in the queue12 snapshot.
+                            ++queued; // Include this callback's packets in the queue12 snapshot.
                             if (produced > 1) ++state.status.catch_up_aus;
                             if (state.primer) { --state.primer; ++state.status.primer_aus; }
                             else {
                                 const auto submitted_us = real_us();
                                 commit_clock(submitted_us, queued);
-                                state.last_media_submit_us = submitted_us;
+                                auto& continuity = state.status.continuity;
+                                if (continuity.last_media_us && submitted_us >= continuity.last_media_us) {
+                                    const auto gap = submitted_us - continuity.last_media_us;
+                                    if (gap > continuity.max_gap_us) {
+                                        continuity.max_gap_us = gap;
+                                        continuity.max_gap_end_us = submitted_us;
+                                    }
+                                }
+                                continuity.last_media_us = submitted_us;
                                 accepted_media = true;
                             }
                         } else {
                             opportunity_blocked = true;
                             ++state.status.host_discards;
                             stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::HostDiscard);
-                            if (catch_up) rebase_clock_locked(now_us);
+                            if (catch_up) rebase_clock_locked(now_us, /*preserve_phase=*/priming);
                             break; // A normal suspension may race this timer; do not read another AU.
                         }
+                        if (stop_after_packet) break;
                     }
                 }
             }
@@ -399,8 +623,9 @@ void send_frames(uint64_t now_us) {
                 generation = state.status.generation;
                 break;
             }
-            // Silence primers are paced across real callbacks, never burst to pay old debt.
-            if (catch_up && priming && state.due_us <= now_us) rebase_clock_locked(now_us);
+            // Skip overdue primer slots without moving the next regular callback.
+            if (catch_up && priming && state.due_us <= now_us)
+                rebase_clock_locked(now_us, /*preserve_phase=*/true);
         }
         if(accepted_media && !opportunity_blocked && !failed && state.status.active && !state.filled && queued<12) {
             finish_clock_callback(real_us(), produced, budget);
@@ -414,7 +639,12 @@ void send_frames(uint64_t now_us) {
 void queue_length(size_t count) {
     std::lock_guard<std::mutex> lock(mutex);
     state.queued = count;
-    if (count >= 12) stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::QueueFull);
+    if (count >= 12) {
+#if LIBREPODS_RTP_TRIAL
+        queue_blocked_rtp();
+#endif
+        stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::QueueFull);
+    }
 }
 const EncoderInterface interface = {
     init, cleanup, reset, reset, interval_ms, effective_frame_size, send_frames, queue_length
@@ -445,31 +675,55 @@ EncoderStatus encoder_status() {
     status.primer_remaining = status.active ? state.primer : 0;
     return status;
 }
+#if LIBREPODS_RTP_TRIAL
+bool encoder_rtp_can_adjust(uint32_t generation) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return state.status.active && !state.status.failed && state.status.generation == generation &&
+        state.host.catch_up_after_stall && state.queued < 12 && !state.primer && !clock_pending();
+}
+
+void encoder_rtp_trial_dump(int fd) {
+    RtpTrial snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        snapshot = trial;
+    }
+    dprintf(fd, "  RTP trial: enabled=%d fired=%" PRIu64 " gap_us=%" PRIu64
+        " end_us=%" PRIu64 " candidate=%u requested=%u au=%u timestamp=%u control=%d arm_enabled=%d"
+        " arm_policy=%u nominal_gap_us=%" PRIu64 "\n",
+        snapshot.enabled, snapshot.fired, snapshot.gap_us, snapshot.end_us, snapshot.candidate,
+        snapshot.requested, snapshot.au, snapshot.timestamp, snapshot.available,
+        snapshot.arm_policy != 0, snapshot.arm_policy, kRtpArmedGapUs);
+}
+#endif
 uint64_t encoder_clock_begin(const uint8_t* peer, size_t size, uint64_t generation,
                              uint32_t interval, uint32_t drift_ms) {
     return encoder_clock_begin_checked(peer,size,generation,interval,drift_ms,nullptr);
 }
 uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t generation,
-                                     uint32_t interval,uint32_t drift_ms,EncoderClockAdmission* admission) {
+                                     uint32_t interval,uint32_t drift_ms,EncoderClockAdmission* admission,
+                                     bool pace_drain) {
     std::lock_guard<std::mutex> lock(mutex);
     const auto now_us = real_us();
     refresh_clock(now_us);
     EncoderClockAdmission result;
     result.queued=state.queued;
-    result.media_age_us=now_us>=state.last_media_submit_us ? now_us-state.last_media_submit_us : UINT64_MAX;
+    const auto last_media=state.status.continuity.last_media_us;
+    result.media_age_us=now_us>=last_media ? now_us-last_media : UINT64_MAX;
     result.due_lag_us=now_us>state.due_us ? now_us-state.due_us : 0;
     if(!state.prepared || !state.host.monotonic_us || !state.host.catch_up_after_stall)
         result.reason=EncoderClockRejection::Unavailable;
     else if(!state.status.active || state.status.failed) result.reason=EncoderClockRejection::Inactive;
     else if(state.primer) result.reason=EncoderClockRejection::Priming;
-    else if(clock_pending()) result.reason=EncoderClockRejection::Pending;
+    else if(clock_pending() || state.staged.size) result.reason=EncoderClockRejection::Pending;
     else if(!peer || size != sizeof(state.status.peer) || !generation || generation != state.status.generation ||
         std::memcmp(peer, state.status.peer, size) != 0 ||
         !std::any_of(peer, peer + size, [](uint8_t value) { return value != 0; }) ||
         std::all_of(peer, peer + size, [](uint8_t value) { return value == 0xff; })) result.reason=EncoderClockRejection::Owner;
-    else if((interval!=9 && interval!=11) || drift_ms<1 || drift_ms>500) result.reason=EncoderClockRejection::Parameters;
-    else if(!state.last_media_submit_us || now_us<state.last_media_submit_us ||
-        now_us-state.last_media_submit_us>2*kPeriodUs) result.reason=EncoderClockRejection::MediaAge;
+    else if((interval!=9 && interval!=11) || drift_ms<1 || drift_ms>500 ||
+            (pace_drain && (interval!=11 || !state.host.wait_until_us))) result.reason=EncoderClockRejection::Parameters;
+    else if(!last_media || now_us<last_media || now_us-last_media>2*kPeriodUs)
+        result.reason=EncoderClockRejection::MediaAge;
     else if(!state.due_us) result.reason=EncoderClockRejection::NoDeadline;
     else if(now_us>state.due_us && now_us-state.due_us>2000) result.reason=EncoderClockRejection::DueDebt;
     else if(state.queued>=12) result.reason=EncoderClockRejection::QueueFull;
@@ -477,6 +731,7 @@ uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t ge
     if(admission) *admission=result;
     if(result.reason!=EncoderClockRejection::None) return 0;
     state.clock = {};
+    state.pace_drain = pace_drain;
     state.clock.phase = EncoderClockPhase::Armed;
     state.clock.serial = ++state.clock_serial;
     state.clock.encoder_generation = generation;

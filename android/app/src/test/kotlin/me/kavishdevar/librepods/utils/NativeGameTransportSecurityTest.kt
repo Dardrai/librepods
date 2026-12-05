@@ -103,11 +103,15 @@ class NativeGameTransportSecurityTest {
         assertFalse(rules.validPayload(rules.BEGIN_CLOCK, peer, 7, 0, 8, 64, 0, 9, 22))
         assertFalse(rules.validPayload(rules.BEGIN_CLOCK, peer, 7, 0, 8, 64, 10, 10, 0))
         assertFalse(rules.validPayload(rules.BEGIN_CLOCK, peer, 7, 0, 8, 64, 10, 11, 501))
+        assertTrue(rules.validPayload(rules.BEGIN_PACED_DRAIN, peer, 7, 0, 8, 64, 10, 11, 111))
+        assertFalse(rules.validPayload(rules.BEGIN_PACED_DRAIN, peer, 7, 0, 8, 64, 10, 11, 112))
+        assertFalse(rules.validPayload(rules.BEGIN_PACED_DRAIN, peer, 7, 0, 8, 64, 10, 9, 50))
         assertFalse(rules.validPayload(rules.RESTORE, null, 0, 0, holdSerial = 0))
         assertEquals(0, rules.timeoutRestoreSerial(rules.PREPARE, 0, 0).toInt())
         assertEquals(0, rules.timeoutRestoreSerial(rules.QUERY, 99, 99).toInt())
         assertEquals(10, rules.timeoutRestoreSerial(rules.POLL, 10, 0).toInt())
         assertEquals(11, rules.timeoutRestoreSerial(rules.BEGIN_CLOCK, 0, 11).toInt())
+        assertEquals(11, rules.timeoutRestoreSerial(rules.BEGIN_PACED_DRAIN, 0, 11).toInt())
         // A different controller's unknown operation cannot authorize a broad owner cancellation.
         assertEquals(0, rules.timeoutRestoreSerial(rules.PROBE_FLUSH, 0, 0).toInt())
     }

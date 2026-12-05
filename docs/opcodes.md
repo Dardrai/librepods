@@ -1,33 +1,34 @@
 # AACP opcodes
 
-AACP (Apple Accessory Communication Protocol) uses various opcodes to define different types of actions and commands. Each opcode is a 16-bit integer that specifies the kind of operation being performed. The opcode is sent in little-endian format as part of the AACP packet structure.
+AACP messages on service `0x04` normally start with `04 00 04 00`, followed by
+a little-endian 16-bit opcode and its payload. The [Android opcode enum](../android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/types/Opcodes.kt)
+also names messages for which LibrePods has no implemented feature.
 
-
-| Opcode (Hex) | Destination | Description                                                        |
-| ------------ | ----------- | ------------------------------------------------------------------ |
-| 0x0001       | Accessory   | Unknown                                                            |
-| 0x0004       | Host        | [Battery report](/docs/battery_report.md)                          |
-| 0x0006       | Host        | [Ear detection](/docs/ear-detection_report.md)                     |
-| 0x0009       | Both        | [Control commands](/docs/control_commands.md)                      |
-| 0x000D       | Accessory   | [Audio source req](/docs/audio-source.md)                          |
-| 0x000E       | Host        | [Audio source resp](/docs/audio-source.md)                         |
-| 0x000F       | Accessory   | [Notification register](/docs/notification-register.md)            |
-| 0x0010       | Accessory   | [Smart routing relay](/docs/smart-routing-relay.md#send)           |
-| 0x0011       | Host        | [Smart routing response](/docs/smart-routing-relay.md#receive)     |
-| 0x0014       | Accessory   | Send connected device MAC                                          |
-| 0x0017       | Both        | Multiple things - undocumented                                     |
-| 0x0019       | Host        | [Stem press](/docs/stem-press.md)                                  |
-| 0x001A       | Accessory   | [Rename device](../android/PROTOCOL.md#device-name)                 |
-| 0x001B       | Accessory   | [Timestamp](/docs/timestamp.md)                                    |
-| 0x001D       | Host        | [Device Information](/docs/device-info.md)                         |
-| 0x0022       | Accessory   | Unknown                                                            |
-| 0x0029       | Accessory   | [Host capabilities](/docs/host-capabilities.md#another-opcode) (?) |
-| 0x002B       | Host        | Paired devices (?)                                                 |
-| 0x002D       | Accessory   | [List of connected dev. req](/docs/connected-devices.md#send)      |
-| 0x002E       | Host        | [List of connected devices](/docs/connected-devices.md#receive)    |
-| 0x0030       | Accessory   | [BLE keys req](/docs/ble-keys.md)                                  |
-| 0x0031       | Host        | [BLE keys response](/docs/ble-keys.md)                             |
-| 0x004B       | Host        | [Conversation awareness](/docs/conversational-awareness.md)        |
-| 0x004D       | Accessory   | [Host capabilities](/docs/host-capabilities.md)                    |
-| 0x004F       | Both        | Information req/res (doesn't work, even with apple's DID)          |
-| 0x0053       | Both        | [EQ data](/docs/eq.md)                                             |
+| Opcode | Message | Reference |
+| --- | --- | --- |
+| `0x0001`, `0x0002` | Capabilities request and report | [Connection state and parsing](../android/PROTOCOL.md#connection-state-and-parsing) |
+| `0x0003`, `0x0004` | Battery request and report | [Captured battery format](AAP%20Definitions.md#battery) |
+| `0x0005`, `0x0006` | Ear-detection request and report | [Captured ear-detection format](AAP%20Definitions.md#ear-detection) |
+| `0x0007`, `0x0008` | Primary-bud role request and report | [Primary bud and handover](../android/PROTOCOL.md#primary-bud-and-coordinated-handover) |
+| `0x0009` | Control command | [Command identifiers and payloads](control_commands.md) |
+| `0x000D`, `0x000E` | Audio-source request and report | [Source report validation](../android/PROTOCOL.md#connection-state-and-parsing) |
+| `0x000F` | Request notifications | [Captured subscription packets](AAP%20Definitions.md#requesting-notifications) |
+| `0x0010`, `0x0011` | Smart-routing relay and response | [Relay validation](../android/PROTOCOL.md#connection-state-and-parsing) |
+| `0x0014` | Connection-priority list | Android opcode enum |
+| `0x0017` | RTBuddy messages | [Sensor framing and report formats](../android/SENSOR-PROTOCOL.md) |
+| `0x0019` | Stem press | [Press and Hold](../android/PROTOCOL.md#press-and-hold) |
+| `0x001A` | Rename device | [Device name](../android/PROTOCOL.md#device-name) |
+| `0x001B` | Host timestamp | [Host clock and sensors](../android/PROTOCOL.md#host-clock-and-sensors) |
+| `0x001D` | Accessory information | [Device information](device-info.md) |
+| `0x0022`, `0x0023` | Case information request and report | Android opcode enum |
+| `0x0024` | Host device information | [Host identity experiments](../android/PROTOCOL.md#host-identity-experiments) |
+| `0x0029` | Set country code | [Android ATT access](../android/PROTOCOL.md#android-att-access) |
+| `0x002B` | Stream-state information | Android opcode enum |
+| `0x002D`, `0x002E` | Connected-host list request and report | [Host-list validation](../android/PROTOCOL.md#connection-state-and-parsing) |
+| `0x0030`, `0x0031` | Proximity key request and response | [Android parser](../android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/packet/MagicKeysResponsePacket.kt) |
+| `0x004B` | Conversation Awareness state | [Conversation Awareness](../android/PROTOCOL.md#conversation-awareness) |
+| `0x004D` | Source feature capabilities | [Host identity experiments](../android/PROTOCOL.md#host-identity-experiments) |
+| `0x004F` | UARP data | Android opcode enum |
+| `0x0053` | Headphone Accommodations | [Preset and readback behavior](../android/PROTOCOL.md#headphone-accommodations) |
+| `0x0058` | Microphone stream | [Call audio and microphone routing](../android/HQ-COMMUNICATION.md) |
+| `0x0063` | Custom EQ | Android opcode enum |

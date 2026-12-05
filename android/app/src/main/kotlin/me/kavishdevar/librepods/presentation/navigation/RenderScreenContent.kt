@@ -12,7 +12,7 @@ import androidx.navigation3.runtime.NavBackStack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.BuildConfig
+import me.kavishdevar.librepods.audio.nativeSpatialVersion
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
@@ -237,7 +237,7 @@ fun RenderScreenContent(
         }
 
         is Screen.SpatialCalibration -> {
-            if (!BuildConfig.DEBUG) {
+            if (!nativeSpatialVersion) {
                 LaunchedEffect(Unit) {
                     backStack.remove(screen)
                     if (backStack.isEmpty()) navigate(Screen.DeviceList)

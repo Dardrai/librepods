@@ -70,6 +70,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -290,7 +291,6 @@ class LibrePodsService: Service() {
     private val bleScan: BleScanController = BleScanController(this, bleHandler, { destroying }, { bleCaptureBlocked },
         { appDataRepository.settings.value.bleScanMode }, ::stopSelf, ::handleScanResult)
     private val nearbyVisits = NearbyAirPods.Visits()
-    private val nearbyInvitationProximity = NearbyAirPods.InvitationProximity()
     private var pairingModel: Int? = null
     private var nearbyPairing: NearbyPairingController? = null
     @Volatile private var bleCaptureBlocked = false
@@ -684,9 +684,7 @@ class LibrePodsService: Service() {
             null
         }
         bluetoothVolumeSync.selectRoute(route?.address)
-        devices.value.values.filterIsInstance<AppleDevice>()
-            .filterNot { it.macAddress.value.equals(route?.address, ignoreCase = true) }
-            .forEach { companionBridge.forgetVolumeSync(it) }
+        companionBridge.selectVolumeSyncRoute(route?.address)
         return route
     }
 
@@ -790,6 +788,23 @@ class LibrePodsService: Service() {
         }
         audioDevices[address] = device
         audioControllers[address] = controller
+        val game = if (Build.VERSION.SDK_INT == 37)
+            me.kavishdevar.librepods.utils.NativeGameModeController(device, serviceScope,
+                restartPlayback = { current, awaitSuspend ->
+                    fun directRoute() = current() && companionHolds.ready && !companionHolds.isHeld(address) &&
+                        !dongleControls.inhibitsAutomaticNative()
+                    if (!directRoute()) false else {
+                        companionBridge.connect()
+                        val connected = withTimeoutOrNull(1500) { companionBridge.state.first { it.connected } }
+                        connected != null && companionBridge.restartOwnedMedia(address.value, ::directRoute, awaitSuspend)
+                    }
+                }) {
+                destroying || audioDevices[address] !== device || callBlocksSettingsRefresh() ||
+                    microphoneOwners.isNotEmpty() || settingsRefresher.anyActive() || bleCaptureBlocked ||
+                    handoffHost.operationActive(address) || device.settingsOperationPending ||
+                    device.state.value.hearingModes.pending != null || device.state.value.accommodationsRequest.pending
+            }.also { gameControllers[address] = it }
+        else null
         if (nativeSpatialVersion) {
             headTrackingControllers[address] = me.kavishdevar.librepods.audio.NativeHeadTrackingController(
                 device, serviceScope,
@@ -802,16 +817,9 @@ class LibrePodsService: Service() {
                 deviceCurrent = {
                     !destroying && audioDevices[address] === device &&
                         audioDevices.values.count { it.connectionState.value == ConnectionState.CONNECTED } == 1
-                })
+                },
+                gameMode = game?.state)
         }
-        val game = if (Build.VERSION.SDK_INT == 37)
-            me.kavishdevar.librepods.utils.NativeGameModeController(device, serviceScope) {
-                destroying || audioDevices[address] !== device || callBlocksSettingsRefresh() ||
-                    microphoneOwners.isNotEmpty() || settingsRefresher.anyActive() || bleCaptureBlocked ||
-                    handoffHost.operationActive(address) || device.settingsOperationPending ||
-                    device.state.value.hearingModes.pending != null || device.state.value.accommodationsRequest.pending
-            }.also { gameControllers[address] = it }
-        else null
         lateinit var communication: me.kavishdevar.librepods.audio.CommunicationAudioController
         communication = me.kavishdevar.librepods.audio.CommunicationAudioController(this, device, controller,
             deviceCurrent = { !destroying && audioDevices[address] === device && audioControllers[address] === controller },
@@ -836,8 +844,8 @@ class LibrePodsService: Service() {
         }
         audioJobs[address] = serviceScope.launch {
             if (game != null) launch {
-                device.settings.map { it.nativeGameModeEnabled }.distinctUntilChanged()
-                    .collect { game.setDesiredOn(it) }
+                device.settings.map { it.nativeGameModeEnabled to it.nativeGameReceiverTargetMs }.distinctUntilChanged()
+                    .collect { (enabled, targetMs) -> game.setDesiredOn(enabled, targetMs) }
             }
             launch(Dispatchers.IO) {
                 for (suspended in suspensions) device.setSensorsSuspended(suspended)
@@ -1109,7 +1117,6 @@ class LibrePodsService: Service() {
                             bleScan.stopActive()
                             nearbyPairing?.cancelPending()
                             nearbyVisits.clear()
-                            nearbyInvitationProximity.clear()
                             batteryTracker.clearProximity()
                             nearbyDeferral.clear()
                             connectionHaptics.clear()
@@ -1230,10 +1237,8 @@ class LibrePodsService: Service() {
                 "encryptedBatteryKey=${owned?.state?.value?.magicKeys?.containsKey(MagicKeyType.ENC_KEY) == true}")
         }
         lidEvent?.let { event ->
-            if (owned != null || nearbyInvitationProximity.observe(event, address, result.rssi, observed / 1_000_000)) {
-                nearbyVisits.observe(event, observed / 1_000_000, owned != null, protectedModel = pairingModel)?.let {
-                    nearbyPairing?.onNearbyDevice(it, observed)
-                }
+            nearbyVisits.observeScan(address, event, result.rssi, observed / 1_000_000, owned != null, pairingModel)?.let {
+                nearbyPairing?.onNearbyDevice(it, observed)
             }
         }
         val device = owned ?: return
@@ -1273,7 +1278,6 @@ class LibrePodsService: Service() {
             return
         }
         bleScan.stop()
-        nearbyInvitationProximity.clear()
         nearbyVisits.clear().forEach { nearbyPairing?.onNearbyDevice(it) }
     }
     private suspend fun createDevice(bluetoothDevice: BluetoothDevice): Device<*, *, *>? {

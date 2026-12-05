@@ -100,7 +100,7 @@ object NearbyAirPods {
         private val candidates = mutableMapOf<Int, Candidate>()
         private val observations = mutableMapOf<Int, Long>()
 
-        fun observe(event: Event, address: String, rssi: Int, now: Long): Boolean {
+        fun observe(event: Event, address: String, rssi: Int, now: Long, ownsOpenVisit: Boolean = false): Boolean {
             if (event.modelId !in modelNames || address.isBlank() || now < 0 ||
                 observations[event.modelId]?.let { now <= it } == true) return false
             observations[event.modelId] = now
@@ -110,9 +110,9 @@ object NearbyAirPods {
                 candidate = null
             }
             if (!event.lidOpen) {
-                if (candidate?.address != address) return false
+                if (candidate?.address != address) return ownsOpenVisit
                 candidates.remove(event.modelId)
-                return candidate.admitted
+                return candidate.admitted || ownsOpenVisit
             }
             if (candidate?.admitted == true && candidate.address != address) return false
             // Android's valid RSSI range is -127..126; 127 means unavailable.
@@ -142,13 +142,33 @@ object NearbyAirPods {
     }
 
     class Visits {
-        // shortcut: public reports coalesce same-model pairs; split visits when authenticated identity is available.
-        private data class Visit(var at: Long, var open: Boolean, var offered: Boolean, var offeredAt: Long = at)
+        private data class Visit(val advertiser: String, var at: Long, var open: Boolean = false,
+            var offered: Boolean = false, var offeredAt: Long = at) {
+            fun admits(advertiser: String, lidOpen: Boolean, now: Long): Boolean {
+                if (now <= at) return false
+                return this.advertiser == advertiser || (!open && lidOpen)
+            }
+        }
         private val visits = mutableMapOf<Int, Visit>()
+        private val proximity = InvitationProximity()
 
-        fun observe(event: Event, now: Long, alreadyPaired: Boolean, protectedModel: Int? = null): Event? {
-            val visit = visits.getOrPut(event.modelId) { Visit(now, false, false) }
-            if (now < visit.at) return null
+        fun observeScan(advertiser: String, event: Event, rssi: Int, now: Long, alreadyPaired: Boolean,
+            protectedModel: Int? = null): Event? {
+            val previous = visits[event.modelId]
+            // A delayed advertisement must not renew proximity after the visit expired.
+            if (previous != null && now <= previous.at) return null
+            val ownsOpenVisit = previous?.open == true && previous.advertiser == advertiser
+            if (!alreadyPaired && !proximity.observe(event, advertiser, rssi, now, ownsOpenVisit)) return null
+            return observe(advertiser, event, now, alreadyPaired, protectedModel)
+        }
+
+        internal fun observe(advertiser: String, event: Event, now: Long, alreadyPaired: Boolean, protectedModel: Int? = null): Event? {
+            val previous = visits[event.modelId]
+            // Only the advertiser that opened the card may refresh or dismiss it.
+            if (previous?.admits(advertiser, event.lidOpen, now) == false) return null
+            val visit = if (previous?.advertiser == advertiser) previous else {
+                Visit(advertiser, now).also { visits[event.modelId] = it }
+            }
             if (now - visit.at >= ABSENCE_MS) visit.offered = false
             visit.at = now
             if (!event.lidOpen) {
@@ -157,11 +177,11 @@ object NearbyAirPods {
                 visit.offered = false
                 return event.takeIf { wasOpen }
             }
-            if (alreadyPaired && event.modelId != protectedModel) {
-                val wasOpen = visit.open
-                visit.open = false
+            if (alreadyPaired) {
                 visit.offered = true
-                return event.copy(lidOpen = false).takeIf { wasOpen }
+                if (!visit.open || event.modelId == protectedModel) return null
+                visit.open = false
+                return event.copy(lidOpen = false)
             }
             visit.open = true
             if (visit.offered) return null
@@ -176,6 +196,7 @@ object NearbyAirPods {
 
         fun expire(now: Long, protectedModel: Int? = null): List<Event> = visits.mapNotNull { (model, visit) ->
             if (model != protectedModel && visit.open && now - visit.at >= ABSENCE_MS) {
+                visit.at = now
                 visit.open = false
                 visit.offered = false
                 Event(model, false)
@@ -185,6 +206,7 @@ object NearbyAirPods {
         fun clear(): List<Event> {
             val closed = visits.filterValues { it.open }.keys.map { Event(it, false) }
             visits.clear()
+            proximity.clear()
             return closed
         }
     }

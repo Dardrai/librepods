@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -35,54 +36,136 @@ import java.util.concurrent.atomic.AtomicLong
 class NativeGameModeController(
     private val device: AppleDevice,
     parentScope: CoroutineScope,
+    private val restartPlayback: suspend (() -> Boolean, suspend () -> Unit) -> Boolean = { _, _ -> false },
     private val hostBlocked: () -> Boolean,
 ) : AutoCloseable {
     enum class Issue { NONE, UNSUPPORTED, WAITING_FOR_AUDIO, WAITING_FOR_TIMING, BUSY, REQUEST_FAILED,
         REPORT_UNCONFIRMED, CLOCK_UNCONFIRMED, RESTORE_UNCONFIRMED, OWNER_LOST }
+    enum class AudioRecoveryResult { RESTARTED, NOT_AVAILABLE, UNCONFIRMED }
     data class State(val desiredOn: Boolean = false, val available: Boolean = false,
         val active: Boolean = false, val restoring: Boolean = false,
         val remoteRestorePending: Boolean = false, val issue: Issue = Issue.NONE,
-        val hostSupported: Boolean = false)
+        val hostSupported: Boolean = false, val receiverTargetMs: Int = 0, val receiverReportTenths: Int = 0,
+        val receiverReportSerial: Long = 0, val receiverReportAtMs: Long = 0)
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
-    private val desired = MutableStateFlow(false)
+    private data class Request(val enabled: Boolean = false, val targetMs: Int = BuildConfig.GAME_RECEIVER_TARGET_MS)
+
+    private val request = MutableStateFlow(Request())
     private val closed = AtomicBoolean()
     private val microphoneBlocked = AtomicBoolean()
     private val cancellationEpoch = AtomicLong()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val engineMutex = Mutex()
     private val effectMutex = Mutex()
+    private val recoveryMutex = Mutex()
     private val wakeup = Channel<Unit>(Channel.CONFLATED)
+    private val restoreStore by lazy { NativeGameRestoreStore(device.context.applicationContext) }
     private val ports = AndroidPorts()
     private val keepFlushBaseline = BuildConfig.PRIVATE_GAME_KEEP_FLUSH_BASELINE
-    private val engine = NativeGameModeEngine(ports, keepFlushBaseline)
+    private val engine = NativeGameModeEngine(ports, keepFlushBaseline, BuildConfig.GAME_RECEIVER_TARGET_MS)
     private val runner = scope.launch {
         while (isActive) {
             try {
                 val next = engineMutex.withLock {
-                    val hasWork = desired.value || engine.holdSerial > 0 || engine.remoteRestorePending
-                    engine.tick(desired.value, eligible(), hasWork && blocked(), captureControl())
+                    val wanted = request.value
+                    val eligible = eligible()
+                    val checkHost = eligible || wanted.enabled || engine.holdSerial > 0 || engine.remoteRestorePending
+                    engine.tick(wanted.enabled, eligible, checkHost && blocked(), captureControl(), wanted.targetMs)
                 }
-                mutableState.value = next.copy(desiredOn = desired.value,
-                    active = next.active && desired.value && !blocked() && !closed.get())
+                mutableState.update {
+                    val wanted = request.value
+                    next.copy(desiredOn = wanted.enabled, active = next.active && wanted.enabled &&
+                        next.receiverTargetMs == wanted.targetMs && !blocked() && !closed.get())
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 mutableState.update { it.copy(active = false, issue = Issue.REQUEST_FAILED,
                     remoteRestorePending = engine.remoteRestorePending) }
             }
-            val interval = if (desired.value || engine.holdSerial > 0 || engine.remoteRestorePending) 100L else 1000L
+            val interval = if (request.value.enabled || engine.holdSerial > 0 || engine.remoteRestorePending) 100L else 1000L
             if (withTimeoutOrNull(interval) { wakeup.receiveCatching().isClosed } == true) break
         }
     }
     private val parentCompletion = parentScope.coroutineContext[Job]?.invokeOnCompletion { close() }
 
-    fun setDesiredOn(enabled: Boolean) {
+    fun setDesiredOn(enabled: Boolean, targetMs: Int? = null) {
         if (closed.get()) return
-        desired.value = enabled
-        if (!enabled) cancellationEpoch.incrementAndGet()
-        mutableState.update { it.copy(desiredOn = enabled, active = it.active && enabled) }
+        val target = NativeGameModePolicy.configuredTargetMs(targetMs)
+        if (!enabled || request.value.targetMs != target) cancellationEpoch.incrementAndGet()
+        request.value = Request(enabled, target)
+        mutableState.update { it.copy(desiredOn = enabled, active = it.active && enabled && it.receiverTargetMs == target) }
         wakeup.trySend(Unit)
+    }
+
+    /** A user-requested restart uses normal media controls and leaves Game Mode selection alone. */
+    suspend fun recoverAudio(): AudioRecoveryResult = scope.async { recoverOwnedAudio() }.await()
+
+    private suspend fun recoverOwnedAudio(): AudioRecoveryResult {
+        if (!recoveryMutex.tryLock()) return AudioRecoveryResult.NOT_AVAILABLE
+        return try {
+            recoverCurrentAudio()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AudioRecoveryResult.UNCONFIRMED
+        } finally {
+            recoveryMutex.unlock()
+        }
+    }
+
+    private fun controlRouteReady() = !closed.get() && !blocked() && eligible()
+
+    private suspend fun recoverCurrentAudio(): AudioRecoveryResult {
+        val game = state.value
+        val restoreInProgress = game.restoring || (game.remoteRestorePending && !game.active)
+        if (!controlRouteReady() || restoreInProgress) return AudioRecoveryResult.NOT_AVAILABLE
+        val owner = captureControl() ?: return AudioRecoveryResult.NOT_AVAILABLE
+        val peer = owner.peer.map(Int::toByte).toByteArray()
+        val client = NativeGameTransportClient.get(device.context)
+        val routeLost = AtomicBoolean()
+        fun current() = !routeLost.get() && controlRouteReady() && ports.owns(owner)
+        val preflight = SystemClock.elapsedRealtime()
+        val before = waitForHost(client, 1200, ::current) { sample ->
+            sample.observedMs >= preflight && sample.canRestartAudio(peer)
+        } ?: return AudioRecoveryResult.NOT_AVAILABLE
+        return restartVerifiedAudio(client, before, routeLost, ::current)
+    }
+
+    private fun NativeGameSnapshot.canRestartAudio(peer: ByteArray) =
+        supported && !busy && !nativeSco && sameHost(peer) && encoderReady && streaming && startedMs > 0
+
+    private suspend fun waitForHost(client: NativeGameTransportClient, timeout: Long, current: () -> Boolean,
+        accept: (NativeGameSnapshot) -> Boolean): NativeGameSnapshot? = withTimeoutOrNull(timeout) {
+        var match: NativeGameSnapshot? = null
+        while (current() && match == null) {
+            val reply = client.query()
+            val sample = if (reply.successful) NativeGameSnapshot.parse(reply.values) else null
+            if (sample != null && accept(sample)) match = sample else delay(50)
+        }
+        match
+    }
+
+    private suspend fun restartVerifiedAudio(client: NativeGameTransportClient, before: NativeGameSnapshot,
+        routeLost: AtomicBoolean, current: () -> Boolean): AudioRecoveryResult {
+        fun observeCycle(sample: NativeGameSnapshot): Boolean {
+            if (sample.observedMs < before.observedMs) return false
+            if (sample.nativeSco || !sample.sameMediaChannel(before)) routeLost.set(true)
+            return !routeLost.get()
+        }
+        var stopped = false
+        val resumed = restartPlayback(current) {
+            // Allow Android's A2DP standby delay before resuming the exact player.
+            stopped = waitForHost(client, 5000, current) { sample ->
+                observeCycle(sample) && !sample.streaming && sample.startedMs == 0L
+            } != null
+        }
+        if (!resumed || !stopped) return AudioRecoveryResult.UNCONFIRMED
+        val started = waitForHost(client, 2500, current) { sample ->
+            observeCycle(sample) && sample.isFreshStartAfter(before)
+        }
+        return if (started != null) AudioRecoveryResult.RESTARTED else AudioRecoveryResult.UNCONFIRMED
     }
 
     /** Only local clock normalization gates microphone admission; remote readback never delays calls. */
@@ -90,15 +173,15 @@ class NativeGameModeController(
         microphoneBlocked.set(true)
         cancellationEpoch.incrementAndGet()
         mutableState.update { it.copy(active = false) }
-        val serial = engine.holdSerial
-        if (serial == 0L || !engine.nativeObligation) return true
+        val hold = engine.hold ?: return true
+        if (!engine.nativeObligation) return true
         val normal = try {
             withTimeoutOrNull(500) {
                 effectMutex.withLock {
-                    var snapshot = ports.cancelClockUnchecked(serial)
+                    var snapshot = ports.cancelClockUnchecked(hold)
                     while (snapshot != null && (snapshot.clockPending || snapshot.clockInterval != 10)) {
                         delay(20)
-                        snapshot = ports.pollUnchecked(serial)
+                        snapshot = ports.pollUnchecked(hold)
                     }
                     snapshot != null && !snapshot.clockPending && snapshot.clockInterval == 10
                 }
@@ -122,7 +205,7 @@ class NativeGameModeController(
                 while (!quiet) {
                     quiet = engineMutex.withLock {
                         val next = engine.tick(false, eligible(), true, captureControl())
-                        mutableState.value = next.copy(desiredOn = desired.value, active = false)
+                        mutableState.value = next.copy(desiredOn = request.value.enabled, active = false)
                         engine.holdSerial == 0L && !engine.remoteRestorePending
                     }
                     if (!quiet) delay(20)
@@ -134,7 +217,7 @@ class NativeGameModeController(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        desired.value = false
+        request.update { it.copy(enabled = false) }
         microphoneBlocked.set(true)
         cancellationEpoch.incrementAndGet()
         mutableState.update { it.copy(desiredOn = false, active = false,
@@ -186,14 +269,30 @@ class NativeGameModeController(
         }
         private fun bytes(owner: GameControlOwner) = owner.peer.map(Int::toByte).toByteArray()
         private fun decode(reply: NativeGameTransportClient.Reply): GameNativeReceipt? =
-            if (!reply.successful) null else NativeGameSnapshot.parse(reply.values)?.receipt()
-        override suspend fun snapshot(heartbeatSerial: Long): GameNativeReceipt? {
-            val first = decode(client().query()) ?: return null
-            return if (heartbeatSerial > 0) decode(client().poll(heartbeatSerial)) ?: first else first
+            if (!reply.successful) null else NativeGameSnapshot.parse(reply.values)?.receipt(reply.server)
+        override suspend fun receiverRestoreRecord(peer: List<Int>) = withContext(Dispatchers.IO) {
+            runCatching { restoreStore.load(peer) }.getOrNull()
+        }
+        override suspend fun rememberReceiverWrite(record: NativeGameRestoreRecord) = withContext(Dispatchers.IO) {
+            runCatching { restoreStore.remember(record) }.getOrDefault(false)
+        }
+        override suspend fun forgetReceiverWrite(record: NativeGameRestoreRecord) {
+            withContext(Dispatchers.IO) { runCatching { restoreStore.forget(record) } }
+        }
+        override suspend fun snapshot(heartbeat: GameNativeHold?): GameNativeReceipt? {
+            val transport = client()
+            if (heartbeat != null)
+                decode(transport.heartbeat(heartbeat.serial, heartbeat.server))?.let { return it }
+            return decode(transport.query())
         }
         override suspend fun prepare(owner: GameControlOwner, route: GameNativeReceipt) = effectMutex.withLock {
-            if (closed.get() || !desired.value || blocked() || !eligible() || !owns(owner)) null
-            else decode(client().prepare(bytes(owner), route.host.mediaGeneration, route.encoderGeneration, route.acl))
+            val clear = withContext(Dispatchers.IO) {
+                runCatching { restoreStore.load(owner.peer) == null }.getOrDefault(false)
+            }
+            if (!clear || !request.value.enabled) return@withLock null
+            if (!controlRouteReady() || !owns(owner)) null
+            else decode(client().prepare(bytes(owner), route.host.mediaGeneration, route.encoderGeneration,
+                route.acl, route.server))
         }
         override suspend fun target(owner: GameControlOwner, route: GameNativeReceipt,
             serial: Long, targetMs: Int): GameTargetWrite = effectMutex.withLock {
@@ -202,7 +301,9 @@ class NativeGameModeController(
                     Log.d("LibrePodsGameMode", "target=$targetMs rejected=$reason attempted=false")
                 return GameTargetWrite(false, nowMs(), mayHaveReachedRemote = false)
             }
-            if (targetMs !in setOf(60, 150)) return@withLock rejected("invalid-target")
+            val gameTargetMs = request.value.targetMs
+            if (targetMs != gameTargetMs && targetMs != NativeGameModePolicy.RESTORE_TARGET_MS)
+                return@withLock rejected("invalid-target")
             if (!owns(owner)) return@withLock rejected("owner-changed")
             val epoch = cancellationEpoch.get()
             val preflightStart = nowMs()
@@ -211,12 +312,13 @@ class NativeGameModeController(
             while (proof == null && attempts++ < 4) {
                 client().query() // Request a current native-main observation, not a cached route.
                 delay(20)
-                val sample = decode(client().poll(serial))
+                val sample = decode(client().poll(serial, route.server))
                 if (sample != null && sample.observedMs >= preflightStart) proof = sample
             }
             val current = proof ?: return@withLock rejected("no-current-native-proof")
             val checkedAt = nowMs()
-            if (!NativeGameTargetGuard.preflight(owner, route, serial, current, targetMs, checkedAt, keepFlushBaseline)) {
+            if (!NativeGameTargetGuard.preflight(owner, route, serial, current, targetMs, checkedAt,
+                    keepFlushBaseline, gameTargetMs)) {
                 if (BuildConfig.DEBUG && Log.isLoggable("LibrePodsGameMode", Log.DEBUG)) {
                     val sameRequest = serial > 0 && current.serial == serial && current.requestPeer == owner.peer &&
                         current.requestMedia == route.host.mediaGeneration && current.requestEncoder == route.encoderGeneration &&
@@ -231,11 +333,54 @@ class NativeGameModeController(
                         "streaming=${current.host.streaming} encoderReady=${current.host.encoderReady} " +
                         "scoOrMicrophone=${current.host.scoOrMicrophone} " +
                         "clockAvailable=${current.host.clockReady} leaseRemainingMs=${current.leaseDeadlineMs - checkedAt} " +
-                        "desired=${desired.value} blocked=${blocked()}")
+                        "desired=${request.value.enabled} blocked=${blocked()}")
                 }
                 return@withLock rejected("native-preflight")
             }
             val provenAt = current.observedMs
+            val write = writeReceiverTarget(owner, targetMs) {
+                // A cross-process route proof cannot make this app-owned socket write atomic.
+                val wanted = request.value
+                NativeGameTargetGuard.finalWrite(owns(owner) && client().ownsServer(route.server), targetMs, nowMs(), provenAt,
+                    epoch, cancellationEpoch.get(), !closed.get() && wanted.enabled && !blocked() && eligible(),
+                    current.leaseDeadlineMs, wanted.targetMs)
+            }
+            if (!write.sent && BuildConfig.DEBUG && Log.isLoggable("LibrePodsGameMode", Log.DEBUG)) {
+                val reason = if (write.mayHaveReachedRemote) "transport-or-publication" else "final-write-fence"
+                Log.d("LibrePodsGameMode", "target=$targetMs rejected=$reason attempted=${write.mayHaveReachedRemote}")
+            }
+            write
+        }
+
+        override suspend fun restoreReplacedReceiver(owner: GameControlOwner,
+            record: NativeGameRestoreRecord, route: GameNativeReceipt): GameTargetWrite = effectMutex.withLock {
+            val saved = receiverRestoreRecord(owner.peer)
+            fun stillOwned() = owner.peer == record.peer && controlRouteReady() && owns(owner)
+            if (saved != record || !stillOwned())
+                return@withLock GameTargetWrite(false, nowMs(), mayHaveReachedRemote = false)
+            val epoch = cancellationEpoch.get()
+            val started = nowMs()
+            // QUERY proves the current route without renewing an old native lease.
+            repeat(4) {
+                val value = decode(client().query())
+                val verifiedAt = nowMs()
+                val fresh = value != null && value.observedMs >= started && verifiedAt - value.observedMs in 0..100
+                if (value != null && fresh && matchesRestoreRoute(route, record, value)) {
+                    return@withLock writeReceiverTarget(owner, NativeGameModePolicy.RESTORE_TARGET_MS) {
+                        stillOwned() && client().ownsServer(value.server) && epoch == cancellationEpoch.get() &&
+                            nowMs() - value.observedMs in 0..100
+                    }
+                }
+                delay(20)
+            }
+            GameTargetWrite(false, nowMs(), mayHaveReachedRemote = false)
+        }
+
+        private fun matchesRestoreRoute(route: GameNativeReceipt, record: NativeGameRestoreRecord,
+            value: GameNativeReceipt): Boolean = route.sameReceiverRoute(value) && record.canRestoreReceiver(value)
+
+        private suspend fun writeReceiverTarget(owner: GameControlOwner, targetMs: Int,
+            isValid: () -> Boolean): GameTargetWrite {
             var boundaryNs = SystemClock.elapsedRealtimeNanos()
             var attempted = false
             val sent = withContext(Dispatchers.IO) {
@@ -245,31 +390,27 @@ class NativeGameModeController(
                         boundaryNs = SystemClock.elapsedRealtimeNanos()
                         attempted = true
                     },
-                    isValid = {
-                        // A cross-process route proof cannot make this app-owned socket write atomic.
-                        NativeGameTargetGuard.finalWrite(owns(owner), targetMs, nowMs(), provenAt,
-                            epoch, cancellationEpoch.get(), !closed.get() && desired.value && !blocked() && eligible(),
-                            current.leaseDeadlineMs)
-                    })
+                    isValid = isValid)
             }
-            if (!sent && BuildConfig.DEBUG && Log.isLoggable("LibrePodsGameMode", Log.DEBUG)) Log.d("LibrePodsGameMode",
-                "target=$targetMs rejected=${if (attempted) "transport-or-publication" else "final-write-fence"} attempted=$attempted")
-            GameTargetWrite(sent, boundaryNs / 1_000_000, boundaryNs, attempted)
+            return GameTargetWrite(sent, boundaryNs / 1_000_000, boundaryNs, attempted)
         }
         override suspend fun beginClock(serial: Long, owner: GameControlOwner, route: GameNativeReceipt,
             clock: NativeGameModePolicy.Clock, restoring: Boolean) = effectMutex.withLock {
-            if (closed.get() || blocked() || (!restoring && !desired.value) || !owns(owner)) null
+            if (closed.get() || blocked()) return@withLock null
+            if ((!restoring && !request.value.enabled) || !owns(owner)) null
             else decode(client().beginClock(serial, bytes(owner), route.host.mediaGeneration,
-                route.encoderGeneration, route.acl, clock.intervalTenths, clock.driftMs))
+                route.encoderGeneration, route.acl, clock.intervalTenths, clock.driftMs, route.server))
         }
-        suspend fun cancelClockUnchecked(serial: Long) = decode(client().cancelClock(serial))
-        suspend fun pollUnchecked(serial: Long) = decode(client().poll(serial))
-        override suspend fun cancelClock(serial: Long) = effectMutex.withLock { cancelClockUnchecked(serial) }
-        override suspend fun restore(serial: Long) = effectMutex.withLock { decode(client().restore(serial)) }
+        suspend fun cancelClockUnchecked(hold: GameNativeHold) =
+            decode(client().cancelClock(hold.serial, hold.server))
+        suspend fun pollUnchecked(hold: GameNativeHold) = decode(client().poll(hold.serial, hold.server))
+        override suspend fun cancelClock(hold: GameNativeHold) = effectMutex.withLock { cancelClockUnchecked(hold) }
+        override suspend fun restore(hold: GameNativeHold) =
+            effectMutex.withLock { decode(client().restore(hold.serial, hold.server)) }
     }
 }
 
-private fun NativeGameSnapshot.receipt(): GameNativeReceipt {
+private fun NativeGameSnapshot.receipt(server: String?): GameNativeReceipt {
     val address = peer.map { it.toInt() and 255 }
     return GameNativeReceipt(host = NativeGameModePolicy.Host(address, mediaGeneration, startedMs,
         delaySerial, delayReceivedMs, delayTenths, hostFlags and 8 != 0, hostFlags and 4 != 0,
@@ -282,5 +423,7 @@ private fun NativeGameSnapshot.receipt(): GameNativeReceipt {
         clockRequest = clockRequestSerial, clockPending = clockPending, clockPhase = clockPhase,
         clockSerial = clockSerial, clockEncoder = clockEncoderGeneration,
         clockPeer = clockPeer.map { it.toInt() and 255 }, clockInterval = clockInterval,
-        observedMs = observedMs, leaseDeadlineMs = leaseDeadlineMs, noControllerMutation = noControllerMutation)
+        observedMs = observedMs, leaseDeadlineMs = leaseDeadlineMs, noControllerMutation = noControllerMutation,
+        server = server, lease = leaseOwner, operation = operation, routeValid = routeValid,
+        mediaCid = mediaCid, startedNs = startedNs, clockSettled = clockSettled)
 }

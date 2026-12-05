@@ -6,7 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeGameModeEngineTest {
-    private class Fixture(private val keepFlushBaseline: Boolean = false) : NativeGameModePorts {
+    private class Fixture(private val keepFlushBaseline: Boolean = false,
+        private val gameTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS) : NativeGameModePorts {
         val peer = listOf(1, 2, 3, 4, 5, 6)
         var control = GameControlOwner(peer, 4, Any())
         var now = 1000L
@@ -22,14 +23,18 @@ class NativeGameModeEngineTest {
         var snapshotAvailable = true
         var originalBaseline = 320
         var refusePrepare = false
+        var refuseRestoreClock = false
         var failPrepareBeforeController = false
-        val engine = NativeGameModeEngine(this, keepFlushBaseline)
+        var savedRestore: NativeGameRestoreRecord? = null
+        var failJournal = false
+        var replacedWritePossible = true
+        val engine = NativeGameModeEngine(this, keepFlushBaseline, gameTargetMs)
         override fun nowMs() = now
         override fun owns(owner: GameControlOwner) = owner.session == control.session &&
             owner.peer == control.peer && owner.socket === control.socket
-        override suspend fun snapshot(heartbeatSerial: Long): GameNativeReceipt? {
+        override suspend fun snapshot(heartbeat: GameNativeHold?): GameNativeReceipt? {
             queries++
-            if (heartbeatSerial > 0) effects += "heartbeat:$heartbeatSerial"
+            if (heartbeat != null && heartbeat.server == value.server) effects += "heartbeat:${heartbeat.serial}"
             return value.takeIf { snapshotAvailable }
         }
         override suspend fun prepare(owner: GameControlOwner, route: GameNativeReceipt): GameNativeReceipt {
@@ -39,7 +44,7 @@ class NativeGameModeEngineTest {
             value = value.copy(serial = 12, submittedSerial = 12, phase = 11, holding = true,
                 baselineKnown = true, baseline = originalBaseline, currentKnown = true, current = target,
                 restorePending = originalBaseline != target,
-                requestPeer = peer, requestMedia = route.host.mediaGeneration,
+                requestPeer = owner.peer, requestMedia = route.host.mediaGeneration,
                 requestEncoder = route.encoderGeneration, requestAcl = route.acl, noControllerMutation = false)
             if (failPrepareBeforeController) value = unchangedPrepare(value)
             return value
@@ -51,24 +56,47 @@ class NativeGameModeEngineTest {
         override suspend fun target(owner: GameControlOwner, route: GameNativeReceipt,
             serial: Long, targetMs: Int): GameTargetWrite {
             effects += "target:$targetMs"
+            if (value.server != null && targetMs != NativeGameModePolicy.RESTORE_TARGET_MS)
+                assertEquals(value.serial, savedRestore?.serial)
             dirtyBeforeWrites += engine.remoteRestorePending
             return targetResult?.invoke(targetMs) ?: GameTargetWrite(!failTarget, now)
+        }
+        override suspend fun receiverRestoreRecord(peer: List<Int>) = savedRestore?.takeIf { it.peer == peer }
+        override suspend fun rememberReceiverWrite(record: NativeGameRestoreRecord): Boolean {
+            if (failJournal) return false
+            savedRestore = record
+            return true
+        }
+        override suspend fun forgetReceiverWrite(record: NativeGameRestoreRecord) {
+            if (savedRestore == record) savedRestore = null
+        }
+        override suspend fun restoreReplacedReceiver(owner: GameControlOwner,
+            record: NativeGameRestoreRecord, route: GameNativeReceipt): GameTargetWrite {
+            assertEquals(record.peer, owner.peer)
+            assertTrue(route.sameReceiverRoute(value))
+            effects += "replace:150"
+            return GameTargetWrite(replacedWritePossible, now, mayHaveReachedRemote = replacedWritePossible)
+        }
+        fun enableJournal() {
+            value = value.copy(server = "01234567-89ab-cdef-0123-456789abcdef", lease = 7,
+                operation = 3, routeValid = true, mediaCid = 70, startedNs = 500, clockSettled = true)
         }
         override suspend fun beginClock(serial: Long, owner: GameControlOwner, route: GameNativeReceipt,
             clock: NativeGameModePolicy.Clock, restoring: Boolean): GameNativeReceipt {
             effects += "clock:$serial"
             clocks += clock
+            if (restoring && refuseRestoreClock) return value.copy(clockRequest = 0)
             value = value.copy(clockRequest = ++request, clockPending = true)
             return value
         }
-        override suspend fun cancelClock(serial: Long): GameNativeReceipt {
-            effects += "cancel:$serial"
+        override suspend fun cancelClock(hold: GameNativeHold): GameNativeReceipt {
+            effects += "cancel:${hold.serial}"
             value = value.copy(clockPending = false, clockInterval = 10,
                 clockPhase = if (value.clockPhase in 2..3) 5 else value.clockPhase)
             return value
         }
-        override suspend fun restore(serial: Long): GameNativeReceipt {
-            effects += "restore:$serial"
+        override suspend fun restore(hold: GameNativeHold): GameNativeReceipt {
+            effects += "restore:${hold.serial}"
             value = value.copy(phase = 8, holding = false, busy = false,
                 currentKnown = true, current = value.baseline, restorePending = false)
             return value
@@ -82,9 +110,9 @@ class NativeGameModeEngineTest {
                 clockEncoder = 9, clockPeer = peer, clockInterval = 10)
         }
         suspend fun step(desired: Boolean = true, blocked: Boolean = false,
-            eligible: Boolean = true): NativeGameModeController.State {
+            eligible: Boolean = true, targetMs: Int = gameTargetMs): NativeGameModeController.State {
             now += 100
-            return engine.tick(desired, eligible, blocked, control)
+            return engine.tick(desired, eligible, blocked, control, targetMs)
         }
         suspend fun start(): NativeGameModeController.State {
             assertFalse(step().active)
@@ -94,6 +122,93 @@ class NativeGameModeEngineTest {
             completeClock()
             return step()
         }
+    }
+
+    @Test fun fifteenMillisecondTargetKeepsTheSenderSteadyAndRestoresNormally() = runBlocking {
+        val f = Fixture(gameTargetMs = 15).apply { enableJournal() }
+        f.step()
+        f.step()
+        assertFalse(f.step().active)
+        f.report(1400)
+        assertTrue(f.step().active)
+        assertTrue(f.clocks.isEmpty())
+        assertEquals(96, f.value.current)
+        assertTrue(f.engine.remoteRestorePending)
+
+        assertTrue(f.step(desired = false).restoring)
+        assertEquals(listOf("target:15", "target:150"), f.effects.filter { it.startsWith("target:") })
+        f.report(900)
+        f.step(desired = false)
+        assertEquals(listOf(NativeGameModePolicy.Clock(9, 60)), f.clocks)
+        f.completeClock()
+        f.step(desired = false)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertEquals(f.originalBaseline, f.value.current)
+    }
+
+    @Test fun cachedSevenMillisecondReportCanStartFifteenWithoutReconnecting() = runBlocking {
+        val f = Fixture(gameTargetMs = 15).apply { enableJournal() }
+        f.report(70)
+        f.now += 130_000
+        assertFalse(f.step().active)
+        val ready = f.value.copy(observedMs = f.now, leaseDeadlineMs = f.now + 3000)
+        assertTrue(NativeGameTargetGuard.preflight(f.control, ready, 12, ready, 15, f.now, gameTargetMs = 15))
+        val freshLow = ready.copy(host = ready.host.copy(delaySerial = ready.host.delaySerial + 1,
+            delayReceivedMs = f.now, delayReceivedNs = f.now * 1_000_000))
+        assertFalse(NativeGameTargetGuard.preflight(f.control, ready, 12, freshLow, 15, f.now, gameTargetMs = 15))
+
+        assertFalse(f.step().active)
+        assertEquals(1, f.effects.count { it == "target:15" })
+        assertFalse(f.step().active)
+        f.report(150)
+        assertTrue(f.step().active)
+        assertTrue(f.clocks.isEmpty())
+    }
+
+    @Test fun fortyFiveMillisecondTargetRequiresAReportAfterItsOwnWriteAndRestoresNormally() = runBlocking {
+        val f = Fixture(gameTargetMs = 45)
+        f.enableJournal()
+        f.report(450)
+        assertFalse(f.step().active)
+        assertFalse(f.step().active)
+        assertTrue(f.effects.contains("target:45"))
+        assertFalse(f.step().active)
+        f.report(450)
+        val active = f.step()
+        assertTrue(active.active)
+        assertEquals(45, active.receiverTargetMs)
+        assertEquals(450, active.receiverReportTenths)
+        assertTrue(f.clocks.isEmpty())
+        f.step(desired = false)
+        assertEquals(listOf("target:45", "target:150"), f.effects.filter { it.startsWith("target:") })
+        f.report(1500)
+        f.step(desired = false)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertNull(f.savedRestore)
+    }
+
+    @Test fun changingTheTargetWhileActiveRestoresBeforeSendingTheLatestChoice() = runBlocking {
+        val f = Fixture(gameTargetMs = 25)
+        f.enableJournal()
+        f.step()
+        f.step()
+        f.report(250)
+        assertTrue(f.step().active)
+
+        assertTrue(f.step(targetMs = 35).restoring)
+        assertEquals(listOf("target:25", "target:150"), f.effects.filter { it.startsWith("target:") })
+        assertTrue(f.step(targetMs = 45).remoteRestorePending)
+        f.report(1500)
+        f.step(targetMs = 45)
+        assertFalse(f.step(targetMs = 45).remoteRestorePending)
+        assertFalse(f.step(targetMs = 45).active)
+        assertFalse(f.step(targetMs = 45).active)
+        assertEquals(listOf("target:25", "target:150", "target:45"),
+            f.effects.filter { it.startsWith("target:") })
+        f.report(450)
+        val active = f.step(targetMs = 45)
+        assertTrue(active.active)
+        assertEquals(45, active.receiverTargetMs)
     }
 
     @Test fun hostSupportNeedsNativeProofAndSurvivesRouteLossButNotExplicitRevocation() = runBlocking {
@@ -153,6 +268,30 @@ class NativeGameModeEngineTest {
         assertTrue(f.step().active)
     }
 
+    @Test fun outOfRangeTimingWaitsForUsableReportsOnBothTransitions() = runBlocking {
+        val f = Fixture()
+        f.step()
+        f.step()
+        f.report(26540)
+        val waiting = f.step()
+        assertFalse(waiting.active)
+        assertFalse(waiting.restoring)
+        assertTrue(f.clocks.isEmpty())
+        f.report(280)
+        f.step()
+        f.completeClock()
+        assertTrue(f.step().active)
+
+        assertTrue(f.step(desired = false).restoring)
+        f.report(26540)
+        assertTrue(f.step(desired = false).remoteRestorePending)
+        assertEquals(1, f.clocks.size)
+        f.report(1500)
+        f.step(desired = false)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertEquals(listOf("target:60", "target:150"), f.effects.filter { it.startsWith("target:") })
+    }
+
     @Test fun normalOffAfterLongPlaybackGetsItsOwnDeadlineAndRestoresTheExactBaseline() = runBlocking {
         val f = Fixture()
         assertTrue(f.start().active)
@@ -181,9 +320,11 @@ class NativeGameModeEngineTest {
             assertEquals(baseline, f.value.current)
             assertFalse(f.value.restorePending)
             assertFalse(f.value.restored) // Matching values do not release the owned lease.
-            val proof = f.value.copy(observedMs = f.now, leaseDeadlineMs = f.now + 3000)
+            val afterWrite = f.value.copy(observedMs = f.now, leaseDeadlineMs = f.now + 3000)
+            val proof = afterWrite.copy(host = afterWrite.host.copy(delayTenths = 1500))
             assertTrue(NativeGameTargetGuard.preflight(f.control, proof, 12, proof, 60, f.now, true))
             assertFalse(NativeGameTargetGuard.preflight(f.control, proof, 12, proof, 60, f.now))
+            assertFalse(NativeGameTargetGuard.preflight(f.control, proof, 12, afterWrite, 60, f.now, true))
             assertTrue(f.step(desired = false).restoring)
             f.report(1500)
             f.step(desired = false)
@@ -287,13 +428,13 @@ class NativeGameModeEngineTest {
         assertFalse(f.engine.remoteRestorePending)
     }
 
-    @Test fun invalidTimingWaitsForAReportWhileBelowTargetNeverRaisesTheDelay() = runBlocking {
+    @Test fun invalidTimingAndFreshBelowTargetTimingDoNotStartGameMode() = runBlocking {
         val f = Fixture()
         f.value = f.value.copy(host = f.value.host.copy(delayTenths = 65535, delaySerial = 0))
         assertEquals(NativeGameModeController.Issue.WAITING_FOR_TIMING, f.step().issue)
         assertTrue(f.effects.isEmpty())
         f.report(599)
-        assertEquals(NativeGameModeController.Issue.UNSUPPORTED, f.step().issue)
+        assertEquals(NativeGameModeController.Issue.WAITING_FOR_TIMING, f.step().issue)
         assertTrue(f.effects.isEmpty())
         f.value = f.value.copy(host = f.value.host.copy(streaming = false, delayTenths = 0))
         assertEquals(NativeGameModeController.Issue.WAITING_FOR_AUDIO, f.step().issue)
@@ -302,6 +443,20 @@ class NativeGameModeEngineTest {
         f.report(600)
         assertFalse(f.step().active)
         assertEquals(listOf("prepare"), f.effects)
+    }
+
+    @Test fun anExpiredFortyMillisecondReportCanStartSixtyWithoutReconnecting() = runBlocking {
+        val f = Fixture().apply { enableJournal(); report(400) }
+        assertEquals(NativeGameModeController.Issue.WAITING_FOR_TIMING, f.step().issue)
+        f.now += 2_000
+        assertFalse(f.step().active)
+        val ready = f.value.copy(observedMs = f.now, leaseDeadlineMs = f.now + 3_000)
+        assertTrue(NativeGameTargetGuard.preflight(f.control, ready, 12, ready, 60, f.now))
+        assertFalse(f.step().active)
+        assertEquals(listOf("target:60"), f.effects.filter { it.startsWith("target:") })
+        assertFalse(f.step().active)
+        f.report(600)
+        assertTrue(f.step().active)
     }
 
     @Test fun historicalZeroTimingRequiresANewValidPostWriteReportBeforeActivation() = runBlocking {
@@ -377,8 +532,9 @@ class NativeGameModeEngineTest {
     }
 
     @Test fun aStoppedActiveStreamWaitsWithoutHidingRemoteDebtAndResumesWithOnSelected() = runBlocking {
-        val f = Fixture(keepFlushBaseline = true).apply { originalBaseline = 0 }
-        assertTrue(f.start().active)
+        val f = Fixture(keepFlushBaseline = true, gameTargetMs = 15).apply { originalBaseline = 0 }
+        f.step(); f.step(); f.report(1400)
+        assertTrue(f.step().active)
         f.value = f.value.copy(holding = false, phase = 9, encoderGeneration = 10,
             host = f.value.host.copy(streaming = false, startedMs = 0))
         f.step()
@@ -399,12 +555,16 @@ class NativeGameModeEngineTest {
         f.report(1500); f.step(); f.step()
         assertFalse(f.engine.remoteRestorePending)
         f.now += 501
-        f.step(); f.step(); f.report(600)
+        f.step(); f.step()
+        assertEquals(2, f.effects.count { it == "target:15" })
+        assertFalse(f.step().active)
+        f.report(1420)
         val resumed = f.step()
         assertTrue(resumed.desiredOn)
         assertTrue(resumed.active)
         assertEquals(NativeGameModeController.Issue.NONE, resumed.issue)
         assertEquals(10L, f.value.requestEncoder)
+        assertTrue(f.clocks.isEmpty())
     }
 
     @Test fun aPauseDoesNotHideUnsettledNativeCleanup() = runBlocking {
@@ -511,6 +671,36 @@ class NativeGameModeEngineTest {
         assertTrue(finished.remoteRestorePending)
         assertFalse(finished.restoring)
         assertEquals(1, f.effects.count { it == "target:150" })
+    }
+
+    @Test fun anOnTimeRestoreReceiptSurvivesAMissedPollAndCleanupTimeout() = runBlocking {
+        val f = Fixture().apply { enableJournal() }
+        assertTrue(f.start().active)
+        f.step(blocked = true)
+        f.now += 1999
+        f.report(740)
+        f.snapshotAvailable = false
+        f.now += 1000
+        assertTrue(f.step(blocked = true).remoteRestorePending)
+        f.snapshotAvailable = true
+        val settled = f.step(blocked = true)
+        assertFalse(settled.remoteRestorePending)
+        assertFalse(settled.restoring)
+        assertNull(f.savedRestore)
+        assertEquals(1, f.effects.count { it == "target:150" })
+    }
+
+    @Test fun anOnTimeOffReceiptSeenAfterTheDeadlineCannotStartAClock() = runBlocking {
+        val f = Fixture()
+        assertTrue(f.start().active)
+        f.step(desired = false)
+        f.now += 1999
+        f.report(740)
+        val settled = f.step(desired = false)
+        assertFalse(settled.remoteRestorePending)
+        assertEquals(NativeGameModeController.Issue.CLOCK_UNCONFIRMED, settled.issue)
+        assertEquals(1, f.clocks.size) // Only the original Game Mode adjustment.
+        assertFalse(f.step(desired = false).restoring)
     }
 
     @Test fun aReplacementControlCannotConfirmThePausedOwnersLateOffReport() = runBlocking {
@@ -649,6 +839,21 @@ class NativeGameModeEngineTest {
         val before = f.effects.count { it.startsWith("heartbeat:") }
         repeat(5) { assertFalse(f.step().active) }
         assertEquals(before, f.effects.count { it.startsWith("heartbeat:") })
+    }
+
+    @Test fun onTimeActivationReportCanStartTheClockWhenThePollIsBrieflyLate() = runBlocking {
+        for (arrival in listOf(1990L, 2010L)) {
+            val f = Fixture()
+            f.step(); f.step()
+            f.now += arrival
+            f.report(280)
+            f.step()
+            assertEquals(arrival < 2_000, f.clocks.isNotEmpty())
+            if (arrival < 2_000) {
+                f.completeClock()
+                assertTrue(f.step().active)
+            } else assertTrue(f.effects.contains("target:150"))
+        }
     }
 
     @Test fun staleClockGenerationOrRequestTokenCannotCompleteTheTransition() = runBlocking {
@@ -931,29 +1136,261 @@ class NativeGameModeEngineTest {
         assertTrue(rejected.remoteRestorePending)
     }
 
-    @Test fun settledOffClockRefusalImmediatelyRestoresBaselineWithoutClaimingRemoteCompletion() = runBlocking {
-        val f = Fixture()
-        assertTrue(f.start().active)
-        f.step(desired = false); f.report(740); f.step(desired = false)
-        f.value = f.value.copy(clockPending = false, clockPhase = 0, clockSerial = 0)
-        val rejected = f.step(desired = false)
-        assertFalse(rejected.active)
-        assertEquals(NativeGameModeController.Issue.CLOCK_UNCONFIRMED, rejected.issue)
-        assertTrue(f.effects.contains("restore:12"))
-        assertEquals(320, f.value.current)
-        val stopped = f.step(desired = false)
-        assertTrue(stopped.remoteRestorePending)
-        assertEquals(NativeGameModeController.Issue.CLOCK_UNCONFIRMED, stopped.issue)
+    @Test fun usableOffReportSettlesRemoteTimingEvenWhenTheClockRefusesOrCancels() = runBlocking {
+        // Submission refusal, encoder admission refusal, and cancellation after admission.
+        for (phase in listOf(null, 0, 5)) {
+            val f = Fixture().apply { refuseRestoreClock = phase == null }
+            assertTrue(f.start().active)
+            f.step(desired = false)
+            f.report(740)
+            val reported = f.step(desired = false)
+            assertFalse(reported.remoteRestorePending)
+            if (phase != null) {
+                assertTrue(reported.restoring)
+                f.value = f.value.copy(clockPending = false, clockPhase = phase,
+                    clockSerial = if (phase == 0) 0 else f.value.clockSerial + 1)
+                f.step(desired = false)
+            }
+            assertTrue(f.effects.contains("restore:12"))
+            assertEquals(320, f.value.current)
+            val stopped = f.step(desired = false)
+            assertFalse(stopped.active)
+            assertFalse(stopped.restoring)
+            assertFalse(stopped.remoteRestorePending)
+            assertEquals(0L, f.engine.holdSerial)
+            assertEquals(NativeGameModeController.Issue.CLOCK_UNCONFIRMED, stopped.issue)
+        }
     }
 
     @Test fun offClockDeadlineExplicitlyReleasesHoldingInsteadOfWaitingForLeaseExpiry() = runBlocking {
         val f = Fixture()
         assertTrue(f.start().active)
         f.step(desired = false); f.report(740); f.step(desired = false)
+        // A clock can be armed at the normal interval. The local receipt must still show that it has settled.
+        f.value = f.value.copy(clockPending = false, clockPhase = 2,
+            clockSerial = f.value.clockSerial + 1, clockInterval = 10)
         f.now += 15_001
         val timedOut = f.step(desired = false)
         assertFalse(timedOut.active)
         assertTrue(f.effects.contains("restore:12"))
-        assertTrue(timedOut.remoteRestorePending)
+        assertFalse(timedOut.remoteRestorePending)
+        f.step(desired = false)
+        assertTrue(f.engine.nativeObligation)
+        assertEquals(12L, f.engine.holdSerial)
+        f.value = f.value.copy(clockPhase = 5)
+        val stopped = f.step(desired = false)
+        assertFalse(stopped.restoring)
+        assertEquals(0L, f.engine.holdSerial)
+        assertEquals(NativeGameModeController.Issue.CLOCK_UNCONFIRMED, stopped.issue)
+    }
+
+    @Test fun receiverTargetRequiresDurableIntentBeforeTheFirstWrite() = runBlocking {
+        val f = Fixture().apply { enableJournal(); failJournal = true }
+        f.step(); f.step()
+        assertTrue(f.effects.contains("restore:12"))
+        assertFalse(f.effects.contains("target:60"))
+        assertNull(f.savedRestore)
+
+        val refused = Fixture().apply {
+            enableJournal()
+            targetResult = { GameTargetWrite(false, now, mayHaveReachedRemote = false) }
+        }
+        refused.step(); refused.step()
+        assertNull(refused.savedRestore)
+    }
+
+    private suspend fun replacedFixture(): Fixture {
+        val old = Fixture().apply { enableJournal() }
+        assertTrue(old.start().active)
+        old.report(570)
+        return Fixture().apply {
+            now = old.now + 3_000
+            savedRestore = old.savedRestore
+            value = old.value.copy(holding = false, current = old.value.baseline, restorePending = false,
+                phase = 9, clockPhase = 5)
+        }
+    }
+
+    @Test fun replacementRestoresTheExactReceiverBeforePreparingANewNativeLease() = runBlocking {
+        val f = replacedFixture()
+        f.value = f.value.copy(clockSettled = false)
+        assertTrue(f.step().remoteRestorePending)
+        assertTrue(f.effects.isEmpty())
+        f.value = f.value.copy(clockSettled = true)
+        val waiting = f.step()
+        assertTrue(waiting.restoring)
+        assertEquals(listOf("replace:150"), f.effects)
+        f.report(65535)
+        assertTrue(f.step().remoteRestorePending)
+        f.report(1500)
+        assertFalse(f.step().remoteRestorePending)
+        assertNull(f.savedRestore)
+        assertEquals(listOf("replace:150", "prepare"), f.effects)
+    }
+
+    @Test fun aReplacementRestoreUsesTheArrivalTimeEvenWhenPolledLate() = runBlocking {
+        for (arrival in listOf(1999L, 2001L)) {
+            val f = replacedFixture()
+            f.step(desired = false)
+            f.now += arrival
+            f.report(740)
+            val polled = f.step(desired = false)
+            assertEquals(arrival > 2000, polled.remoteRestorePending)
+            assertEquals(arrival > 2000, f.savedRestore != null)
+            assertEquals(listOf("replace:150"), f.effects)
+        }
+    }
+
+    @Test fun replacedReceiverNeverWritesBasedOnALowReportOrMismatchedReceipt() = runBlocking {
+        val noJournal = replacedFixture().apply { savedRestore = null; report(570) }
+        assertEquals(NativeGameModeController.Issue.WAITING_FOR_TIMING, noJournal.step().issue)
+        assertTrue(noJournal.effects.isEmpty())
+
+        val wrongReceipts: List<(GameNativeReceipt) -> GameNativeReceipt> = listOf(
+            { it.copy(serial = it.serial + 1) }, { it.copy(lease = it.lease + 1) },
+            { it.copy(operation = 1) }, { it.copy(mediaCid = it.mediaCid + 1) },
+            { it.copy(acl = it.acl + 1) }, { it.copy(encoderGeneration = it.encoderGeneration + 1) },
+            { it.copy(startedNs = it.startedNs - 1) },
+            { it.copy(startedNs = it.startedNs + 1, requestEncoder = it.requestEncoder + 1) })
+        for (change in wrongReceipts) {
+            val f = replacedFixture()
+            f.value = change(f.value)
+            assertTrue(f.step().remoteRestorePending)
+            assertTrue(f.effects.isEmpty())
+        }
+    }
+
+    @Test fun liveNativeReplacementRestoresTheSameReceiverBeforeReapplyingTheRequestedMode() = runBlocking {
+        val f = Fixture().apply { enableJournal() }
+        assertTrue(f.start().active)
+        val saved = f.savedRestore
+        f.effects.clear()
+        f.value = f.value.copy(server = "11234567-89ab-cdef-0123-456789abcdef", holding = false,
+            restorePending = false, baselineKnown = false, currentKnown = false)
+        // The new process can reuse every native number. They grant no authority over the old hold.
+        val waiting = f.step()
+        assertTrue(waiting.desiredOn)
+        assertFalse(waiting.active)
+        assertTrue(waiting.remoteRestorePending)
+        assertEquals(0L, f.engine.holdSerial)
+        assertEquals(listOf("replace:150"), f.effects)
+        assertEquals(saved, f.savedRestore)
+        assertTrue(f.step().remoteRestorePending) // Existing timing cannot confirm this write.
+        f.report(1500)
+        assertFalse(f.step().remoteRestorePending)
+        assertNull(f.savedRestore)
+        assertEquals(listOf("replace:150", "prepare"), f.effects)
+    }
+
+    @Test fun liveAacpReplacementUsesTheExactSettledNativeReceipt() = runBlocking {
+        val f = Fixture().apply { enableJournal() }
+        assertTrue(f.start().active)
+        f.control = GameControlOwner(f.peer, 5, Any())
+        val expired = f.step(desired = false)
+        assertTrue(expired.remoteRestorePending)
+        assertFalse(f.effects.contains("replace:150"))
+        f.effects.clear()
+        assertTrue(f.step(desired = false).restoring)
+        assertEquals(listOf("replace:150"), f.effects)
+        f.report(1500)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+    }
+
+    @Test fun retiredMediaNeverDropsTheReceiverDebtOrWritesToADifferentPeer() = runBlocking {
+        val f = replacedFixture()
+        val samePeer = f.value
+        val otherPeer = listOf(2, 2, 3, 4, 5, 6)
+        val successor = samePeer.host.copy(mediaGeneration = samePeer.host.mediaGeneration + 1)
+        f.value = samePeer.copy(host = successor.copy(peer = otherPeer))
+        f.control = GameControlOwner(otherPeer, 5, Any())
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertNotNull(f.savedRestore)
+        assertTrue(f.effects.isEmpty())
+        f.control = GameControlOwner(f.peer, 6, Any())
+        f.value = samePeer.copy(host = successor.copy(streaming = false))
+        assertTrue(f.step(desired = false).remoteRestorePending)
+        assertTrue(f.effects.isEmpty())
+        f.value = samePeer.copy(host = successor, mediaCid = samePeer.mediaCid + 1)
+        assertTrue(f.step(desired = false).restoring)
+        assertEquals(listOf("replace:150"), f.effects)
+        f.report(1500)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertNull(f.savedRestore)
+        assertEquals(listOf("replace:150"), f.effects)
+    }
+
+    @Test fun anotherPairCanPrepareWhileThePreviousPairStillOwesARestore() = runBlocking {
+        val f = replacedFixture()
+        val original = f.savedRestore
+        f.step(desired = false)
+        f.effects.clear()
+        val otherPeer = f.peer.reversed()
+        f.control = GameControlOwner(otherPeer, 5, Any())
+        f.value = f.value.copy(host = f.value.host.copy(peer = otherPeer, mediaGeneration = 8))
+        f.report(1500)
+        assertFalse(f.step().remoteRestorePending)
+        assertEquals(listOf("prepare"), f.effects)
+        assertEquals(original, f.savedRestore)
+    }
+
+    @Test fun replacementCanRestoreAfterANewerStartOnTheSameMediaGeneration() = runBlocking {
+        val f = replacedFixture()
+        f.value = f.value.copy(startedNs = f.value.startedNs + 1, encoderGeneration = f.value.encoderGeneration + 1,
+            host = f.value.host.copy(startedMs = 1, streaming = false))
+        assertTrue(f.step(desired = false).remoteRestorePending)
+        assertTrue(f.effects.isEmpty())
+        f.value = f.value.copy(host = f.value.host.copy(streaming = true))
+        assertTrue(f.step(desired = false).restoring)
+        f.report(1500)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertEquals(listOf("replace:150"), f.effects)
+        assertNull(f.savedRestore)
+    }
+
+    @Test fun replacementRequiresNewControlOwnershipAndDoesNotRepeatAnUnconfirmedWrite() = runBlocking {
+        val f = replacedFixture()
+        f.step(desired = false, blocked = true)
+        assertTrue(f.effects.isEmpty())
+        f.step(desired = false)
+        f.control = f.control.copy(session = f.control.session + 1, socket = Any())
+        f.report(1500)
+        assertTrue(f.step(desired = false).remoteRestorePending)
+        f.now += 3_000
+        repeat(5) { assertTrue(f.step(desired = false, blocked = it % 2 == 0).remoteRestorePending) }
+        assertEquals(listOf("replace:150"), f.effects)
+        assertNotNull(f.savedRestore)
+    }
+
+    @Test fun explicitlyEnablingCanRetryOneUnconfirmedRestoreOnTheSameRoute() = runBlocking {
+        val f = replacedFixture()
+        assertTrue(f.step(desired = false).restoring)
+        f.now += 2_100
+        assertTrue(f.step().restoring)
+        assertEquals(listOf("replace:150", "replace:150"), f.effects)
+        f.now += 2_100
+        f.step(desired = false)
+        assertTrue(f.step().remoteRestorePending)
+        assertEquals(listOf("replace:150", "replace:150"), f.effects)
+    }
+
+    @Test fun noWireReplacementRefusalCanRetryOnAnOwnershipOrAdmissionChange() = runBlocking {
+        for (change in listOf("toggle", "new control session", "unblock")) {
+            val f = replacedFixture().apply { replacedWritePossible = false }
+            assertTrue(f.step(desired = false, blocked = true).remoteRestorePending)
+            assertTrue(f.effects.isEmpty())
+            f.step(desired = false)
+            repeat(3) { f.step(desired = false) }
+            assertEquals(listOf("replace:150"), f.effects)
+            f.replacedWritePossible = true
+            if (change == "new control session")
+                f.control = f.control.copy(session = f.control.session + 1, socket = Any())
+            if (change == "unblock") f.step(desired = false, blocked = true)
+            val desired = change == "toggle"
+            f.step(desired = desired)
+            assertEquals(listOf("replace:150", "replace:150"), f.effects)
+            f.report(1500)
+            assertFalse(f.step(desired = desired).remoteRestorePending)
+            assertNull(f.savedRestore)
+        }
     }
 }

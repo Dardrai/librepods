@@ -3,9 +3,9 @@
 This branch starts at upstream `android/rewrite`, commit
 `a4d8377df0bb468f371289a1b53eeba7c23a9f06`. It retains the rewrite's screens,
 design choices, settings and per-device architecture. `main` is the
-fork's active branch. The older port is preserved at
-`archive/pixel-shizuku-port-2026-10-20` as a reference for previous hardware
-checks, not the frontend base.
+fork's release branch. The dated validation entries retain the results from
+the builds and hardware used at the time. For current setup, see
+[LibrePods for Android](README.md).
 
 ## Build and upgrade
 
@@ -27,14 +27,9 @@ fork's protocol, ownership and presentation safeguards:
   unrelated onboarding changes. No BLE takeover, theming or database migration
   from the upstream branch is included.
 
-Use JDK 21 and the Android SDK/NDK versions declared by the project. The existing
-Gradle toolchain configuration selects/downloads JDK 25 for its daemon. Run
-`./gradlew verifyPixel` from `android/`. This checks core and app unit tests,
-Android lint, the debug APK and the minified release APK. There is one GitHub
-distribution with standard `debug` and `release` tasks, without Play flavors,
-billing, reviews or AAB publishing. `collectReleaseArtifacts` collects APKs in
-the repository's `release/` directory. Signing is deliberately external; no
-signing key or password belongs in the repository.
+See [development builds](README.md#development-builds) for the current toolchain,
+verification tasks, signing and GitHub publishing. The default name and Android
+version code come from [version.properties](version.properties).
 
 Install a release signed with the existing fork certificate using an in-place
 update. Do not uninstall first. The rewrite migrates the old app's selected
@@ -42,7 +37,12 @@ pair, local behavior choices and correctly owner-bound BLE keys once. Existing
 rewrite database rows are preserved. Unconfirmed device control values are not
 migrated as device reports. The Android Bluetooth bond stays with Android.
 
-The current fork version is `2.0.0-alpha.1-pixel137`, code `200000222`.
+The signed Pixel183 development build was installed in place over Pixel182.
+Game Mode reached Active at a 15 ms receiver target during live AAC-ELD
+playback after Bluetooth restarted and loaded the updated hook. See
+[Game Mode](GAME-MODE.md) for what was measured and the remaining limits.
+The [GitHub release page](https://github.com/Ripthulhu/librepods/releases/latest)
+identifies the latest public APK.
 
 ### Root Bluetooth access
 
@@ -89,11 +89,12 @@ deliberate mode changes, direct taps and accessibility adjustments stay availabl
 Mode changes requested through the on-screen listening controls update those
 controls without opening another island notice. Independent changes made on
 the AirPods still announce their mode.
-Volume recovery receives route changes even while a check is running. A handoff
-clears the old fault timer and pending restoration, then requires a fresh stable
-fault after returning; healthy capability remains tied to the connected owner.
-Disconnect cleanup retires checks immediately without waiting for Bluetooth
-queries or the volume ramp, and retired checks cannot continue writing volume.
+Volume recovery receives route changes while a check is running. A handoff
+stops writes to the old route. If repair already muted the AirPods, the same
+connection can finish restoring its capped volume after it returns, provided
+the current index and scale still match the app's temporary write. A new
+fault goes through the stability check. Disconnect cleanup retires checks
+without waiting for Bluetooth queries or the volume ramp.
 
 The Quick Settings tile preserves its last reported availability while the shade
 stops listening or reattaches to the service. Actual device or binding loss still
@@ -557,10 +558,10 @@ Reviewed against NTPods' control, audio and macOS case/sensor references on
 
 ## Experimental audio boundaries
 
-Microphone Mode contains only the native Automatic, Always Right and Always Left
-choices. The failed audio diagnostics, duplicate test recorder, app microphone
-injection and cellular-call relay experiments have been removed with their
-exclusive routing code. Native Android/HFP call audio remains on Android.
+Microphone Mode offers the native Automatic, Always Right and Always Left
+choices. The earlier app-input and cellular-call relays were retired. Standard
+calls use Android's Bluetooth route. Supported rooted Android 17 setups can
+opt in to the separate [High-Quality Calls preview](HQ-COMMUNICATION.md).
 
 Recorder retains the physical PCM clock (64 kHz), bounded microphone decoder and
 session recovery. Recording is explicit, has Stop/Play/Share and a foreground
@@ -568,18 +569,14 @@ indicator, and fails closed if microphone access is revoked. Short diagnostic
 recordings remain private and are excluded from backups. The database and
 retained legacy preferences are also excluded because they contain keys.
 
-Previous physical tests on the older fork do not validate Recorder in this
-rewrite. High-quality two-way call audio is unavailable.
-
-Upstream rewrite ATT transport is disabled. Safe hearing/transparency codecs and
-read-only handling of unsupported formats do not imply functioning rootless ATT
-access. No fixed ATT handle has been reintroduced. Live pending requests remain
-connection-owned. Pro 3's saved Allow Off choice is a separate presentation
-fallback, and is not presented as a device report.
+See [Android ATT access](PROTOCOL.md#android-att-access) for the guarded
+Classic path used by this fork. It discovers characteristics on the current
+connection and validates returned data before enabling protected controls.
+Saved Allow Off intent can provide a presentation fallback on Pro 3.
 
 ## Validation
 
-Pixel28 moves the existing model-specific pairing-mode instructions onto the
+The entries below are historical checks. Pixel28 moved the existing model-specific pairing-mode instructions onto the
 initial card, followed by “Then tap Connect.” Pairing, discovery, consent guards,
 layout and animation behavior are unchanged. Existing rendering fixtures use the
 longer real message for normal, narrow large-text and landscape checks.

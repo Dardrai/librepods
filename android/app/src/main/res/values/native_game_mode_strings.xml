@@ -3,6 +3,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="native_game_mode">Game Mode</string>
     <string name="native_game_mode_description">Reduces audio delay during games.</string>
+    <string name="native_game_mode_target">Receiver target · %1$d ms</string>
     <string name="native_game_mode_waiting">Waiting for audio</string>
     <string name="native_game_mode_waiting_timing">Waiting for audio timing</string>
     <string name="native_game_mode_starting">Turning on…</string>

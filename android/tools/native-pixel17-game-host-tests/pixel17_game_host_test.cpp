@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pixel17_game_host.h"
+#include "rtp_overwait_ledger.h"
 #include "wire.h"
 #include <array>
 #include <cassert>
@@ -48,6 +49,8 @@ bool copy_batch(const void* p,const Pixel17GameRead* ranges,size_t count) noexce
     const auto base=reinterpret_cast<uintptr_t>(p);
     for(size_t i=0;i<count;++i) {
         const auto& range=ranges[i];
+        // Reading trailing padding can force a maps scan when that padding crosses a page.
+        if(count==6 && range.offset==layout.codec) assert(range.size==kCodecInfoSize);
         if(range.offset>UINTPTR_MAX-base) return false;
         const auto* at=reinterpret_cast<const void*>(base+range.offset);
         if(!(contains(at,range.size,scb.data(),scb.size()) ||
@@ -89,22 +92,24 @@ void stop_original(void* p,void* data) {
     assert(p==scb.data() && data==reinterpret_cast<void*>(0x123)); forwarded(2); put(scb,layout.co_started,uint8_t{0});
 }
 void close_original(uint8_t,const void*) { forwarded(3); }
-void reconfigure_original(void* p,void* data) { assert(p==scb.data() && data==reinterpret_cast<void*>(0x123)); forwarded(4); }
+void reconfigure_original(void* p,void* data) { assert(p==scb.data() && (!data || data==reinterpret_cast<void*>(0x123))); forwarded(4); }
 void delay_original(uint8_t,const void*,uint16_t) { forwarded(5); }
-void sco_original(uint32_t status,uint8_t id,uint8_t app,const void* p) {
-    assert(status==7 && id==8 && app==9 && p==other_peer); forwarded(6);
+void sco_original(uint32_t status,uint8_t links,uint8_t app,const void* p) {
+    assert((status==4 || status==5) && links<=2 && app==9 && p==other_peer); forwarded(6);
 }
 const Pixel17WireHookSpec* hook(size_t index) {
     size_t n;const auto* hooks=pixel17_game_host_hook_specs(&n);assert(n==7 && index<n);return hooks+index;
 }
-void event(size_t index) { reinterpret_cast<void (*)(void*,void*)>(hook(index)->replacement)(scb.data(),reinterpret_cast<void*>(0x123)); }
+void event(size_t index,void* data=reinterpret_cast<void*>(0x123)) { reinterpret_cast<void (*)(void*,void*)>(hook(index)->replacement)(scb.data(),data); }
 void delay(uint16_t value,uint8_t bta=0x41,const void* address=peer) {
     reinterpret_cast<void (*)(uint8_t,const void*,uint16_t)>(hook(5)->replacement)(bta,address,value);
 }
 void close(uint8_t bta=0x41,const void* address=peer) {
     reinterpret_cast<void (*)(uint8_t,const void*)>(hook(3)->replacement)(bta,address);
 }
-void sco() { reinterpret_cast<void (*)(uint32_t,uint8_t,uint8_t,const void*)>(hook(6)->replacement)(7,8,9,other_peer); }
+void sco(uint32_t status,uint8_t links) {
+    reinterpret_cast<void (*)(uint32_t,uint8_t,uint8_t,const void*)>(hook(6)->replacement)(status,links,9,other_peer);
+}
 void setup() {
     pixel17_game_host_reset_for_test(); scb.fill(0); other_scb.fill(0);avdt.fill(0);
     std::memcpy(active,peer,6);std::memcpy(encoder_peer,peer,6);std::memcpy(scb.data()+layout.peer,peer,6);
@@ -165,6 +170,55 @@ void close_reset() {
     assert(replacement.media_generation>closed.media_generation && replacement.media_cid==0x44 && !replacement.delay_valid);
     delay(1500);assert(pixel17_game_host_snapshot().delay_valid);
 }
+void rtp_reconfiguration() {
+    setup();playing();delay(1500);
+    RtpOverwaitLedger ledger;
+    const auto stream=reinterpret_cast<uintptr_t>(avdt.data());
+    const auto first=pixel17_game_host_snapshot();
+    assert(ledger.adjust(first.transport_generation,stream,99,480,1,0)==99);
+    assert(ledger.adjust(first.transport_generation,stream,100,960,2,8)==108);
+
+    event(4,nullptr);
+    auto route=pixel17_game_host_snapshot();
+    assert(route.media_generation>first.media_generation && route.transport_generation==first.transport_generation);
+    assert(!route.streaming && !route.delay_valid && invalidations.back()==Pixel17GameInvalidation::Reconfigure);
+    event(1);
+    assert(ledger.adjust(pixel17_game_host_snapshot().transport_generation,stream,101,1440,3,0)==109);
+
+    close();playing(); // The same peer, SCB and CID can be reused by a new transport.
+    route=pixel17_game_host_snapshot();
+    assert(route.transport_generation>first.transport_generation);
+    assert(ledger.adjust(route.transport_generation,stream,1,480,1,0)==1);
+    assert(ledger.adjust(route.transport_generation,stream,2,960,2,8)==10);
+    event(4); // BTA supplied Open data for a reopened channel.
+    assert(ledger.adjust(pixel17_game_host_snapshot().transport_generation,stream,1,480,1,0)==1);
+    const auto reopened=pixel17_game_host_snapshot().transport_generation;
+    during_original=[] {set_cid(0x44);};
+    event(4,nullptr);
+    assert(pixel17_game_host_snapshot().transport_generation>reopened);
+}
+void rtp_feeding_reset() {
+    setup();playing();
+    auto route=pixel17_game_host_snapshot();
+    const auto channel=route.transport_generation;
+    RtpOverwaitLedger ledger;
+    const auto stream=reinterpret_cast<uintptr_t>(avdt.data());
+    assert(ledger.adjust(channel,stream,99,480,1,0)==99);
+    ++encoder_generation; // No Delay Report, game query or second Start.
+    batches.clear();
+    assert(pixel17_game_host_rtp_owner(route,encoder_generation));
+    assert(route.transport_generation==channel && route.encoder_generation==encoder_generation);
+    assert(invalidations.back()==Pixel17GameInvalidation::EncoderChanged);
+    assert((batches==std::vector<size_t>{6,2}));
+    assert(ledger.adjust(route.transport_generation,stream,100,960,2,8)==108);
+    batches.clear();
+    assert(pixel17_game_host_rtp_owner(route,encoder_generation));
+    assert(!pixel17_game_host_rtp_owner(route,encoder_generation-1));
+    assert(batches.empty());
+    ++encoder_generation;encoder_failed=true;
+    assert(!pixel17_game_host_rtp_owner(route,encoder_generation));
+    assert(!route.route_valid && !route.streaming && route.transport_generation==channel);
+}
 void late_and_reentry() {
     setup();playing();delay(1500);const auto before=pixel17_game_host_snapshot();
     during_original=[] {close();set_cid(0x44);event(0);};delay(900);
@@ -182,11 +236,40 @@ void failures_and_forwarding() {
     event(1);avdt[layout.avdt_self_handle]=7;assert(!pixel17_game_host_refresh_on_event_thread());
     assert(!pixel17_game_host_snapshot().route_valid);
 }
-void sco_and_encoder() {
-    setup();playing();delay(1500);sco_count=1;sco();auto blocked=pixel17_game_host_snapshot();
+void sco_without_media_stop() {
+    setup();playing();delay(1500);const auto before=pixel17_game_host_snapshot();
+    sco(5,0);
+    assert(invalidations.empty() && pixel17_game_host_snapshot().started_ns==before.started_ns);
+    during_original=[] {assert(pixel17_game_host_snapshot().native_sco);};
+    sco(4,1); // Synthetic SCO demand before either physical getter reports it.
+    auto blocked=pixel17_game_host_snapshot();
+    assert(blocked.native_sco && blocked.streaming && blocked.started_ns==before.started_ns);
+    assert(invalidations.size()==1 && invalidations.back()==Pixel17GameInvalidation::Sco);
+    assert(!pixel17_game_host_rtp_owner(blocked,encoder_generation));
+    sco(4,2);
+    sco(5,1);
+    assert(pixel17_game_host_snapshot().native_sco && invalidations.size()==1);
+    sco_count=1;peer_sco=true;sco(5,0);
+    assert(pixel17_game_host_snapshot().native_sco);
+    sco_count=0;assert(pixel17_game_host_refresh_on_event_thread());
+    assert(pixel17_game_host_snapshot().native_sco);
+    peer_sco=false;assert(pixel17_game_host_refresh_on_event_thread());
+    auto resumed=pixel17_game_host_snapshot();
+    assert(!resumed.native_sco && resumed.streaming && resumed.started_ns==before.started_ns);
+    assert(resumed.media_generation==before.media_generation && resumed.delay_serial==before.delay_serial);
+    assert(pixel17_game_host_rtp_owner(resumed,encoder_generation) && forwards[6]==5 && invalidations.size()==1);
+}
+void sco_with_media_stop_and_encoder_reset() {
+    setup();playing();delay(1500);
+    during_original=[] {event(2);};
+    sco(4,1);auto blocked=pixel17_game_host_snapshot();
     assert(blocked.native_sco && !blocked.started_ns && !blocked.streaming);
-    sco_count=0;sco();assert(!pixel17_game_host_snapshot().native_sco && !pixel17_game_host_snapshot().started_ns);
-    event(1);++encoder_generation;assert(pixel17_game_host_refresh_on_event_thread());
+    sco(5,0);
+    assert(!pixel17_game_host_snapshot().native_sco && !pixel17_game_host_snapshot().started_ns);
+    now+=1000000;event(1);
+    sco(5,0); // A later duplicate close must not erase the new accepted Start.
+    assert(pixel17_game_host_snapshot().started_ns==now);
+    ++encoder_generation;assert(pixel17_game_host_refresh_on_event_thread());
     assert(pixel17_game_host_snapshot().encoder_generation==10 && invalidations.back()==Pixel17GameInvalidation::EncoderChanged);
     encoder_failed=true;assert(pixel17_game_host_refresh_on_event_thread());assert(!pixel17_game_host_snapshot().encoder_ready);
     assert(!pixel17_game_host_snapshot().route_valid);
@@ -244,7 +327,9 @@ void checked_memory_batches() {
     ranges[5].offset=UINTPTR_MAX;rejected(source,ranges,6);ranges[5].offset=5;
     ranges[5].size=UINTPTR_MAX;rejected(source,ranges,6);ranges[5].size=1;
     rejected(reinterpret_cast<const void*>(UINTPTR_MAX-2),ranges,6);
-    ranges[5].offset=page;
+    ranges[5]={page-1,2,&output[4]};
+    assert(pixel17_game_copy_batch(source,ranges,6));
+    ranges[5]={page,1,&output[5]};
     assert(pixel17_game_copy_batch(source,ranges,6));
     assert(mprotect(source+page,page,PROT_NONE)==0);
     rejected(source,ranges,6); // A successful earlier call must not cache permission.
@@ -286,8 +371,9 @@ void real_contract(const char* path) {
 }
 }
 int main(int argc,char** argv) {
-    preparation();initial_delay();fresh_delay();stop_restart();close_reset();late_and_reentry();
-    failures_and_forwarding();sco_and_encoder();thread_and_snapshot();batching_and_invalidation();checked_memory_batches();
+    preparation();initial_delay();fresh_delay();stop_restart();close_reset();rtp_reconfiguration();rtp_feeding_reset();late_and_reentry();
+    failures_and_forwarding();sco_without_media_stop();sco_with_media_stop_and_encoder_reset();
+    thread_and_snapshot();batching_and_invalidation();checked_memory_batches();
     if(argc==2) real_contract(argv[1]);
-    pixel17_game_host_reset_for_test();std::cout<<"eleven game-host groups passed\n";
+    pixel17_game_host_reset_for_test();std::cout<<"thirteen game-host groups passed\n";
 }

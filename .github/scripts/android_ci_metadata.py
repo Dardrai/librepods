@@ -6,19 +6,19 @@ import subprocess
 import sys
 
 
-def app_version(properties, app_gradle):
+def app_version(properties):
     values = dict(line.strip().split("=", 1) for line in properties.splitlines()
                   if line.strip() and not line.lstrip().startswith(("#", "!")))
     major, minor, patch, build = (int(values[key]) for key in ("major", "minor", "patch", "build"))
     stage = values["stage"]
+    pixel = values.get("pixel", "")
+    code = int(values.get("pixelVersionCode", "0"))
     if not (all(0 <= value <= 99 for value in (major, minor, patch)) and 1 <= build <= 99
-            and stage in ("alpha", "beta", "rc", "stable")):
+            and stage in ("alpha", "beta", "rc", "stable")
+            and re.fullmatch(r"[1-9][0-9]*", pixel) and 1 <= code <= 2_100_000_000):
         raise ValueError("Invalid rewrite version.properties")
-    suffix = re.search(r'^val appVersionName\s*=\s*\(rootProject.extra\["appVersionName"\] as String\)\s*\+\s*"(-pixel[0-9]+)"\s*$', app_gradle, re.M)
-    if not suffix:
-        raise ValueError("Cannot read the app's Pixel version suffix")
     prerelease = "" if stage == "stable" else f"-{stage}.{build}"
-    return f"{major}.{minor}.{patch}{prerelease}{suffix[1]}"
+    return f"{major}.{minor}.{patch}{prerelease}-pixel{pixel}", code
 
 
 def release_request(event, ref, requested, tag, repository="", version="", commit=""):
@@ -48,18 +48,18 @@ def trusted_signing_source(repository, event, ref, commit, main_commit, on_main)
 
 
 def self_test():
-    workflow = (Path(__file__).resolve().parents[1] / "workflows/ci-android.yml").read_text()
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/ci-android.yml").read_text()
     assert "inputs.branch" not in workflow, "Source overrides can bypass the workflow ref's signing trust"
     assert "ref: ${{ github.ref }}" in workflow, "Checkout must use the same ref as the trusted workflow"
-    properties = "major=2\nminor=0\npatch=0\nstage=alpha\nbuild=1\n"
-    source = 'val appVersionName = (rootProject.extra["appVersionName"] as String) + "-pixel11"\n'
-    assert app_version(properties, source) == "2.0.0-alpha.1-pixel11"
-    assert app_version(properties.replace("alpha", "stable"), source) == "2.0.0-pixel11"
-    for invalid_properties, invalid_source in ((properties.replace("build=1", "build=0"), source),
-                                              (properties.replace("alpha", "unknown"), source),
-                                              (properties, source.replace("-pixel11", "-pixel11\nbad=1"))):
+    properties = "major=2\nminor=0\npatch=0\nstage=alpha\nbuild=1\npixel=11\npixelVersionCode=96\n"
+    assert app_version(properties) == ("2.0.0-alpha.1-pixel11", 96)
+    assert app_version(properties.replace("alpha", "stable")) == ("2.0.0-pixel11", 96)
+    app_version((root / "android/version.properties").read_text())
+    for field, invalid in (("build=1", "build=0"), ("alpha", "unknown"), ("pixel=11", "pixel=-1"),
+                           ("pixelVersionCode=96", "pixelVersionCode=2100000001")):
         try:
-            app_version(invalid_properties, invalid_source)
+            app_version(properties.replace(field, invalid))
         except ValueError:
             pass
         else:
@@ -109,7 +109,7 @@ if __name__ == "__main__":
         raise SystemExit("Usage: android_ci_metadata.py [--self-test]")
     else:
         event, ref = os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"]
-        version = app_version(Path("android/version.properties").read_text(), Path("android/app/build.gradle.kts").read_text())
+        version, _ = app_version(Path("android/version.properties").read_text())
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         repository = os.environ["GITHUB_REPOSITORY"]
         publish, tag = release_request(event, ref,

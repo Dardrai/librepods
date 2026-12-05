@@ -39,7 +39,7 @@ class NearbyAirPodsTest {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
         fun offer(rssi: Int, at: Long) = if (proximity.observe(open, "first", rssi, at))
-            visits.observe(open, at, false) else null
+            visits.observe("first", open, at, false) else null
         assertNull(offer(-90, 0))
         assertNull(offer(-55, 100))
         assertNull(offer(-55, 449))
@@ -154,38 +154,38 @@ class NearbyAirPodsTest {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
         val closed = open.copy(lidOpen = false)
-        assertEquals(open, visits.observe(open, 0, false))
-        assertNull(visits.observe(open, 100, false))
-        assertEquals(closed, visits.observe(closed, 200, false))
-        assertNull(visits.observe(closed, 201, false))
-        assertEquals(open, visits.observe(open, 300, false))
-        assertNull(visits.observe(open, 400, false))
+        assertEquals(open, visits.observe("first", open, 0, false))
+        assertNull(visits.observe("first", open, 100, false))
+        assertEquals(closed, visits.observe("first", closed, 200, false))
+        assertNull(visits.observe("first", closed, 201, false))
+        assertEquals(open, visits.observe("first", open, 300, false))
+        assertNull(visits.observe("first", open, 400, false))
         assertEquals(listOf(closed), visits.expire(30_400))
         assertEquals(emptyList<NearbyAirPods.Event>(), visits.expire(30_500))
-        assertEquals(open, visits.observe(open, 30_600, false))
+        assertEquals(open, visits.observe("first", open, 30_600, false))
     }
 
     @Test fun trustedBondSuppressesInvitationWithoutSuppressingOtherModels() {
         val visits = NearbyAirPods.Visits()
         val ours = NearbyAirPods.Event(0x2720, true)
-        assertNull(visits.observe(ours, 0, true))
-        assertEquals(NearbyAirPods.Event(0x1920, true), visits.observe(NearbyAirPods.Event(0x1920, true), 1, false))
-        visits.observe(ours.copy(lidOpen = false), 2, true)
-        assertEquals(ours, visits.observe(ours, 3, false))
+        assertNull(visits.observe("first", ours, 0, true))
+        assertEquals(NearbyAirPods.Event(0x1920, true), visits.observe("first", NearbyAirPods.Event(0x1920, true), 1, false))
+        visits.observe("first", ours.copy(lidOpen = false), 2, true)
+        assertEquals(ours, visits.observe("first", ours, 3, false))
     }
 
     @Test fun aRejectedOfferCanRetryDespiteFreshReportsButCannotRearmANewerOrOwnedVisit() {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x1920, true)
-        assertEquals(open, visits.observe(open, 10, false))
-        assertNull(visits.observe(open, 11, false))
+        assertEquals(open, visits.observe("first", open, 10, false))
+        assertNull(visits.observe("first", open, 11, false))
         visits.retry(open.modelId, 10)
-        assertEquals(open, visits.observe(open, 12, false))
+        assertEquals(open, visits.observe("first", open, 12, false))
         visits.retry(open.modelId, 10)
-        assertNull("A late rejection must not rearm the accepted replacement", visits.observe(open, 13, false))
-        assertEquals(open.copy(lidOpen = false), visits.observe(open, 14, true))
+        assertNull("A late rejection must not rearm the accepted replacement", visits.observe("first", open, 13, false))
+        assertEquals(open.copy(lidOpen = false), visits.observe("first", open, 14, true))
         visits.retry(open.modelId, 12)
-        assertNull("Ownership must keep its invitation suppressed", visits.observe(open, 15, false))
+        assertNull("Ownership must keep its invitation suppressed", visits.observe("first", open, 15, false))
     }
 
     @Test fun closingOneModelDoesNotCancelANewerInvitation() {
@@ -342,8 +342,8 @@ class NearbyAirPodsTest {
     @Test fun freshPresenceKeepsAnInvitationFromExpiringAtTheOldDeadline() {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
-        assertEquals(open, visits.observe(open, 0, false))
-        assertNull(visits.observe(open, 29_999, false))
+        assertEquals(open, visits.observe("first", open, 0, false))
+        assertNull(visits.observe("first", open, 29_999, false))
         assertTrue(visits.expire(30_000).isEmpty())
         assertTrue(visits.expire(59_998).isEmpty())
         assertEquals(listOf(open.copy(lidOpen = false)), visits.expire(59_999))
@@ -369,43 +369,103 @@ class NearbyAirPodsTest {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
         val closed = open.copy(lidOpen = false)
-        assertEquals(open, visits.observe(open, 100, false))
-        assertNull(visits.observe(closed, 99, false))
-        assertEquals(closed, visits.observe(closed, 200, false))
-        assertNull(visits.observe(open, 150, false))
-        assertEquals(open, visits.observe(open, 201, false))
+        assertEquals(open, visits.observe("first", open, 100, false))
+        assertNull(visits.observe("first", closed, 99, false))
+        assertEquals(closed, visits.observe("first", closed, 200, false))
+        assertNull(visits.observe("first", open, 150, false))
+        assertEquals(open, visits.observe("first", open, 201, false))
+    }
+
+    @Test fun expiredInvitationRejectsDelayedReportsAndRequiresFreshProximity() {
+        val visits = NearbyAirPods.Visits()
+        val open = NearbyAirPods.Event(0x2720, true)
+        fun report(at: Long) = visits.observeScan("first", open, -40, at, false, null)
+        assertNull(report(0))
+        assertEquals(open, report(350))
+        assertEquals(listOf(open.copy(lidOpen = false)), visits.expire(30_350))
+        assertNull(report(29_000))
+        assertNull(report(30_350))
+        assertNull(report(30_351))
+        assertEquals(open, report(30_701))
+    }
+
+    @Test fun onlyTheOriginalCaseCanCloseProtectedPairingAfterItsProximityCandidateChanges() {
+        val visits = NearbyAirPods.Visits()
+        val open = NearbyAirPods.Event(0x2720, true)
+        val closed = open.copy(lidOpen = false)
+        fun report(address: String, event: NearbyAirPods.Event, at: Long) =
+            visits.observeScan(address, event, -40, at, false, open.modelId)
+        assertNull(report("first", open, 0))
+        assertEquals(open, report("first", open, 350))
+        assertTrue(visits.expire(30_350, open.modelId).isEmpty())
+        assertNull(report("second", open, 30_351))
+        assertNull(report("second", open, 30_701))
+        assertNull(report("first", closed, 30_700))
+        assertNull(report("third", closed, 30_702))
+        assertEquals(closed, report("first", closed, 30_703))
+        assertEquals(open, report("second", open, 30_704))
+    }
+
+    @Test fun aPairedAdvertiserCannotCreateAnOfferWhileTheOldPairingCardIsDismissing() {
+        val visits = NearbyAirPods.Visits()
+        val open = NearbyAirPods.Event(0x2720, true)
+        val closed = open.copy(lidOpen = false)
+        fun report(address: String, event: NearbyAirPods.Event, at: Long, paired: Boolean) =
+            visits.observeScan(address, event, -40, at, paired, open.modelId)
+        assertNull(report("first", open, 0, false))
+        assertEquals(open, report("first", open, 350, false))
+        assertNull(report("first", open, 30_351, true))
+        assertEquals(closed, report("first", closed, 30_352, true))
+        assertNull(report("first", open, 30_353, true))
+        assertNull(report("paired bystander", open, 30_354, true))
+        assertNull(report("unpaired", open, 30_355, false))
+        assertEquals(open, report("unpaired", open, 30_705, false))
     }
 
     @Test fun recognizingTheAlreadyPairedIdentityClosesAnOutstandingInvitationOnce() {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
-        assertEquals(open, visits.observe(open, 0, false))
-        assertEquals(open.copy(lidOpen = false), visits.observe(open, 1, true))
-        assertNull(visits.observe(open, 2, true))
+        assertEquals(open, visits.observe("first", open, 0, false))
+        assertEquals(open.copy(lidOpen = false), visits.observe("first", open, 1, true))
+        assertNull(visits.observe("first", open, 2, true))
         assertTrue(visits.expire(30_002).isEmpty())
+    }
+
+    @Test fun aPairedCaseCannotDismissOrExtendAnotherSameModelInvitation() {
+        val open = NearbyAirPods.Event(0x2720, true)
+        val close = open.copy(lidOpen = false)
+        val visits = NearbyAirPods.Visits()
+        assertNull(visits.observe("paired", open, 0, true))
+        assertEquals(open, visits.observe("new", open, 1, false))
+        assertNull(visits.observe("paired", open, 2, true))
+        assertNull(visits.observe("paired", close, 3, true, protectedModel = open.modelId))
+        assertEquals(close, visits.observe("new", close, 4, true, protectedModel = open.modelId))
+        assertEquals(open, visits.observe("another", open, 5, false))
+        assertNull(visits.observe("paired", open, 29_999, true))
+        assertEquals(listOf(close), visits.expire(30_005))
     }
 
     @Test fun activePairingKeepsRealLidEventsAfterOwnershipBecomesKnown() {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
         val closed = open.copy(lidOpen = false)
-        assertEquals(open, visits.observe(open, 0, false))
-        assertNull(visits.observe(open, 1, true, protectedModel = open.modelId))
-        assertNull(visits.observe(open, 2, true, protectedModel = open.modelId))
+        assertEquals(open, visits.observe("first", open, 0, false))
+        assertNull(visits.observe("first", open, 1, true, protectedModel = open.modelId))
+        assertNull(visits.observe("first", open, 2, true, protectedModel = open.modelId))
         assertTrue(visits.expire(30_002, protectedModel = open.modelId).isEmpty())
-        assertEquals(closed, visits.observe(closed, 30_003, true, protectedModel = open.modelId))
-        assertNull(visits.observe(closed, 30_004, true, protectedModel = open.modelId))
-        assertNull(visits.observe(open, 30_005, true))
+        assertEquals(closed, visits.observe("first", closed, 30_003, true, protectedModel = open.modelId))
+        assertNull(visits.observe("first", closed, 30_004, true, protectedModel = open.modelId))
+        assertNull(visits.observe("first", open, 30_005, true))
     }
 
     @Test fun scannerShutdownClosesOnlyActiveInvitationsAndClearsTheirDeduplication() {
         val visits = NearbyAirPods.Visits()
         val open = NearbyAirPods.Event(0x2720, true)
-        visits.observe(open, 0, false)
-        visits.observe(NearbyAirPods.Event(0x1920, true), 1, true)
+        visits.observe("first", open, 0, false)
+        visits.observe("first", NearbyAirPods.Event(0x1920, true), 1, true)
         assertEquals(listOf(open.copy(lidOpen = false)), visits.clear())
         assertTrue(visits.clear().isEmpty())
-        assertEquals(open, visits.observe(open, 2, false))
+        assertEquals(open, visits.observe("first", open, 2, false))
     }
 
     @Test fun duplicateAndDifferentModelReportsCannotReplaceAnOpenInvitation() {
@@ -498,12 +558,12 @@ class NearbyAirPodsTest {
         val visits = NearbyAirPods.Visits()
         val active = NearbyAirPods.Event(0x2720, true)
         val other = NearbyAirPods.Event(0x1920, true)
-        visits.observe(active, 0, false)
-        visits.observe(other, 1, false)
+        visits.observe("first", active, 0, false)
+        visits.observe("first", other, 1, false)
         assertEquals(listOf(other.copy(lidOpen = false)), visits.expire(30_001, active.modelId))
         assertTrue(visits.expire(60_000, active.modelId).isEmpty())
-        assertEquals(active.copy(lidOpen = false), visits.observe(active.copy(lidOpen = false), 60_001, false))
-        assertEquals(active, visits.observe(active, 60_002, false))
+        assertEquals(active.copy(lidOpen = false), visits.observe("first", active.copy(lidOpen = false), 60_001, false))
+        assertEquals(active, visits.observe("first", active, 60_002, false))
         assertTrue(visits.expire(90_002, active.modelId).isEmpty())
         assertEquals(listOf(active.copy(lidOpen = false)), visits.expire(90_002))
     }

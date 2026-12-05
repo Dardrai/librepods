@@ -408,17 +408,14 @@ def main():
         self_test()
         return
     require(args.build_tools is not None, "--build-tools is required")
-    gradle = (ROOT / "android/app/build.gradle.kts").read_text()
-    version = app_version((ROOT / "android/version.properties").read_text(), gradle)
-    code = re.search(r"^val appVersionCode = ([0-9]+)$", gradle, re.M)
-    require(code is not None, "Cannot read APK version code")
+    version, code = app_version((ROOT / "android/version.properties").read_text())
     results = []
     notices_dir = ROOT / "android/app/build/generated/eld-assets/aac-eld"
     for variant in ("debug", "release"):
         apks = list((ROOT / "android/app/build/outputs/apk" / variant).glob("*.apk"))
         require(len(apks) == 1, "Expected exactly one " + variant + " APK")
         results.append(verify(apks[0], notices_dir, version + ("-debug" if variant == "debug" else ""),
-                              int(code[1]), args.build_tools))
+                              code, args.build_tools))
     report = {"apks": results, "encoder_source": source_bundle(results, args.build_tools, notices_dir)}
     receipt = ROOT / "android/app/build/reports/codec-packaging.json"
     receipt.parent.mkdir(parents=True, exist_ok=True)

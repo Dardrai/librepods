@@ -3,7 +3,9 @@
 Choose an attached USB dongle or a paired Bluetooth dongle under
 **Settings → Pico dongle**. USB uses the vendor HID feature collection; Bluetooth
 uses the encrypted, bonded RFCOMM service. Both share the existing controller,
-settings readers and live writers. Bluetooth controls do not require a PC, root
+settings readers and live writers. The main device list shows the dongle card
+while its control link is connected. Setup remains under **Settings → Pico
+dongle**. Bluetooth controls do not require a PC, root
 or Shizuku. USB controls use the existing root helper when Android's HID driver
 owns the shared media/control interface. Choosing a control transport never selects an audio route,
 changes volume or opens a direct AirPods connection.

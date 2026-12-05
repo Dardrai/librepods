@@ -9,7 +9,7 @@ internal interface GameNativeGateway {
     fun poll(ownerSerial: Long, nativeSerial: Long): LongArray
     fun restore(ownerSerial: Long, holdSerial: Long): LongArray
     fun beginClock(ownerSerial: Long, holdSerial: Long, expectedPeer: ByteArray,
-        expectedMediaGeneration: Long, arguments: LongArray): LongArray
+        expectedMediaGeneration: Long, arguments: LongArray, paceDrain: Boolean = false): LongArray
     fun cancelClock(ownerSerial: Long, holdSerial: Long): LongArray
     fun cancelOwner(ownerSerial: Long)
 }
@@ -31,6 +31,7 @@ internal object NativeGameTransportRules {
     const val RESTORE = 7
     const val BEGIN_CLOCK = 8
     const val CANCEL_CLOCK = 9
+    const val BEGIN_PACED_DRAIN = 10
     const val OK = 0
     const val STALE = 1
     const val BUSY = 2
@@ -51,7 +52,7 @@ internal object NativeGameTransportRules {
         peer.any { it.toInt() != -1 }
     fun timeoutRestoreSerial(operation: Int, nativeSerial: Long, holdSerial: Long): Long = when (operation) {
         POLL -> nativeSerial.takeIf { it > 0 } ?: 0
-        RESTORE, BEGIN_CLOCK, CANCEL_CLOCK -> holdSerial.takeIf { it > 0 } ?: 0
+        RESTORE, BEGIN_CLOCK, BEGIN_PACED_DRAIN, CANCEL_CLOCK -> holdSerial.takeIf { it > 0 } ?: 0
         else -> 0 // No receipt means no authority over an existing shared-app hold.
     }
     fun validPayload(operation: Int, peer: ByteArray?, generation: Long, nativeSerial: Long,
@@ -66,9 +67,10 @@ internal object NativeGameTransportRules {
                 encoderGeneration == 0L && aclHandle == 0 && holdSerial == 0L && interval == 0 && drift == 0
             RESTORE, CANCEL_CLOCK -> peer == null && generation == 0L && nativeSerial == 0L &&
                 encoderGeneration == 0L && aclHandle == 0 && holdSerial > 0 && interval == 0 && drift == 0
-            BEGIN_CLOCK -> validPeer(peer) && generation > 0 && nativeSerial == 0L &&
+            BEGIN_CLOCK, BEGIN_PACED_DRAIN -> validPeer(peer) && generation > 0 && nativeSerial == 0L &&
                 encoderGeneration > 0 && aclHandle in 0..0xeff && holdSerial > 0 &&
-                interval in setOf(9, 11) && drift in 1..500
+                interval in setOf(9, 11) && drift in 1..500 &&
+                (operation != BEGIN_PACED_DRAIN || interval == 11 && drift <= 111)
             else -> false
         }
 }

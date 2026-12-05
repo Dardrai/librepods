@@ -1,2 +1,5 @@
 ## LibrePods root module changelog
-_[See here](https://github.com/kavishdevar/librepods/releases)_
+The inherited root module's release notes are in the
+[upstream releases](https://github.com/librepods-org/librepods/releases).
+For this fork's optional Android 17 module, see
+[Native Bluetooth identity](../android/tools/bluetooth-identity-module/README.md).

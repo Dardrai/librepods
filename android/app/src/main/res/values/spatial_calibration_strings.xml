@@ -4,6 +4,11 @@
     <string name="spatial_calibration_title">Head Tracking</string>
     <string name="spatial_calibration_entry_description">Set up head tracking</string>
     <string name="spatial_head_tracking_description">Sounds stay in place as you move your head in compatible spatial audio.</string>
+    <string name="spatial_head_tracking_atmos_active">Head tracking is active in the Atmos renderer.</string>
+    <string name="spatial_head_tracking_sending_motion">Sending head motion to Android.</string>
+    <string name="spatial_head_tracking_atmos_waiting">Waiting for the Atmos renderer to use head motion.</string>
+    <string name="spatial_head_tracking_atmos_helper">For Tidal head tracking, start the Tidal Atmos helper.</string>
+    <string name="spatial_head_tracking_waiting">Waiting for compatible spatial audio.</string>
     <string name="spatial_head_tracking_recalibrate">Recalibrate Head Tracking</string>
     <string name="spatial_head_tracking_paused">Head tracking paused. Turn it off and on to retry, or recalibrate.</string>
     <string name="spatial_head_tracking_needs_spatial">Turn on Fixed Spatial Audio to use head tracking.</string>

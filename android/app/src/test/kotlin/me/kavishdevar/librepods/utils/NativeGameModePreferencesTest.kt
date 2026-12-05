@@ -8,12 +8,14 @@ import org.junit.Test
 
 class NativeGameModePreferencesTest {
     @Test fun absentLegacyPreferenceKeepsGameModeOff() {
-        assertFalse(Converters.bytesToAppleSettings(byteArrayOf(0xa0.toByte())).nativeGameModeEnabled)
+        val settings = Converters.bytesToAppleSettings(byteArrayOf(0xa0.toByte()))
+        assertFalse(settings.nativeGameModeEnabled)
+        assertNull(settings.nativeGameReceiverTargetMs)
     }
 
     @Test fun gameModeRoundTripPreservesOtherLocalChoices() {
         val settings = AppleSettings(hostAutoPause = false, earDetectionEnabled = false,
-            nativeGameModeEnabled = true, callTakeoverEnabled = false)
+            nativeGameModeEnabled = true, nativeGameReceiverTargetMs = 25, callTakeoverEnabled = false)
         assertEquals(settings, Converters.bytesToAppleSettings(Converters.appleSettingsToBytes(settings)))
     }
 }

@@ -114,6 +114,29 @@ class NativeSpatialAudioSettingTest {
         assertTrue(writes.isEmpty())
     }
 
+    @Test fun headTrackingDistinguishesTheSavedChoiceFromLiveDelivery() {
+        val enabled = NativeHeadTrackingState(enabled = true, calibrated = true, available = true, reason = "ok")
+        val state = mutableStateOf(enabled)
+        val writes = mutableListOf<Boolean>()
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                StyledList {
+                    NativeHeadTrackingSetting(state.value, connected = true, change = writes::add, setup = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Waiting for compatible spatial audio.").assertIsDisplayed()
+        compose.runOnIdle { state.value = enabled.copy(actualAudio = true, renderedSpatial = true, renderedTracking = false) }
+        compose.onNodeWithText("For Tidal head tracking, start the Tidal Atmos helper.").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(externalMotionConnected = true) }
+        compose.onNodeWithText("Waiting for the Atmos renderer to use head motion.").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(renderedTracking = true) }
+        compose.onNodeWithText("Head tracking is active in the Atmos renderer.").assertIsDisplayed()
+        compose.runOnIdle { state.value = enabled.copy(active = true) }
+        compose.onNodeWithText("Sending head motion to Android.").assertIsDisplayed()
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun pendingChoiceStaysVisibleWhileDuplicateChangesAreDisabled() {
         var writes = 0
         compose.setContent {

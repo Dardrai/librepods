@@ -232,11 +232,16 @@ class NearbyPairingControllerTest {
         controller = NearbyPairingController(context, confirmConsent = { _, _ -> false },
             onInvitationRejected = visits::retry)
         fun observe(model: Int) {
-            val observed = SystemClock.elapsedRealtimeNanos()
-            visits.observe(NearbyAirPods.Event(model, true), observed / 1_000_000, false)?.let {
-                controller.onNearbyDevice(it, observed)
+            fun report() {
+                val observed = SystemClock.elapsedRealtimeNanos()
+                visits.observeScan("first", NearbyAirPods.Event(model, true), -40, observed / 1_000_000, false, null)?.let {
+                    controller.onNearbyDevice(it, observed)
+                }
+                idle()
             }
-            idle()
+            report()
+            advance(350)
+            report()
         }
         observe(0x2720)
         val first = field("popup")

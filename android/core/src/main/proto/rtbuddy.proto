@@ -36,7 +36,7 @@ enum SensorServiceType {
 message SensorDataWX {
     int32 seq = 1;
     int32 log_type = 2;
-    bytes another_sensor_stream = 3;
+    repeated bytes another_sensor_stream = 3;
     RequestAllDescriptors request_all_descriptors = 4;
     repeated SensorDescriptor sensor_descriptor = 5;
 

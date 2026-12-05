@@ -108,6 +108,43 @@ class MotionIntervalOwnersTest {
         }
     }
 
+    @Test fun aPackedEnvelopePublishesEveryValidPoseInWireOrder() {
+        Fixture().use { fixture ->
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, Any()))
+            val packed = SensorDataWX.newBuilder().setSeq(13369).setLogType(1)
+                .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(27, 0) + motionPayload(19143)))
+                .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(28, 0) + motionPayload(19147)))
+                .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(27, 0) + motionPayload(19149)))
+                .build()
+            fixture.manager.feed(RTBuddyPacket.create(SensorDataWxBuddyPayload(packed)).rawPacket)
+            assertEquals(listOf(19143L, 19149L), fixture.motionReports.map { it.report?.counter })
+            assertEquals(listOf(BuddyState.WAITING, BuddyState.ACTIVE), fixture.motionStates.toList())
+        }
+    }
+
+    @Test fun normalEnvelopeRolloverLeavesAnUnchangedDescriptorAndActiveStreamIntact() {
+        Fixture().use { fixture ->
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, Any()))
+            fixture.manager.feed(announcement(4, 30, heart = true))
+            fixture.manager.feed(motionFrame(27, 1, sequence = 16383))
+            fixture.manager.feed(motionFrame(27, 2, sequence = 0))
+            fixture.manager.feed(announcement(1, 27))
+            fixture.manager.feed(motionFrame(27, 3, sequence = 2))
+            assertEquals(listOf(1L, 2L, 3L), fixture.motionReports.map { it.report?.counter })
+            assertEquals(listOf(4 to 1, 1 to 20_000), fixture.commands())
+            assertEquals(1L, fixture.sourceTiming.snapshot()["heart_mapping_changes"])
+
+            // A changed mapping still restarts the stream when it happens at a rollover.
+            fixture.manager.feed(motionFrame(27, 4, sequence = 16383))
+            fixture.manager.feed(motionFrame(27, 5, sequence = 0))
+            fixture.manager.feed(announcement(1, 28))
+            fixture.manager.feed(motionFrame(27, 6, sequence = 2))
+            fixture.manager.feed(motionFrame(28, 7, sequence = 3))
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 7L), fixture.motionReports.map { it.report?.counter })
+            assertEquals(listOf(4 to 1, 1 to 20_000, 4 to 1, 1 to 20_000), fixture.commands())
+        }
+    }
+
     @Test fun legacyMotionWaitsWhenHeartClaimsItsAddressThenStartsTheDiscoveredNativeServiceAtTenMs() {
         Fixture(announceMotion = false).use { fixture ->
             assertTrue(fixture.manager.setHeadTrackingEnabled(true, Any(), 10.milliseconds))
@@ -359,15 +396,16 @@ class MotionIntervalOwnersTest {
                 .addSensorDescriptor(SensorDescriptor.newBuilder().setServiceValue(service)
                     .setSensorDescriptor(ByteString.copyFrom(dictionary(heart)))).build())).rawPacket
 
-        private fun motionFrame(service: Int, counter: Long): ByteArray {
-            val payload = ByteArray(58).apply {
-                this[0] = 1
-                for (index in 0..7) this[1 + index] = ((counter * 10_000_000) ushr (8 * index)).toByte()
-                for (index in 0..3) this[54 + index] = (counter ushr (8 * index)).toByte()
-            }
+        private fun motionPayload(counter: Long) = ByteArray(58).apply {
+            this[0] = 1
+            for (index in 0..7) this[1 + index] = ((counter * 10_000_000) ushr (8 * index)).toByte()
+            for (index in 0..3) this[54 + index] = (counter ushr (8 * index)).toByte()
+        }
+
+        private fun motionFrame(service: Int, counter: Long, sequence: Int = 0): ByteArray {
             return RTBuddyPacket.create(SensorDataWxBuddyPayload(SensorDataWX.newBuilder().setLogType(3)
-                .setCommand(SensorCommand.newBuilder().setServiceValue(service)
-                    .setPayload(ByteString.copyFrom(payload))).build())).rawPacket
+                .setSeq(sequence).setCommand(SensorCommand.newBuilder().setServiceValue(service)
+                    .setPayload(ByteString.copyFrom(motionPayload(counter)))).build())).rawPacket
         }
 
         private fun dictionary(heart: Boolean = false): ByteArray {

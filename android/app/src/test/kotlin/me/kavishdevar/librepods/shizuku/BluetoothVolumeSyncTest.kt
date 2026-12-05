@@ -138,6 +138,21 @@ class BluetoothVolumeSyncTest {
         assertTrue(check())
     }
 
+    @Test fun aRootHelperThatOnlySeesAirPodsGetsAFreshWindowAfterACarVisit() {
+        val firstVisit = android.os.Binder()
+        val nextVisit = android.os.Binder()
+        sync.selectRoute(address, firstVisit)
+        loseSync()
+        elapsed += 10_000
+        sync.selectRoute(address, nextVisit)
+        assertFalse(check())
+        assertTrue(audio.writes.isEmpty())
+        elapsed += 500
+        sync.selectRoute(address, nextVisit)
+        assertTrue(check())
+        assertEquals(11, audio.volume)
+    }
+
     @Test fun losingTheSoleSelectedRouteAlsoRequiresAFreshStabilityWindowOnReturn() {
         loseSync()
         sync.selectRoute(null)
@@ -262,12 +277,13 @@ class BluetoothVolumeSyncTest {
         assertTrue(elapsed >= started + 2_000)
         assertTrue(writeTimes.all { it < started + 2_000 })
         assertEquals(listOf("volume:0", "absolute", "volume:1", "volume:2", "volume:3", "volume:4"), audio.writes)
-        elapsed += 30_000
+        elapsed += 750
         onPause() // Android completes the last already-issued write after our check has retired.
         audio.afterWrite = { audio.volume = it }
         onPause = {}
         assertTrue(check())
         assertEquals(11, audio.volume)
+        assertEquals(1, audio.writes.count { it == "volume:0" })
     }
 
     @Test fun aRejectedOrNeverAppliedMuteNeverEnablesAbsoluteVolume() {
@@ -310,44 +326,44 @@ class BluetoothVolumeSyncTest {
         assertEquals(listOf("volume:0") + (1..11).map { "volume:$it" }, audio.writes)
     }
 
-    @Test fun aBehaviorWriteFailureRetainsOnlyOurMutedLevelAndOriginalCappedRestoration() {
+    @Test fun aBehaviorWriteFailureCanRecoverOnTheNextCheck() {
         loseSync()
         audio.afterAbsolute = { throw SecurityException("Temporary binder failure") }
         assertFalse(check())
         assertEquals(0, audio.volume)
         assertEquals(0, audio.behavior)
         assertEquals(listOf("volume:0", "absolute"), audio.writes)
-        elapsed += 30_000
-        assertFalse(check())
-        elapsed += 500
+        elapsed += 750
         audio.afterAbsolute = { audio.behavior = 3 }
         assertTrue(check())
         assertEquals(11, audio.volume)
         assertEquals(listOf("volume:0", "absolute", "absolute") + (1..11).map { "volume:$it" }, audio.writes)
     }
 
-    @Test fun aRouteHandoffDiscardsPendingRestorationOfThePreviousSelectedOutput() {
+    @Test fun aRouteHandoffRestoresOnlyTheReturningOutputAtTheOwnedVolume() {
         loseSync()
         audio.afterAbsolute = { throw SecurityException("Temporary binder failure") }
         assertFalse(check())
         assertEquals(0, audio.volume)
         sync.selectRoute("00:11:22:33:44:66")
+        assertFalse(check())
+        assertEquals(listOf("volume:0", "absolute"), audio.writes)
         elapsed += 30_000
         sync.selectRoute(address)
         audio.afterAbsolute = { audio.behavior = 3 }
-        assertFalse(check())
-        elapsed += 500
         assertTrue(check())
-        assertEquals(0, audio.volume)
-        assertEquals(listOf("volume:0", "absolute", "absolute"), audio.writes)
+        assertEquals(11, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "absolute") + (1..11).map { "volume:$it" }, audio.writes)
     }
 
     @Test fun userOverrideAfterAFailedBehaviorWriteDiscardsThePendingRestoration() {
         loseSync()
         audio.afterAbsolute = { throw SecurityException("Temporary binder failure") }
         assertFalse(check())
+        sync.selectRoute("00:11:22:33:44:66")
         audio.volume = 2
         elapsed += 30_000
+        sync.selectRoute(address)
         assertFalse(check())
         elapsed += 500
         audio.afterAbsolute = { audio.behavior = 3 }
@@ -395,6 +411,10 @@ class BluetoothVolumeSyncTest {
         audio.afterWrite = { audio.volume = it; audio.routeAddress = "00:11:22:33:44:66" }
         assertFalse(check())
         assertEquals(listOf("volume:0"), audio.writes)
+        audio.routeAddress = address
+        audio.afterWrite = { audio.volume = it }
+        assertTrue(check())
+        assertEquals(11, audio.volume)
     }
 
     @Test fun manualVolumeChangeDuringPendingMuteAbortsWithoutOverwritingIt() {

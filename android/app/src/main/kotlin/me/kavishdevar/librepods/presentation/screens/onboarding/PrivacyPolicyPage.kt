@@ -40,7 +40,7 @@ fun PrivacyPolicyPage(
         ) {
             Spacer(modifier = Modifier.height(24.dp))
             Text(
-                text = "Last updated: 18 October 2026",
+                text = "Last updated: 2 December 2026",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -58,7 +58,7 @@ fun PrivacyPolicyPage(
             )
 
             Text(
-                text = "All information remains on your device unless you explicitly choose to contact support or create a GitHub issue from the app.",
+                text = "If you turn on PC audio switching, you choose a paired PC and enter its private NTPods linking code. LibrePods and NTPods then share audio routing status and selected preferences over Bluetooth. These include theme, auto-pause, Conversation Awareness volume, popup and battery display preferences, call switching, and supported AirPods settings.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )

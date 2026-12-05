@@ -28,13 +28,13 @@ static bool checked(aaudio_result_t result, const char* operation) {
 static bool matches(AAudioStream* stream, const Options& options) {
     return AAudioStream_getDeviceId(stream) == options.deviceId &&
            AAudioStream_getSampleRate(stream) == kRate &&
-           AAudioStream_getChannelCount(stream) == kChannels &&
-           AAudioStream_getChannelMask(stream) == AAUDIO_CHANNEL_5POINT1 &&
+           AAudioStream_getChannelCount(stream) == (options.stereo ? 2 : kChannels) &&
+           AAudioStream_getChannelMask(stream) == (options.stereo ? AAUDIO_CHANNEL_STEREO : AAUDIO_CHANNEL_5POINT1) &&
            AAudioStream_getFormat(stream) == AAUDIO_FORMAT_PCM_FLOAT &&
            AAudioStream_getSharingMode(stream) == AAUDIO_SHARING_MODE_SHARED &&
            AAudioStream_getDirection(stream) == AAUDIO_DIRECTION_OUTPUT &&
            AAudioStream_getUsage(stream) == AAUDIO_USAGE_MEDIA &&
-           AAudioStream_getContentType(stream) == AAUDIO_CONTENT_TYPE_MOVIE &&
+           AAudioStream_getContentType(stream) == (options.stereo ? AAUDIO_CONTENT_TYPE_MUSIC : AAUDIO_CONTENT_TYPE_MOVIE) &&
            AAudioStream_getSpatializationBehavior(stream) == (options.baseline ?
                AAUDIO_SPATIALIZATION_BEHAVIOR_NEVER : AAUDIO_SPATIALIZATION_BEHAVIOR_AUTO) &&
            !AAudioStream_isContentSpatialized(stream);
@@ -88,6 +88,7 @@ static int runStream(AAudioStream* stream, const Options& options) {
     const int64_t startupDeadline = prepare + 3000000000LL;
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream);
     if (capacity <= 0) { std::fprintf(stderr, "Invalid output buffer capacity.\n"); return 1; }
+    const int64_t totalFrames = int64_t(kRate) * options.durationSeconds;
     const int32_t prefillTarget = capacity < kRate ? capacity : kRate;
     int64_t queued = 0;
     std::array<float, kBlockFrames * kChannels> block{};
@@ -99,9 +100,8 @@ static int runStream(AAudioStream* stream, const Options& options) {
             return 1;
         }
         const int32_t frames = static_cast<int32_t>(prefillTarget - queued < kBlockFrames ? prefillTarget - queued : kBlockFrames);
-        // Prefill belongs to the pattern's first second, which is silent in both modes.
+        // The first second is silent even in the tone pattern.
         assert(queued + frames <= kRate);
-        fillFrames(block.data(), queued, frames, options.tones);
         const aaudio_result_t written = AAudioStream_write(stream, block.data(), frames, 0);
         if (!checked(written, "AAudioStream_write prefill") || written > frames) return 1;
         if (written == 0) break;
@@ -140,10 +140,10 @@ static int runStream(AAudioStream* stream, const Options& options) {
         checked(AAudioStream_requestStop(stream), "AAudioStream_requestStop after clock error");
         return 1;
     }
-    std::printf("STARTED startup_elapsed_ms=%.3f active_seconds=8 prefilled_frames=%lld\n",
-                double(start - prepare) / 1e6, static_cast<long long>(queued));
+    std::printf("STARTED startup_elapsed_ms=%.3f active_seconds=%d prefilled_frames=%lld\n",
+                double(start - prepare) / 1e6, options.durationSeconds, static_cast<long long>(queued));
     std::fflush(stdout);
-    const int64_t deadline = start + kDurationNs;
+    const int64_t deadline = start + options.durationSeconds * 1000000000LL;
     int64_t nextMetrics = start;
     while (!stopRequested) {
         const int64_t now = nowNs();
@@ -158,9 +158,9 @@ static int runStream(AAudioStream* stream, const Options& options) {
             printMetrics(stream, firstXruns);
             nextMetrics = now + 1000000000;
         }
-        if (queued < kTotalFrames) {
-            const int32_t frames = static_cast<int32_t>(kTotalFrames - queued < kBlockFrames ? kTotalFrames - queued : kBlockFrames);
-            fillFrames(block.data(), queued, frames, options.tones);
+        if (queued < totalFrames) {
+            const int32_t frames = static_cast<int32_t>(totalFrames - queued < kBlockFrames ? totalFrames - queued : kBlockFrames);
+            if (options.tones) fillFrames(block.data(), queued, frames, true);
             const int64_t writeStart = nowNs();
             if (writeStart < 0) { std::perror("clock_gettime"); failed = true; break; }
             if (stopRequested || writeStart >= deadline) break;
@@ -177,9 +177,9 @@ static int runStream(AAudioStream* stream, const Options& options) {
     }
     printMetrics(stream, firstXruns);
     std::printf("Completed active window: queued_frames=%lld max_frames=%lld elapsed_ms=%.3f signal=%d\n",
-                static_cast<long long>(queued), static_cast<long long>(kTotalFrames),
+                static_cast<long long>(queued), static_cast<long long>(totalFrames),
                 double(nowNs() - start) / 1e6, int(stopRequested));
-    if (!stopRequested && queued < kTotalFrames) {
+    if (!failed && !stopRequested && queued < totalFrames) {
         std::fprintf(stderr, "The active-window deadline ended before the complete input pattern was accepted.\n");
         failed = true;
     }
@@ -193,15 +193,18 @@ int main(int argc, char** argv) {
     Options options;
     if (!parseOptions(argc, argv, &options)) {
         std::fprintf(stderr, "Usage: %s --self-check | --silent DEVICE_ID [--baseline] | --tones DEVICE_ID [--baseline]\n"
-                     "No default action. Tones require a separate listening cue; silent mode writes zeros only.\n", argv[0]);
+                            "       %s --silent-stereo DEVICE_ID SECONDS [--baseline] (8 to 600 seconds)\n"
+                            "No default action. Tones require a separate listening cue; silent modes write zeros only.\n",
+                     argv[0], argv[0]);
         return 2;
     }
     if (options.selfCheck) { selfCheck(); return 0; }
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
     std::signal(SIGHUP, stop);
-    std::printf("Requested: device=%d pattern=%s seconds=8 peak=%.3f spatialization=%s\n",
-                options.deviceId, options.tones ? "sequential_tones" : "silence", options.tones ? kPeak : 0,
+    std::printf("Requested: device=%d pattern=%s seconds=%d peak=%.3f spatialization=%s\n",
+                options.deviceId, options.tones ? "sequential_tones" : "silence", options.durationSeconds,
+                options.tones ? kPeak : 0,
                 options.baseline ? "NEVER" : "AUTO");
     std::puts("Timestamp queue estimates are software diagnostics, not acoustic latency or codec-format evidence.");
     std::fflush(stdout);
@@ -210,11 +213,11 @@ int main(int argc, char** argv) {
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setSampleRate(builder, kRate);
-    AAudioStreamBuilder_setChannelMask(builder, AAUDIO_CHANNEL_5POINT1);
+    AAudioStreamBuilder_setChannelMask(builder, options.stereo ? AAUDIO_CHANNEL_STEREO : AAUDIO_CHANNEL_5POINT1);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
     AAudioStreamBuilder_setDeviceId(builder, options.deviceId);
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
-    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MOVIE);
+    AAudioStreamBuilder_setContentType(builder, options.stereo ? AAUDIO_CONTENT_TYPE_MUSIC : AAUDIO_CONTENT_TYPE_MOVIE);
     AAudioStreamBuilder_setSpatializationBehavior(builder, options.baseline ?
         AAUDIO_SPATIALIZATION_BEHAVIOR_NEVER : AAUDIO_SPATIALIZATION_BEHAVIOR_AUTO);
     AAudioStreamBuilder_setIsContentSpatialized(builder, false);

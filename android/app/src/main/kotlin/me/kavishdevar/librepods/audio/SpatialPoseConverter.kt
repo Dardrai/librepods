@@ -145,6 +145,7 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
     private var previousTime = 0L
     private var previousCounter: Long? = null
     private var producedPose = false
+    private var clockRepriming = false
     var invalidReason: String? = null
         private set
     var verifiedSensorGap = false
@@ -155,22 +156,34 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
 
     fun invalidate() { if (!invalidated) invalidReason = "session_changed" }
 
-    fun accept(report: MotionReport): SpatialPose? {
+    fun reprimeClock() {
+        clockRepriming = true
+        previous = null
+    }
+
+    fun accept(report: MotionReport, clockSwitchGrace: Boolean = false): SpatialPose? {
         if (invalidated) return null
         // Sensor startup uses zero-filled attitude; it cannot establish a reference or fresh rate.
         val attitudeWasZero = report.attitudeQ15.all { it == 0 }
         if (previous == null && attitudeWasZero && !fenceStartupZeros) return null
         val time = report.timestampNs
         val raw = attitude(report)
-        if (time == null || time <= 0) return retire("sensor_time_unavailable")
-        if (raw == null) return retire("unsupported_attitude")
+        if (time == null || time <= 0)
+            return if (clockRepriming || clockSwitchGrace) null else retire("sensor_time_unavailable")
+        if (raw == null) return if (clockRepriming || clockSwitchGrace) null else retire("unsupported_attitude")
         val head = (raw * rawFromHead).unit()
-        val old = previous ?: return startReference(report, time, head, attitudeWasZero)
-        return advance(report, time, head, old, attitudeWasZero)
+        if (previous == null) return startReference(report, time, head, attitudeWasZero)
+        return advance(report, time, head, attitudeWasZero, clockSwitchGrace)
     }
 
     /** The first usable report after calibration becomes the reference; it yields no pose. */
     private fun startReference(report: MotionReport, time: Long, head: Q, attitudeWasZero: Boolean): SpatialPose? {
+        if (clockRepriming) {
+            if (!attitudeWasZero) {
+                previous = head; previousTime = time; previousCounter = report.counter
+            }
+            return null
+        }
         profile.referenceTimestampNs?.let { reference ->
             if (time == reference && report.counter == profile.referenceCounter) return null
             if (time <= reference) return retire("sensor_time_changed")
@@ -181,10 +194,21 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
         return null
     }
 
-    private fun advance(report: MotionReport, time: Long, head: Q, old: Q, attitudeWasZero: Boolean): SpatialPose? {
+    private fun advance(report: MotionReport, time: Long, head: Q, attitudeWasZero: Boolean,
+        clockSwitchGrace: Boolean): SpatialPose? {
+        val old = checkNotNull(previous)
+        fun recoverClock(reason: String): SpatialPose? {
+            if (!clockSwitchGrace && !clockRepriming) return retire(reason)
+            reprimeClock()
+            return startReference(report, time, head, attitudeWasZero)
+        }
         val dt = time - previousTime
-        if (dt <= 0) return retire("sensor_time_changed")
-        if (!counterFollows(previousCounter, report.counter, previousTime, time)) return retire("sensor_counter_changed")
+        if ((clockRepriming || clockSwitchGrace) && attitudeWasZero) return recoverClock("unsupported_attitude")
+        if (dt <= 0) return recoverClock("sensor_time_changed")
+        if (!counterFollows(previousCounter, report.counter, previousTime, time))
+            return recoverClock("sensor_counter_changed")
+        if ((clockRepriming || clockSwitchGrace) && dt > 100_000_000L)
+            return recoverClock("sensor_gap")
         if (dt >= 250_000_000L) {
             val beforeCounter = previousCounter; val afterCounter = report.counter
             val step = if (beforeCounter != null && afterCounter != null)
@@ -196,7 +220,8 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
                 (old.inverse() * head).rotationVector().norm().isFinite()
             return retire("sensor_gap")
         }
-        if (fenceStartupZeros && !producedPose && (attitudeWasZero || initialHeadInverse == null)) {
+        val needsStartupReference = !clockRepriming && fenceStartupZeros && !producedPose
+        if (needsStartupReference && (attitudeWasZero || initialHeadInverse == null)) {
             // A restarted stream can deliver a retained attitude before its zero-filled startup.
             // Keep validating every placeholder's metadata, but none can establish a reference or
             // rate. The first subsequent nonzero report only primes; another must prove continuity.
@@ -206,7 +231,12 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
             return null
         }
         val omega = (old.inverse() * head).rotationVector() * (1e9 / dt)
-        if (!omega.norm().isFinite() || omega.norm() > 32.0) return retire("reference_discontinuity")
+        val rate = omega.norm()
+        if (!rate.isFinite() || rate > 32.0) return recoverClock("reference_discontinuity")
+        if (clockRepriming) {
+            if (initialHeadInverse == null) initialHeadInverse = old.inverse()
+            clockRepriming = false
+        }
         if (dt > 100_000_000L) {
             // Recovery needs evidence of missing reports, not a clock/counter/reference reset.
             if (previousCounter == null || report.counter == null) return retire("sensor_gap")

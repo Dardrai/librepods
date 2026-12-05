@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import me.kavishdevar.librepods.BuildConfig
@@ -77,7 +78,10 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         } finally { Binder.restoreCallingIdentity(identity) }
     }
 
-    override fun checkVolumeSync(address: String, owner: IPlaybackRecoveryOwner): Boolean {
+    override fun checkVolumeSync(address: String, owner: IPlaybackRecoveryOwner): Boolean =
+        checkSelectedVolumeSync(address, owner, null)
+
+    override fun checkSelectedVolumeSync(address: String, owner: IPlaybackRecoveryOwner, visit: IBinder?): Boolean {
         enforceCaller()
         check(originalContext.packageManager.checkPermission(Manifest.permission.BLUETOOTH_CONNECT,
             BuildConfig.APPLICATION_ID) == PackageManager.PERMISSION_GRANTED)
@@ -90,7 +94,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         val identity = Binder.clearCallingIdentity()
         return try {
             if (!owner.isCurrent) return false
-            volumeSync.selectRoute(selected)
+            volumeSync.selectRoute(selected, visit)
             volumeSync.check(selected, owner.asBinder()) {
                 !cleanupFailed.get() && runCatching { owner.isCurrent }.getOrDefault(false)
             }

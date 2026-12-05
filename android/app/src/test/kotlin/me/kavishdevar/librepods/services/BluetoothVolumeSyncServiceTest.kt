@@ -165,6 +165,9 @@ class BluetoothVolumeSyncServiceTest {
         order.verify(sync, times(2)).selectRoute("10:20:30:40:50:60")
         order.verify(sync, times(4)).selectRoute(null)
         order.verifyNoMoreInteractions()
+        verify(bridge, times(2)).selectVolumeSyncRoute("10:20:30:40:50:60")
+        verify(bridge, times(4)).selectVolumeSyncRoute(null)
+        verify(bridge, never()).forgetVolumeSync(device)
     }
 
     @Test fun serviceCarHandoffRequiresAFreshStabilityWindowWhenTheSamePairReturns() = runBlocking {
@@ -193,7 +196,7 @@ class BluetoothVolumeSyncServiceTest {
         assertEquals(11, volumeAudio.volume)
     }
 
-    @Test fun aCarNotificationDuringRepairRetiresPendingRestorationWithoutStartingAnotherWorker() = runBlocking {
+    @Test fun aCarNotificationStopsWritesAndReturningToAirPodsRestoresVolume() = runBlocking {
         val volumeAudio = VolumeAudio()
         val elapsed = AtomicLong()
         installRealSync(volumeAudio, elapsed)
@@ -210,7 +213,7 @@ class BluetoothVolumeSyncServiceTest {
             val callback = field("nativeAudioCallback").get(service) as AudioDeviceCallback
             callback.onAudioDevicesRemoved(emptyArray())
             workerAfter = field("bluetoothVolumeSyncJob").get(service) as Job
-            workerWasActive = workerAfter?.isActive == true
+            workerWasActive = workerAfter.isActive
         }
         checkAndJoin()
         assertNotNull(workerBefore)
@@ -222,8 +225,8 @@ class BluetoothVolumeSyncServiceTest {
         volumeAudio.behavior = 3
         elapsed.addAndGet(31_000)
         checkAndJoin()
-        assertEquals(listOf("volume:0"), volumeAudio.writes)
-        assertEquals(0, volumeAudio.volume)
+        assertEquals((0..11).map { "volume:$it" }, volumeAudio.writes)
+        assertEquals(11, volumeAudio.volume)
     }
 
     @Test fun disconnectedUnbondedOrReplacedAirPodsCannotRepairTheActiveRoute() = runBlocking {
