@@ -3,6 +3,7 @@ package me.kavishdevar.librepods.presentation.screens
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.Modifier
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.presentation.design.DesignSystem
@@ -26,6 +28,7 @@ import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -36,6 +39,18 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class DeviceListConnectionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun emptyHomeOffersBluetoothSettings() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                DeviceListScreen(emptyMap(), {}, {}, {})
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.device_list_empty_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.companion_open_bluetooth)).performClick()
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, shadowOf(context).nextStartedActivity.action)
+    }
 
     @Test fun nearbyAndDisconnectedRowsAndIconsInvokeExplicitPhoneConnectionWithoutAPc() {
         fun pod(name: String, address: String, state: ConnectionState): AppleDevice {
@@ -61,6 +76,9 @@ class DeviceListConnectionTest {
             compose.runOnIdle { PcControlsVisibility.set(ApplicationProvider.getApplicationContext(), showPc) }
             if (showPc) compose.onNodeWithText("Link PC").performScrollTo().assertIsDisplayed()
             else compose.onNodeWithText("Link PC").assertDoesNotExist()
+            val context = ApplicationProvider.getApplicationContext<Application>()
+            compose.onNodeWithText(context.getString(R.string.device_nearby)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.device_not_connected)).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Nearby AirPods").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Connect Nearby AirPods", useUnmergedTree = true).performClick()
             compose.onNodeWithText("Saved AirPods").performScrollTo().performClick()

@@ -119,7 +119,7 @@ class CompanionReleaseServiceTest {
         assertEquals("released", release())
         verify(game).close()
         verify(game, never()).resumeAfterMicrophone()
-        verify(device).disconnectControl()
+        verify(device).disconnectControl(temporaryFirmwareLoss = true)
         assertNoTakeoverMutations()
     }
 
@@ -204,8 +204,9 @@ class CompanionReleaseServiceTest {
 
     private fun disconnectCallback() {
         LibrePodsService::class.java.declaredMethods.single {
-            it.name.substringBefore('-') == "onDeviceDisconnected" && it.parameterTypes.contentEquals(arrayOf(String::class.java))
-        }.apply { isAccessible = true }.invoke(service, address.value)
+            it.name.substringBefore('-') == "onDeviceDisconnected" &&
+                it.parameterTypes.contentEquals(arrayOf(String::class.java, Boolean::class.javaPrimitiveType))
+        }.apply { isAccessible = true }.invoke(service, address.value, true)
     }
 
     private suspend fun release(): String = handoffHost().companionOperation("release", address.value) { intentCurrent.get() }

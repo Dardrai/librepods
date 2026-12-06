@@ -23,12 +23,20 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
 class MotionIntervalOwnersTest {
-    @Test fun directedMotionRequiresPublishedHostCapabilityAndMatchingEarbuds() {
+    @Test fun directedMotionRequiresTheHostCapabilityAndDoesNotStopAtTheFirstSupportedBuild() {
         val pro3 = AppleMetadata(model = AirPodsModel.AIRPODS_PRO_3, version1 = "9B47")
         assertTrue(pro3.supportsDirectedMotion(true))
         assertFalse(pro3.supportsDirectedMotion(false))
         assertFalse(pro3.copy(model = AirPodsModel.AIRPODS_3).supportsDirectedMotion(true))
-        assertFalse(pro3.copy(version1 = "9A348").supportsDirectedMotion(true))
+        for (build in listOf("9B48", "10C123")) {
+            assertTrue(pro3.copy(version1 = build).supportsDirectedMotion(true))
+            assertFalse(pro3.copy(version1 = build).supportsDirectedMotion(false))
+        }
+        val packedNextBuild = ((10 shl 20) or (2 shl 16) or (123 shl 4)).toString()
+        assertTrue(pro3.copy(version1 = "", version3 = packedNextBuild).supportsDirectedMotion(true))
+        for (build in listOf("9A348", "9B9", "10C123a", "")) {
+            assertFalse(pro3.copy(version1 = build).supportsDirectedMotion(true))
+        }
     }
 
     @Test fun directedMotionStartsAfterTheBaseServiceAcknowledgesFifo() {
@@ -84,6 +92,28 @@ class MotionIntervalOwnersTest {
             assertEquals(listOf(4 to 1, 4 to 1, 1 to 20_000), fixture.commands())
             assertEquals(listOf(2 to 0x50, 0 to 0x10, 0 to 0x10), fixture.writes.map(::settingsEnvelope)
                 .map { it.logType to it.serviceSettings.serviceValue })
+        }
+    }
+
+    @Test fun directedAcknowledgementWithoutMotionKeepsTheOwnerAndFallsBackForTheConnection() {
+        Fixture(directedMotion = true).use { fixture ->
+            val owner = Any()
+            val fallback = CountDownLatch(1)
+            fixture.accept = { command ->
+                if (command == (1 to 20_000) && settingsEnvelope(fixture.writes.last()).logType == 0) fallback.countDown()
+                true
+            }
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner))
+            fixture.manager.feed(startAck(16))
+            assertTrue(fallback.await(5, TimeUnit.SECONDS))
+            fixture.manager.feed(motionFrame(16, 1))
+            assertEquals(1, fixture.motionReports.size)
+            assertTrue(fixture.owners.wanted())
+
+            val directedWrites = fixture.writes.count { settingsEnvelope(it).logType == 2 }
+            assertTrue(fixture.manager.setHeadTrackingEnabled(false, owner))
+            assertTrue(fixture.manager.setHeadTrackingEnabled(true, owner))
+            assertEquals(directedWrites, fixture.writes.count { settingsEnvelope(it).logType == 2 })
         }
     }
 

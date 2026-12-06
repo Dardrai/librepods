@@ -27,6 +27,7 @@ bool fail_open = false, fail_reset = false, fail_encode = false, fail_alloc = fa
 bool accept = true, oversized_read = false;
 bool negative_read = false, unaligned_read = false, failed_peer_read = false;
 bool custom_codec = false, custom_peer = false, reject_codec = false, reject_params = false;
+unsigned primer_frames = 10;
 bool catch_up = false;
 bool finite_clock = false;
 bool pair_packets = false;
@@ -348,8 +349,8 @@ void scheduler_cases() {
         defaults(); start();
         for (unsigned i = 0; i <= 20; ++i) tick(i);
         const auto health = eld::encoder_status();
-        assert(health.packets == 21 && health.send_calls == 21 && health.pcm_read_calls == 11);
-        assert(health.pcm_read_bytes == 11 * kTestPcmBytes && health.max_gap_us == 10000);
+        assert(health.packets == 21 && health.send_calls == 21 && health.pcm_read_calls == 21 - primer_frames);
+        assert(health.pcm_read_bytes == (21 - primer_frames) * kTestPcmBytes && health.max_gap_us == 10000);
         assert(health.clock_rebases == 0 && health.burst_max == 1);
     };
     const auto first = payloads.size();
@@ -373,7 +374,7 @@ void scheduler_cases() {
         assert(health.packets - before >= 1 && health.packets - before <= 4);
     }
     assert(callbacks <= 17 && health.packets == (now - 1000000) / 10000 + 1);
-    assert(health.clock_rebases == 0 && reads - reads_before == health.packets - 10);
+    assert(health.clock_rebases == 0 && reads - reads_before == health.packets - primer_frames);
     assert(health.pcm_read_bytes == health.pcm_read_calls * kTestPcmBytes);
     for (size_t i = first; i < payloads.size(); ++i) {
         assert(timestamps[i] == (i - first) * 480);
@@ -415,13 +416,13 @@ void scheduler_cases() {
         assert(health.packets == 21 && health.underflows == 1 && health.rebased_periods == 1);
         assert(health.continuity.last_underflow_due_lag_us == 6000 &&
                health.continuity.last_underflow_next_due_us == 1220000);
-        assert(health.pcm_read_calls == 12 && health.pcm_read_bytes == 11 * kTestPcmBytes + available);
+        assert(health.pcm_read_calls == 22 - primer_frames && health.pcm_read_bytes == (21 - primer_frames) * kTestPcmBytes + available);
         pcm_available = SIZE_MAX;
         tick(22); // The timer is back on its original 1220 ms phase.
         tick(22);
         health = eld::encoder_status();
-        assert(health.packets == 22 && health.pcm_read_calls == 13 && health.burst_max == 1);
-        assert(health.pcm_read_bytes == 12 * kTestPcmBytes && timestamps.back() == 21 * 480);
+        assert(health.packets == 22 && health.pcm_read_calls == 23 - primer_frames && health.burst_max == 1);
+        assert(health.pcm_read_bytes == (22 - primer_frames) * kTestPcmBytes && timestamps.back() == 21 * 480);
         tick(23);
         assert(eld::encoder_status().packets == 23 && timestamps.back() == 22 * 480);
     }
@@ -453,23 +454,23 @@ void scheduler_cases() {
 
     defaults(); start();
     const auto reads_before_resume = reads;
-    for (unsigned i = 0; i < 9; ++i) tick(i);
-    send_at(1106000); // Last primer was due at 1090 ms.
+    for (unsigned i = 0; i + 1 < primer_frames; ++i) tick(i);
+    send_at(1000000 + (primer_frames - 1) * 10000 + 16000); // Last primer is 16 ms late.
     assert(encoder_status().primer_remaining == 0 && reads == reads_before_resume);
-    tick(11);
-    tick(11);
-    assert(encoder_status().packets == 11 && encoder_status().burst_max == 1);
-    assert(reads == reads_before_resume + 1 && timestamps.back() == 10 * 480);
+    tick(primer_frames + 1);
+    tick(primer_frames + 1);
+    assert(encoder_status().packets == primer_frames + 1 && encoder_status().burst_max == 1);
+    assert(reads == reads_before_resume + 1 && timestamps.back() == primer_frames * 480);
 
     defaults(); start(); tick(0); now = 1475000;
     encoder->send_frames(now);
     assert(eld::encoder_status().packets == 2 && eld::encoder_status().clock_rebases == 1);
     const auto primer_reads = reads;
-    for (unsigned i = 1; i <= 8; ++i) {
+    for (unsigned i = 1; i <= primer_frames - 2; ++i) {
         encoder->send_frames(now + i * 10000);
         assert(eld::encoder_status().packets == i + 2 && reads == primer_reads);
     }
-    encoder->send_frames(now + 90000);
+    encoder->send_frames(now + (primer_frames - 1) * 10000);
     assert(reads == primer_reads + 1 && eld::encoder_status().burst_max == 1); // A late primer never bursts.
     const auto metrics = eld::encoder_status();
     encoder->reset(); encoder->send_frames(now + 15000000);
@@ -481,7 +482,7 @@ void scheduler_cases() {
 void timing_cases() {
     auto begin = [] {
         defaults(); start();
-        for (unsigned i = 0; i < 10; ++i) tick(i);
+        for (unsigned i = 10 - primer_frames; i < 10; ++i) tick(i);
         assert(encoder_status().pcm_read_calls == 0);
     };
     begin();
@@ -492,8 +493,8 @@ void timing_cases() {
     tick(10);
     auto health = encoder_status();
     assert(health.active && !health.failed && health.underflows == 0);
-    assert(health.packets == 11 && health.pcm_read_calls == 1 && health.pcm_read_bytes == kTestPcmBytes);
-    assert(timestamps.back() == 10 * 480);
+    assert(health.packets == primer_frames + 1 && health.pcm_read_calls == 1 && health.pcm_read_bytes == kTestPcmBytes);
+    assert(timestamps.back() == primer_frames * 480);
     assert(health.pcm_read_max_us == (finite_clock ? 9000U : 0U));
     assert(health.pcm_read_slow_calls == (finite_clock ? 1U : 0U));
     assert(health.encode_max_us == (finite_clock ? 250U : 0U));
@@ -505,7 +506,7 @@ void timing_cases() {
     pcm_read_delay_us = 1000;
     tick(12);
     health = encoder_status();
-    assert(health.underflows == 0 && health.packets == 13);
+    assert(health.underflows == 0 && health.packets == primer_frames + 3);
     assert(health.pcm_read_slow_calls == (finite_clock ? 2U : 0U));
     assert(health.pcm_read_max_us == (finite_clock ? 9000U : 0U));
     assert(health.callback_max_us == (finite_clock ? 9950U : 0U));
@@ -516,7 +517,7 @@ void timing_cases() {
         read_clock_fault = fault;
         tick(10); // Zero/backwards clocks must not turn into giant unsigned durations.
         health = encoder_status();
-        assert(health.active && health.packets == 11 && health.underflows == 0);
+        assert(health.active && health.packets == primer_frames + 1 && health.underflows == 0);
         assert(health.pcm_read_max_us == 0 && health.pcm_read_slow_calls == 0);
         assert(health.encode_max_us == 0 && health.enqueue_max_us == 0 && health.callback_max_us == 0);
     }
@@ -525,7 +526,7 @@ void timing_cases() {
 void diagnostic_cases() {
     auto begin = [] {
         defaults(); monotonic_now = 1000000; start();
-        for (unsigned i = 0; i < 10; ++i) tick(i);
+        for (unsigned i = 10 - primer_frames; i < 10; ++i) tick(i);
     };
     constexpr std::array<uint64_t, 6> limits{100, 500, 1000, 5000, 10000, 20000};
     for (uint64_t duration : {0U, 99U, 100U, 499U, 500U, 999U, 1000U,
@@ -553,25 +554,25 @@ void diagnostic_cases() {
     const auto counts = health.pcm_read_duration_counts;
     encoder->reset(); health = encoder_status();
     assert(health.feeding_resets == 1 && health.feeding_read_calls == 0 && health.feeding_read_bytes == 0);
-    assert(health.primer_remaining == 10 && health.primer_aus == 10);
+    assert(health.primer_remaining == primer_frames && health.primer_aus == primer_frames);
     assert(health.pcm_read_calls == 3 && health.pcm_read_duration_counts == counts);
     accept = false; tick(13);
-    assert(encoder_status().primer_remaining == 10 && encoder_status().primer_aus == 10);
+    assert(encoder_status().primer_remaining == primer_frames && encoder_status().primer_aus == primer_frames);
     accept = true; empty_encodes = 1; tick(14);
-    assert(encoder_status().primer_remaining == 10 && encoder_status().primer_aus == 10);
+    assert(encoder_status().primer_remaining == primer_frames && encoder_status().primer_aus == primer_frames);
     tick(15);
-    assert(encoder_status().primer_remaining == 9 && encoder_status().primer_aus == 11);
+    assert(encoder_status().primer_remaining == primer_frames - 1 && encoder_status().primer_aus == primer_frames + 1);
     encoder->flush(); health = encoder_status();
-    assert(health.feeding_resets == 2 && health.primer_remaining == 10 && health.primer_aus == 11);
+    assert(health.feeding_resets == 2 && health.primer_remaining == primer_frames && health.primer_aus == primer_frames + 1);
     encoder->cleanup(); health = encoder_status();
-    assert(health.primer_remaining == 0 && health.primer_aus == 11 && health.feeding_resets == 2);
+    assert(health.primer_remaining == 0 && health.primer_aus == primer_frames + 1 && health.feeding_resets == 2);
     defaults(); start(); health = encoder_status();
     assert(health.feeding_resets == 0 && health.primer_aus == 0 && health.pcm_read_calls == 0);
     for (auto count : health.pcm_read_duration_counts) assert(count == 0);
     encoder->cleanup();
 
     begin();
-    assert(encoder_status().continuity.last_media_us == 0); // Ten accepted primers are not music.
+    assert(encoder_status().continuity.last_media_us == 0); // Accepted primers are not music.
     tick(10);
     auto continuity = encoder_status().continuity;
     assert(continuity.max_gap_us == 0 && continuity.last_media_us == (finite_clock ? 1100000U : 0U));
@@ -604,7 +605,7 @@ void diagnostic_cases() {
     assert(continuity.max_gap_end_us == (finite_clock ? 1160500U : 0U));
     assert(continuity.last_media_us == (finite_clock ? 1170500U : 0U));
     encoder->flush();
-    for (unsigned i = 500; i <= 510; ++i) tick(i);
+    for (unsigned i = 510 - primer_frames; i <= 510; ++i) tick(i);
     continuity = encoder_status().continuity;
     assert(continuity.last_media_us == (finite_clock ? 6100500U : 0U));
     assert(continuity.max_gap_us == 0 && continuity.max_gap_end_us == 0);
@@ -623,12 +624,12 @@ void source_conservation_cases() {
         assert(encoder_status().pcm_read_bytes == source.consumed * 2 * kTestPcmWidth);
         assert(encoder_status().underflows == 0 && encoder_status().host_discards == 0);
     };
-    for (unsigned i = 0; i < 10; ++i) deliver(1000000 + i * 10000);
-    assert(source.produced == 4800 && source.consumed == 0);
-    assert(encoder_status().primer_aus == 10 && encoder_status().primer_remaining == 0);
-    for (unsigned i = 10; i <= 60; ++i) {
+    for (unsigned i = 0; i < primer_frames; ++i) deliver(1000000 + i * 10000);
+    assert(source.produced == primer_frames * 480 && source.consumed == 0);
+    assert(encoder_status().primer_aus == primer_frames && encoder_status().primer_remaining == 0);
+    for (unsigned i = primer_frames; i <= 60; ++i) {
         now = 1000000 + i * 10000; deliver(now);
-        assert(source.resident() == 4800); // Equal rates retain the primer's upstream reserve.
+        assert(source.resident() == primer_frames * 480); // Equal rates retain the primer's upstream reserve.
     }
     if (finite_clock) {
         const uint8_t target[] = {1,2,3,4,5,6};
@@ -656,11 +657,11 @@ void source_conservation_cases() {
     const auto before_reset = source.resident();
     encoder->reset();
     assert(encoder_status().feeding_resets == 1 && encoder_status().feeding_read_calls == 0);
-    for (unsigned i = 0; i < 10; ++i) { now += 10000; deliver(now); }
-    assert(source.resident() == before_reset + 4800 && encoder_status().primer_aus == 20);
+    for (unsigned i = 0; i < primer_frames; ++i) { now += 10000; deliver(now); }
+    assert(source.resident() == before_reset + primer_frames * 480 && encoder_status().primer_aus == primer_frames * 2);
     assert(encoder_status().feeding_read_calls == 0 && encoder_status().feeding_read_bytes == 0);
     now += 10000; deliver(now);
-    assert(source.resident() == before_reset + 4800 && encoder_status().feeding_read_calls == 1);
+    assert(source.resident() == before_reset + primer_frames * 480 && encoder_status().feeding_read_calls == 1);
     assert(encoder_status().feeding_read_bytes == kTestPcmBytes);
     encoder->cleanup();
     defaults();
@@ -971,12 +972,12 @@ void clock_catch_up_cases() {
 void packet_pair_cases() {
     start();
     for (unsigned i = 0; i < 12; ++i) tick(i);
-    assert(payloads.size() == 12 && reads == 2);
+    assert(payloads.size() == 12 && reads == 12 - primer_frames);
     pair_packets = true;
     tick(12);
-    assert(payloads.size() == 12 && reads == 3);
+    assert(payloads.size() == 12 && reads == 13 - primer_frames);
     tick(13);
-    assert(payloads.size() == 13 && reads == 4 && timestamps.back() == 12 * 480);
+    assert(payloads.size() == 13 && reads == 14 - primer_frames && timestamps.back() == 12 * 480);
     assert(payloads.back().size() == 28 && payloads.back()[1] == 12 && payloads.back()[15] == 13);
 
     tick(14);
@@ -1021,6 +1022,7 @@ int main(int argc, char** argv) {
     if (custom_peer) host.peer_params = native_peer_params;
     host.catch_up_after_stall = catch_up;
     host.compact_silence_primer = custom_codec && custom_peer;
+    primer_frames = host.compact_silence_primer ? 4 : 10;
     if (finite_clock) { host.monotonic_us = clock_us; host.clock_opportunity=clock_opportunity; host.wait_until_us=wait_until; }
     if (test_pair) host.pair_frames = [](uint64_t) { return pair_packets; };
     auto invalid_host = host; invalid_host.allocate = nullptr;
@@ -1045,33 +1047,33 @@ int main(int argc, char** argv) {
     start();
     assert(eld::encoder_status().active && encoder->effective_frame_size() == 672);
     assert(eld::encoder_status().peer[5] == 6);
-    for (unsigned i = 0; i < 10; ++i) tick(i);
-    assert(reads == 0 && zero_inputs == 10 && payloads.size() == 10);
+    for (unsigned i = 0; i < primer_frames; ++i) tick(i);
+    assert(reads == 0 && zero_inputs == primer_frames && payloads.size() == primer_frames);
     const uint8_t primer_bytes = host.compact_silence_primer ? 4 : 10;
-    for (unsigned i = 0; i < 10; ++i) {
+    for (unsigned i = 0; i < primer_frames; ++i) {
         const auto& packet = payloads[i];
         assert(packet.size() == eld::kAuHeaderSize + primer_bytes && packet[1] == i && packet[3] == primer_bytes);
         assert(timestamps[i] == 480 * i);
         if (host.compact_silence_primer)
             assert(std::equal(eld::kStereoSilenceAu.begin(), eld::kStereoSilenceAu.end(), packet.begin() + 4));
     }
-    tick(10);
-    assert(reads == 1 && payloads.size() == 11 && timestamps.back() == 4800);
-    const std::array<uint8_t,4> header{0xb0,0x0a,0x10,0x0a};
+    tick(primer_frames);
+    assert(reads == 1 && payloads.size() == primer_frames + 1 && timestamps.back() == primer_frames * 480);
+    const std::array<uint8_t,4> header{0xb0,static_cast<uint8_t>(primer_frames),0x10,0x0a};
     assert(std::equal(header.begin(), header.end(), payloads.back().begin()));
     assert(payloads.back().size() == 14 && std::all_of(payloads.back().begin() + 4, payloads.back().end(),
                                                        [](uint8_t b) { return b == 0x7a; }));
-    tick(10); // Duplicate tick cannot emit another packet.
-    assert(payloads.size() == 11);
+    tick(primer_frames); // Duplicate tick cannot emit another packet.
+    assert(payloads.size() == primer_frames + 1);
     encoder->queue_length(12);
-    tick(11);
-    assert(payloads.size() == 11 && reads == 1);
+    tick(primer_frames + 1);
+    assert(payloads.size() == primer_frames + 1 && reads == 1);
     encoder->queue_length(0);
     read_limit = kTestPcmBytes / 2;
-    tick(12);
-    assert(payloads.size() == 11 && eld::encoder_status().underflows == 1);
-    tick(13);
-    assert(payloads.size() == 12 && reads == 3);
+    tick(primer_frames + 2);
+    assert(payloads.size() == primer_frames + 1 && eld::encoder_status().underflows == 1);
+    tick(primer_frames + 3);
+    assert(payloads.size() == primer_frames + 2 && reads == 3);
     const auto previous_timestamp = timestamps.back();
     const auto previous_generation = eld::encoder_status().generation;
     encoder->flush();
@@ -1114,9 +1116,9 @@ int main(int argc, char** argv) {
     accept = false; tick(13); // A dropped primer does not count as priming the AirPods.
     accept = true;
     const auto before_resume_reads = reads;
-    for (unsigned i = 14; i < 23; ++i) tick(i);
-    assert(reads == before_resume_reads && eld::encoder_status().packets == before_priming_flush + 9);
-    tick(23);
+    for (unsigned i = 14; i < 13 + primer_frames; ++i) tick(i);
+    assert(reads == before_resume_reads && eld::encoder_status().packets == before_priming_flush + primer_frames - 1);
+    tick(13 + primer_frames);
     assert(reads == before_resume_reads + 1 && eld::encoder_status().active && failures == 5);
     encoder->cleanup();
     assert(eld::encoder_status().host_discards == 3 && allocations.empty());
@@ -1124,6 +1126,7 @@ int main(int argc, char** argv) {
     assert(eld::make_configuration(cie, sizeof(cie), 192000));
     start(); tick(0);
     assert(eld::encoder_status().active && payloads.back().size() == 14 && payloads.back()[3] == 10);
+    assert(eld::encoder_status().primer_remaining == 9);
     encoder->cleanup();
     defaults(); start(); fail_reset = true; encoder->reset();
     assert(failures == 6 && eld::encoder_status().host_discards == 0 && allocations.empty());

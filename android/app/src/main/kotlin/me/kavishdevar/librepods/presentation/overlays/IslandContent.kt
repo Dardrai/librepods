@@ -581,11 +581,13 @@ fun IslandContent(
                             val showRing = currentBatteryStyle == IslandBatteryStyle.CIRCLE || currentBatteryStyle == IslandBatteryStyle.CIRCLE_TEXT
                             val showText = currentBatteryStyle == IslandBatteryStyle.TEXT || currentBatteryStyle == IslandBatteryStyle.CIRCLE_TEXT
 
+                            val batteryBounds = if (!expandedContent) Modifier.size(compactBatterySize).testTag("island-compact-battery")
+                                else Modifier.heightIn(max = 64.dp).fillMaxHeight(0.8f).aspectRatio(1f)
                             if (!paired || !expandedContent) BoxWithConstraints(
-                                modifier = if (!expandedContent) Modifier.size(compactBatterySize).testTag("island-compact-battery") else Modifier
-                                    .heightIn(max = 64.dp)
-                                    .fillMaxHeight(0.8f)
-                                    .aspectRatio(1f),
+                                modifier = if (showRing || showText) batteryBounds.islandBatterySemantics(
+                                    compactCell?.takeIf { paired } ?: IslandBatteryCell(BatteryComponent.HEADSET,
+                                        displayBatteryLevel?.takeIf { it in 0..100 }, batteryLive, charging = false, ageSeconds = null)
+                                ) else batteryBounds,
                                 contentAlignment = Alignment.Center
                             ) {
                                 val isDarkTheme = backgroundColor.luminance() < 0.5f
@@ -808,17 +810,15 @@ internal fun rememberIslandBatteryGauge(component: BatteryComponent, level: Int?
 }
 
 @Composable
-private fun IslandBatteryIndicator(cell: IslandBatteryCell, style: IslandBatteryStyle, textColor: Color,
-    owner: String?, motionEnabled: Boolean, frozen: Boolean, modifier: Modifier) {
-    val gaugeLevel = if (style == IslandBatteryStyle.CIRCLE || style == IslandBatteryStyle.CIRCLE_TEXT)
-        rememberIslandBatteryGauge(cell.component, cell.level, motionEnabled, frozen, owner) else cell.level?.toFloat() ?: 0f
-    val label = stringResource(when (cell.component) {
+private fun islandBatteryLabel(component: BatteryComponent): String =
+    stringResource(when (component) {
         BatteryComponent.LEFT -> R.string.island_battery_left
         BatteryComponent.RIGHT -> R.string.island_battery_right
         BatteryComponent.CASE -> R.string.island_battery_case
         BatteryComponent.HEADSET -> R.string.island_battery_headset
     })
-    val percentage = cell.level?.let { "$it%" } ?: "\u2014"
+@Composable
+private fun Modifier.islandBatterySemantics(cell: IslandBatteryCell, label: String = islandBatteryLabel(cell.component)): Modifier {
     val age = if (!cell.live && cell.ageSeconds != null)
         islandAgeText(islandAgeBucket(cell.ageSeconds)) else null
     val freshness = stringResource(when {
@@ -826,11 +826,22 @@ private fun IslandBatteryIndicator(cell: IslandBatteryCell, style: IslandBattery
         cell.live -> R.string.island_battery_current
         else -> R.string.island_battery_cached
     })
+    val percentage = cell.level?.let { "$it%" } ?: "\u2014"
     val description = "$label, $percentage, $freshness" + (age?.let { ", ${stringResource(R.string.island_battery_last_seen, it)}" } ?: "") +
         if (cell.charging) ", ${stringResource(R.string.island_battery_charging)}" else ""
+    return clearAndSetSemantics { contentDescription = description }
+}
+
+@Composable
+private fun IslandBatteryIndicator(cell: IslandBatteryCell, style: IslandBatteryStyle, textColor: Color,
+    owner: String?, motionEnabled: Boolean, frozen: Boolean, modifier: Modifier) {
+    val gaugeLevel = if (style == IslandBatteryStyle.CIRCLE || style == IslandBatteryStyle.CIRCLE_TEXT)
+        rememberIslandBatteryGauge(cell.component, cell.level, motionEnabled, frozen, owner) else cell.level?.toFloat() ?: 0f
+    val label = islandBatteryLabel(cell.component)
+    val percentage = cell.level?.let { "$it%" } ?: "\u2014"
     val color = if (!cell.live || cell.level == null) textColor.copy(alpha = 0.5f)
         else if (cell.level <= 25) Color(0xFFFF453A) else Color(0xFF00D352)
-    Column(modifier.clearAndSetSemantics { contentDescription = description }, horizontalAlignment = Alignment.CenterHorizontally,
+    Column(modifier.islandBatterySemantics(cell, label), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (style == IslandBatteryStyle.CIRCLE || style == IslandBatteryStyle.CIRCLE_TEXT) {

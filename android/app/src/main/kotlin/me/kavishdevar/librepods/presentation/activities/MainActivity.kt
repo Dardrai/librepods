@@ -49,12 +49,14 @@ import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
 import me.kavishdevar.librepods.bluetooth.nearbyDevicesPermissions
+import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.NightTheme
 import me.kavishdevar.librepods.presentation.navigation.NavigationRoot
 import me.kavishdevar.librepods.presentation.screens.onboarding.OnboardingScreen
 import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import me.kavishdevar.librepods.repository.AppDataRepository
+import me.kavishdevar.librepods.services.FirmwareUpdateNotifications
 import me.kavishdevar.librepods.services.LibrePodsService
 import me.kavishdevar.librepods.utils.XposedState
 
@@ -68,13 +70,17 @@ class MainActivity: ComponentActivity() {
     }
 
     val appDataRepository by lazy { (application as LibrePodsApplication).appDataRepository }
+    private val firmwareDestination = MutableStateFlow<MacAddress?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        firmwareDestination.value = if (savedInstanceState == null) FirmwareUpdateNotifications.destination(intent)
+            else savedInstanceState.getString("firmware_destination")?.let(::MacAddress)
         enableEdgeToEdge()
 
         setContent {
             val settings by appDataRepository.settings.collectAsState()
+            val firmwareDevice by firmwareDestination.collectAsState()
 
             val systemDarkTheme = isSystemInDarkTheme()
 
@@ -108,12 +114,21 @@ class MainActivity: ComponentActivity() {
 //                windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 //                windowInsetsController.hide(WindowInsetsCompat.Type.statusBars())
 
-                    Main()
+                    Main(firmwareDevice = firmwareDevice, firmwareOpened = { firmwareDestination.value = null })
                 }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        firmwareDestination.value = FirmwareUpdateNotifications.destination(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("firmware_destination", firmwareDestination.value?.value)
+    }
 }
 
 @Composable
@@ -131,6 +146,8 @@ internal fun RefreshRatePreference(enabled: Boolean) {
 @Composable
 fun Main(
     appDataRepository: AppDataRepository = (LocalContext.current.applicationContext as LibrePodsApplication).appDataRepository,
+    firmwareDevice: MacAddress? = null,
+    firmwareOpened: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val librepodsService = remember { mutableStateOf<LibrePodsService?>(null) }
@@ -205,6 +222,8 @@ fun Main(
             }
         },
         devicesState = devicesState,
+        firmwareDevice = firmwareDevice,
+        firmwareOpened = firmwareOpened,
         refreshDeviceSettings = { device ->
             librepodsService.value?.refreshDeviceSettings(device) ?: DeviceSettingsRefreshResult.UNAVAILABLE
         }

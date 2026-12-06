@@ -102,7 +102,7 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
-import me.kavishdevar.librepods.core.devices.effectiveAllowOff
+import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.core.devices.effectiveEarDetection
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
@@ -230,6 +230,7 @@ class LibrePodsService: Service() {
     private val microphoneStarts = ConcurrentHashMap<MacAddress, Job>()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val firmwareNotifications by lazy { FirmwareUpdateNotifications(this) }
     private val settingsRefresher: SettingsRefresher = SettingsRefresher(serviceScope, { destroying }, { audioControllers[it] },
         ::refreshDeviceIsCurrent, ::callBlocksSettingsRefresh, { microphoneOwners.isNotEmpty() || bleCaptureBlocked },
         { handoffHost.anyOperation() })
@@ -331,10 +332,6 @@ class LibrePodsService: Service() {
         (application as LibrePodsApplication).widgetConfigRepository
     }
 
-    private val heartRateRepository by lazy {
-        (application as LibrePodsApplication).heartRateRepository
-    }
-
     @Suppress("unused")
     private val recordingRepository by lazy {
         (application as LibrePodsApplication).recordingRepository
@@ -432,6 +429,7 @@ class LibrePodsService: Service() {
             return
         }
         startedWithPermissions = true
+        firmwareNotifications.createChannel()
         dongleControls.restore()
         companionHolds.restore()
         startPrivilegedAccess()
@@ -1071,7 +1069,7 @@ class LibrePodsService: Service() {
         } catch (_: SecurityException) { stopSelf() }
     }
 
-    private fun onDeviceDisconnected(mac: MacAddress) {
+    private fun onDeviceDisconnected(mac: MacAddress, temporaryFirmwareLoss: Boolean = false) {
         (devices.value[mac] as? AppleDevice)?.let {
             retireHeadGestures(it)
             clearHeartRateAlert(it)
@@ -1079,7 +1077,7 @@ class LibrePodsService: Service() {
         (devices.value[mac] as? AppleDevice)?.let { nearbyDeferral.observeMedia(it, BluetoothProfile.STATE_DISCONNECTED) }
         detachExperimentalAudio(mac)
         Log.i(TAG, "Device disconnected: ${mac.toRedactedString()}")
-        devices.value[mac]?.let { if (it is AppleDevice) it.disconnectControl() else it.disconnect() }
+        devices.value[mac]?.let { if (it is AppleDevice) it.disconnectControl(temporaryFirmwareLoss) else it.disconnect() }
         updateDeviceNotification(device = devices.value[mac] ?: return)
     }
 
@@ -1122,6 +1120,7 @@ class LibrePodsService: Service() {
                             }
                         } else {
                             devices.value.values.filterIsInstance<AppleDevice>().forEach {
+                                it.aacp.disallowFirmwareResume()
                                 bluetoothVolumeSync.forget(it)
                                 companionBridge.forgetVolumeSync(it)
                             }
@@ -1147,6 +1146,7 @@ class LibrePodsService: Service() {
                             onDeviceDisconnected(address)
                             deviceJobs.remove(address)?.forEach { it.cancel() }
                             _devices.update { it - address }
+                            firmwareNotifications.forget(address)
                             updateConnectedAudioOutputs()
                             batteryTracker.forget(address)
                             nearbyDeferral.forget(address)
@@ -1183,11 +1183,13 @@ class LibrePodsService: Service() {
                             }
                         }
 
-                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> onDeviceDisconnected(
-                            MacAddress(
-                                bluetoothDevice.address
-                            )
-                        )
+                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                            val address = MacAddress(bluetoothDevice.address)
+                            val transport = intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO)
+                            val apple = devices.value[address] as? AppleDevice
+                            if (transport != BluetoothDevice.TRANSPORT_LE || apple?.aacp?.captureAudioSocket() == null)
+                                onDeviceDisconnected(address, temporaryFirmwareLoss = true)
+                        }
 
                         BluetoothDevice.ACTION_UUID -> serviceScope.launch(Dispatchers.IO) { onDeviceConnected(bluetoothDevice) }
                     }
@@ -1311,6 +1313,9 @@ class LibrePodsService: Service() {
                 device.onExplicitConnect = {
                     companion?.invalidate()
                     if (!companionHolds.set(address, false)) null else {
+                        for (other in devices.value.values) {
+                            if (other is AppleDevice && other !== device) other.aacp.disallowFirmwareResume()
+                        }
                         {
                             !destroying && companionHolds.ready && devices.value[address] === device &&
                                 !companionHolds.isHeld(address) && !handoffHost.operationActive(address)
@@ -1322,7 +1327,7 @@ class LibrePodsService: Service() {
                     R.string.companion_setting_save_failed, Toast.LENGTH_LONG).show() } }
                 entity?.let {
                     device.loadInitialState(AppleState(capabilities = it.cache.capabilities, magicKeys = it.cache.magicKeys,
-                        controlStates = it.cache.controlStates), it.settings, it.metadata)
+                        controlStates = it.cache.controlStates, batteryHealth = it.cache.batteryHealth), it.settings, it.metadata)
                 }
                 if (destroying || bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED) return@withLock null
                 nearbyDeferral.resetDevice(address)
@@ -1336,6 +1341,9 @@ class LibrePodsService: Service() {
                     else {
                         attachExperimentalAudio(device)
                         deviceJobs[address] = listOf(observeConversationAwareness(device), observeStemActions(device), observeRoutingEvents(device), observeAppleState(device), observeAppleSettings(device), observeAppleMetadata(device),
+                            serviceScope.launch {
+                                firmwareNotifications.observe(device) { !destroying && devices.value[address] === device }
+                            },
                             serviceScope.launch {
                                 device.connectionState.collect {
                                     retireIneligibleHeadGestures(device)
@@ -1511,6 +1519,9 @@ class LibrePodsService: Service() {
             // Independent of battery/component updates: StateFlow can coalesce them with a mode report.
             saveChangedControlCache(previousState, state) {
                 appleRepository.saveCacheFromState(device.macAddress, it)
+            }
+            if (state.batteryHealth != previousState.batteryHealth) {
+                appleRepository.saveCacheFromState(device.macAddress, state)
             }
             val modeId = ControlCommandIdentifier.LISTENING_MODE
             val conversationId = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
@@ -1760,7 +1771,7 @@ class LibrePodsService: Service() {
                             startActivity(intent)
                         },
 
-                        showOffListeningMode = state.effectiveAllowOff(device.settings.value, metadata.modelNumber) == true,
+                        showOffListeningMode = state.offListeningModeAvailable(device.settings.value, metadata),
                         noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
                             ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 3,
                         onNoiseControlModeChanged = { device.setListeningModeFromUi(it) },
@@ -1808,7 +1819,7 @@ class LibrePodsService: Service() {
                     val batteryText = state.battery.joinToString(" ") { "${it.component.name[0]}: ${it.level}%" }
                     val currentMode = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
                         ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt()
-                    val showOff = state.effectiveAllowOff(device.settings.value, metadata.modelNumber) == true
+                    val showOff = state.offListeningModeAvailable(device.settings.value, metadata)
 
                     // Android caps notification actions at three and left-aligns them, so the listening-mode
                     // buttons live in a custom expanded view: evenly spaced, centered, and with room for Off.
@@ -2053,10 +2064,6 @@ class LibrePodsService: Service() {
     private fun processHeartRateSample(device: AppleDevice, heartRateSample: HeartRateSample, interval: Duration) {
         if (destroying || devices.value[device.macAddress] !== device ||
             device.connectionState.value != ConnectionState.CONNECTED) return
-        serviceScope.launch(Dispatchers.IO) {
-            heartRateRepository.insert(heartRateSample)
-        }
-
         serviceScope.launch(Dispatchers.IO) {
             if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 7) {
                 if (checkSelfPermission(HealthPermission.getWritePermission(HeartRateRecord::class)) != PackageManager.PERMISSION_GRANTED) return@launch

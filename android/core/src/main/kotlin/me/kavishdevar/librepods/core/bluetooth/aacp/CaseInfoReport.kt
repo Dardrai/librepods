@@ -4,11 +4,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 
-/** Bud-side metadata only; never authorization to connect to a nearby BLE case. Not persisted. */
+/** Bud-side metadata only; a report does not authorize connecting to a nearby BLE case. */
 data class CaseInfoReport(val vendor: Int, val product: UInt, val vendorSource: Int, val color: Int,
     val version: ULong, val reserved: UInt, val name: String)
 
-internal fun parseCaseInfoReport(packet: ByteArray): CaseInfoReport? {
+fun parseCaseInfoReport(packet: ByteArray): CaseInfoReport? {
     if (packet.size != 31 || packet.take(7) != listOf<Byte>(4, 0, 4, 0, 0x23, 0, 3)) return null
     val body = packet.copyOfRange(6, 31)
     val extension = 14 + (body[12].toInt() and 255)

@@ -104,7 +104,7 @@ class NativeHeadTrackingSettingTest {
         }
         compose.onNode(isToggleable()).assertIsOn().assertIsEnabled().performClick()
         assertEquals(listOf(false), changes)
-        compose.onNodeWithText("Set up head tracking").assertExists()
+        compose.onNodeWithText("Head tracking is paused until you finish setup.").assertExists()
     }
 
     @Test fun aStoppedPoseSourceExplainsRecoveryAndStillAllowsOff() {

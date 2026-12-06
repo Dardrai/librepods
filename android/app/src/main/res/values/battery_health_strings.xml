@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_health_title">Battery Health</string>
+    <string name="battery_health_charge_level">Charge level</string>
+    <string name="battery_health_charge_last_seen">Last seen</string>
+    <string name="battery_health_charge_charging">Charging</string>
+    <string name="battery_health_charge_optimized">Optimized charging</string>
+    <string name="battery_health_charge_unavailable">Unavailable</string>
+    <string name="battery_health_reports">Health reports</string>
+    <string name="battery_health_not_reported">Not reported yet</string>
+    <string name="battery_health_capacity">%1$s mAh</string>
+    <string name="battery_health_received_at">Latest report %1$s at %2$s</string>
+    <string name="battery_health_left">Left earbud</string>
+    <string name="battery_health_right">Right earbud</string>
+    <string name="battery_health_case">Charging case</string>
+    <string name="battery_health_case_short">Case</string>
+    <string name="battery_health_waiting">No battery health report yet</string>
+    <string name="battery_health_cycle_count">Charge cycles</string>
+    <string name="battery_health_capacity_label">Reported capacity</string>
+    <string name="battery_health_temperature_title">Recorded temperatures</string>
+    <string name="battery_health_temperature_summary">%1$s to %2$s · %3$s average</string>
+    <string name="battery_health_charging_title">Charging time</string>
+    <string name="battery_health_charging_share">%1$s (%2$s of total)</string>
+    <string name="battery_health_charging_wireless">Wireless charging</string>
+</resources>

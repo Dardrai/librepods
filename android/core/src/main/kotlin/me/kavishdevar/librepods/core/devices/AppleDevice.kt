@@ -48,6 +48,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.publishForTransport
 import me.kavishdevar.librepods.core.data.StemAction
 import me.kavishdevar.librepods.core.data.StemPressBud
 import me.kavishdevar.librepods.core.data.StemPressType
+import me.kavishdevar.librepods.core.data.apple.BatteryHealthReading
 import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.audio.MicrophoneState
 import me.kavishdevar.librepods.core.data.recording.Recording
@@ -105,6 +106,13 @@ class AppleDevice(
     }
 
     private val caseBatteryComponents = mutableMapOf<BatteryComponent, Battery>()
+
+    internal fun onBatteryHealthReported(reading: BatteryHealthReading) {
+        val receivedAt = System.currentTimeMillis()
+        _state.update { state ->
+            state.copy(batteryHealth = state.batteryHealth.withReading(reading, receivedAt))
+        }
+    }
 
     fun receiveNearbyBattery(batteries: Set<Battery>) = receiveNearbyBattery(batteries, allowNewerCase = true)
 
@@ -326,13 +334,13 @@ class AppleDevice(
 
     var onExplicitDisconnect: (() -> Unit)? = null
 
-    fun disconnectControl() {
+    fun disconnectControl(temporaryFirmwareLoss: Boolean = false) {
         clearHeadGestureDetection()
         _connectionState.update {
             ConnectionState.DISCONNECTING
         }
 
-        aacp.disconnect()
+        aacp.disconnect(temporaryFirmwareLoss = temporaryFirmwareLoss)
         att.disconnect()
 
         _connectionState.update { ConnectionState.DISCONNECTED }

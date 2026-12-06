@@ -28,6 +28,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -772,7 +773,7 @@ internal fun StyledListItemContent(
             }
 
             Column (
-                modifier = Modifier
+                modifier = modifier
                     .semantics { if (selected != null) this.selected = selected }
                     .background(
                         animatedBackgroundColor,
@@ -821,7 +822,7 @@ internal fun StyledListItemContent(
                 Row(
                     modifier = Modifier
                         .heightIn(min = height)
-                        .padding(vertical = if (orientation == StyledListItemOrientation.Vertical) 12.dp else 0.dp),
+                        .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (leadingContent != null) {
@@ -841,18 +842,22 @@ internal fun StyledListItemContent(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier.weight(1f)
                     ) {
-                        content()
-                        supportingContent?.let {
-                            if (orientation == StyledListItemOrientation.Vertical) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                it()
+                        if (supportingContent != null && orientation == StyledListItemOrientation.Horizontal) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.padding(end = 8.dp)) { content() }
+                                Box { supportingContent() }
                             }
-                        }
-                    }
-
-                    supportingContent?.let {
-                        if (orientation == StyledListItemOrientation.Horizontal) {
-                            it()
+                        } else {
+                            content()
+                            if (supportingContent != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                supportingContent()
+                            }
                         }
                     }
 

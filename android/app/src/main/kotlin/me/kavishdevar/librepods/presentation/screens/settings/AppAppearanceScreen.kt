@@ -2,8 +2,6 @@ package me.kavishdevar.librepods.presentation.screens.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -72,13 +70,12 @@ fun AppAppearanceSettingsScreen(
     ) { topPadding, bottomPadding ->
         Column(
             modifier = Modifier
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
-                .verticalScroll(scrollState),
+                .padding(top = topPadding + 16.dp, bottom = bottomPadding + 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(modifier = Modifier.height(topPadding))
-
-            StyledList(title = stringResource(R.string.appearance)) {
+            StyledList(title = stringResource(R.string.color_mode)) {
                 styledListItem(
                     contentText = stringResource(R.string.light),
                     selected = nightMode == NightTheme.Light,
@@ -136,8 +133,6 @@ fun AppAppearanceSettingsScreen(
                     onClick = { onFontSettingsChanged(fontSettings.copy(fontFamilyOption = FontFamilyOption.Inter)) },
                 )
             }
-
-            Spacer(modifier = Modifier.height(bottomPadding))
         }
     }
 }

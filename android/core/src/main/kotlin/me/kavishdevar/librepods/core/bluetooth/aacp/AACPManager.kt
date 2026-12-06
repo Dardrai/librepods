@@ -19,6 +19,7 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import android.bluetooth.BluetoothSocket
+import android.bluetooth.BluetoothDevice
 import android.os.ParcelUuid
 import android.os.SystemClock
 import android.util.Log
@@ -34,6 +35,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacketType
@@ -54,7 +56,6 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.packet.hostClockPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.Capability
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.CapabilityEntry
-import me.kavishdevar.librepods.core.bluetooth.aacp.types.ConnectOpcode
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommand
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
@@ -65,6 +66,7 @@ import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
+import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.BaseCapability
@@ -92,7 +94,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal fun AppleMetadata.supportsDirectedMotion(shortMotionPublished: Boolean) =
-    shortMotionPublished && model == AirPodsModel.AIRPODS_PRO_3 && publicFirmware == "9B47"
+    shortMotionPublished && supportsDirectedMotionFirmware
 
 class AACPManager(private val device: AppleDevice,
     private val socketFactory: () -> BluetoothSocket = {
@@ -127,8 +129,86 @@ class AACPManager(private val device: AppleDevice,
     private var eqTimeout: Job? = null
     @Volatile var microphonePacketCallback: ((BluetoothSocket, ByteArray) -> Unit)? = null
     @Volatile var shortMotionPublished: (() -> Boolean)? = null
+    @Volatile private var firmwareProbe: Pair<BluetoothSocket, FirmwareOfferProbe>? = null
+    val firmwareHistory by lazy { FirmwareUpdateHistory(device.context, device.macAddress.value) }
+    private val updateController = lazy {
+        FirmwareUpdateController(firmwareHistory, ::sendAudioPacket, resumeDevice = device.bluetoothDevice,
+            onBatteryHealth = { expected, reading ->
+                connectionScope?.launch {
+                    publishForTransport(this@AACPManager, expected, ::captureSettingsSocket) {
+                        device.onBatteryHealthReported(reading)
+                    }
+                }
+            })
+    }
+    val firmwareOperation get() = updateController.value.operation
+    val firmwareProgress get() = updateController.value.progress
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun firmwareSettingsSocket(): BluetoothSocket? = captureSettingsSocket()?.takeIf {
+        firmwareProbe == null && device.metadata.value.model == AirPodsModel.AIRPODS_PRO_3 &&
+            device.bluetoothDevice.bondState == BluetoothDevice.BOND_BONDED
+    }
+
+    @Synchronized fun beginFirmwareSession(asset: FirmwareAsset? = null, caseOnly: Boolean = false,
+        explicitCaseRetry: Boolean = false): Boolean {
+        val scope = connectionScope ?: return false
+        val expected = firmwareSettingsSocket() ?: return false
+        return updateController.value.begin(expected, asset, scope, caseOnly, explicitCaseRetry = explicitCaseRetry)
+    }
+
+    @Synchronized fun readFirmwareVersions(): Boolean {
+        val scope = connectionScope ?: return false
+        val expected = firmwareSettingsSocket() ?: return false
+        return updateController.value.refreshVersions(expected, scope)
+    }
+
+    fun disallowFirmwareResume() {
+        if (updateController.isInitialized()) updateController.value.disallowResume()
+    }
+
+    private fun resetFirmwareConnection(temporary: Boolean) {
+        if (updateController.isInitialized()) updateController.value.disconnected(temporary)
+        firmwareRouteChanged()
+    }
+    @Volatile private var firmwareRouteChangedAt = 0L
+    private var nextFirmwareAsset = 1
     @Volatile private var microphoneRequested: BluetoothSocket? = null
     fun isMicrophoneRequested(): Boolean = microphoneRequested != null
+
+    @android.annotation.SuppressLint("MissingPermission")
+    suspend fun probeFirmwareOffer(offer: FirmwareOffer, expected: BluetoothSocket): FirmwareOfferResult = withContext(Dispatchers.IO) {
+        val probe = synchronized(this@AACPManager) {
+            if (captureSettingsSocket() !== expected || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED)
+                return@withContext FirmwareOfferResult(FirmwareOfferOutcome.UNAVAILABLE)
+            if (device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3)
+                return@withContext FirmwareOfferResult(FirmwareOfferOutcome.INCOMPATIBLE)
+            val lastChange = firmwareRouteChangedAt
+            if (firmwareProbe != null || SystemClock.elapsedRealtime() - lastChange < 5_000 ||
+                !updateController.value.releaseReadOnly())
+                return@withContext FirmwareOfferResult(FirmwareOfferOutcome.BUSY)
+            val session = FirmwareOfferProbe(nextFirmwareAsset, { Log.i("LibrePodsFirmware", it) }) { packet ->
+                sendAudioPacket(expected, packet) {
+                    check(firmwareRouteChangedAt == lastChange && captureSettingsSocket() === expected)
+                }
+            }
+            nextFirmwareAsset = nextFirmwareAsset % 65534 + 1
+            firmwareProbe = expected to session
+            session
+        }
+        try { probe.run(offer) } finally {
+            synchronized(this@AACPManager) {
+                if (firmwareProbe?.second === probe) firmwareProbe = null
+                probe.close()
+                if (ownsAudioSocket(expected)) beginFirmwareSession()
+            }
+        }
+    }
+
+    private fun firmwareRouteChanged() {
+        firmwareRouteChangedAt = SystemClock.elapsedRealtime()
+        firmwareProbe?.second?.close()
+    }
 
     fun captureAudioSocket(): BluetoothSocket? = socket?.takeIf { pendingConnect?.socket !== it && it.isConnected }
     fun ownsAudioSocket(expected: BluetoothSocket): Boolean =
@@ -157,6 +237,7 @@ class AACPManager(private val device: AppleDevice,
             startup.readStarted || !scope.isActive) return@synchronized
         startup.readStarted = true
         scope.launch { device.readInitialATTCharacteristics(startup.socket) }
+        beginFirmwareSession()
     }
 
     /** Captured-transport writes never enter packet history or raw logs. */
@@ -379,7 +460,7 @@ class AACPManager(private val device: AppleDevice,
                     !refreshAllowed(request.confirmationOwner, request.hearingMode)) return false
                 request.epoch = connectionEpoch.get() + 1
             }
-            if (!disconnectInternal(request.original, preserveControlState = true, hearingRefresh = request)) return false
+            if (!disconnectInternal(request.original, preserveControlState = true, hearingRefresh = request, temporaryFirmwareLoss = true)) return false
             if (request.cancelled || !stillCurrent()) {
                 cancelControlSessionRefresh(request)
                 return false
@@ -472,12 +553,14 @@ class AACPManager(private val device: AppleDevice,
                 socket.connect()
             } catch (e: Exception) {
                 Log.e(TAG, "failed to connect: ${e.javaClass.simpleName}")
-                disconnectInternal(socket, notifyDevice = preserveControlState, preserveControlState = preserveControlState, hearingRefresh = hearingRefresh)
+                disconnectInternal(socket, notifyDevice = preserveControlState, preserveControlState = preserveControlState,
+                    hearingRefresh = hearingRefresh, temporaryFirmwareLoss = true)
                 return false
             }
 
             if (!socket.isConnected) {
-                disconnectInternal(socket, notifyDevice = preserveControlState, preserveControlState = preserveControlState, hearingRefresh = hearingRefresh)
+                disconnectInternal(socket, notifyDevice = preserveControlState, preserveControlState = preserveControlState,
+                    hearingRefresh = hearingRefresh, temporaryFirmwareLoss = true)
                 return false
             }
 
@@ -491,6 +574,7 @@ class AACPManager(private val device: AppleDevice,
             val published = synchronized(this) {
                 if (this.socket !== socket || pendingConnect !== pending || pending.cancelled ||
                     requestEpoch != connectionEpoch.get() || !allowed || !stillCurrent()) false else {
+                    resetFirmwareConnection(temporary = true)
                     connectionScope?.cancel()
                     connectionScope = scope
                     pendingConnect = null
@@ -545,7 +629,7 @@ class AACPManager(private val device: AppleDevice,
                     }
                 }
                 } finally {
-                    disconnect(socket, notifyDevice = true)
+                    disconnect(socket, notifyDevice = true, temporaryFirmwareLoss = true)
                 }
             }
         }
@@ -607,7 +691,18 @@ class AACPManager(private val device: AppleDevice,
             return
         }
         val opcode = packet[4]
+        if (opcode.toInt() in 0x47..0x4a) publishForTransport(this, sourceSocket, ::captureAudioSocket) {
+            firmwareRouteChanged()
+            if (opcode.toInt() in 0x47..0x48) {
+                if (updateController.isInitialized()) updateController.value.primaryChanged(sourceSocket)
+            } else if (device.metadata.value.model == AirPodsModel.AIRPODS_PRO_3) beginFirmwareSession()
+        }
         when (MessageOpcode.fromByte(opcode)) {
+            MessageOpcode.UARP_DATA -> {
+                val probe = firmwareProbe
+                if (probe?.first === sourceSocket) probe.second.feed(packet)
+                else if (updateController.isInitialized()) updateController.value.feed(sourceSocket, packet)
+            }
             MessageOpcode.BUD_ROLE -> {
                 if (packet.size != 10) return
                 val payload = packet.copyOfRange(6, packet.size)
@@ -617,6 +712,14 @@ class AACPManager(private val device: AppleDevice,
                 )
 
                 publishForTransport(this, sourceSocket, ::captureAudioSocket) {
+                    val oldRole = device.state.value.budRoleRaw.firstOrNull()
+                    if (oldRole != (payload[0].toInt() and 255)) {
+                        firmwareRouteChanged()
+                        if (oldRole != null) {
+                            if (updateController.isInitialized()) updateController.value.primaryChanged(sourceSocket)
+                            beginFirmwareSession()
+                        }
+                    }
                     device.updateState {
                         it.copy(
                             leftIsPrimary = when (payload[0].toInt() and 255) { 1 -> true; 2 -> false; else -> it.leftIsPrimary },
@@ -630,6 +733,7 @@ class AACPManager(private val device: AppleDevice,
                 val report = parseCaseInfoReport(packet) ?: return
                 publishForTransport(this, sourceSocket, ::captureAudioSocket) {
                     device.updateState { it.copy(caseInfo = report) }
+                    if (report.isPro3Case()) firmwareHistory.observeCase(report)
                 }
             }
             MessageOpcode.CAPABILITIES -> {
@@ -849,6 +953,7 @@ class AACPManager(private val device: AppleDevice,
                         )
                     }
                     device.updateMetadata { informationPacket.metadata }
+                    if (informationPacket.metadata.model == AirPodsModel.AIRPODS_PRO_3) beginFirmwareSession()
                     val model = informationPacket.metadata.model
                     val epoch = connectionEpoch.get()
                     if (model != AirPodsModel.UNKNOWN &&
@@ -1049,14 +1154,7 @@ class AACPManager(private val device: AppleDevice,
     }
 
     fun connectService4(expected: BluetoothSocket? = captureAudioSocket()): Boolean {
-        val payload = byteArrayOf(0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
-        val packet = AACPPacket.createUnknownPacket(
-            type = AACPPacketType.CONNECT,
-            opcode = ConnectOpcode.SOMETHING,
-            payload = payload,
-        )
-
-        return sendPacket(packet, expected)
+        return sendPacket(settingsConnectPacket(), expected)
     }
 
     fun setHeadTrackingEnabled(enabled: Boolean, owner: Any = legacyMotionOwner, interval: Duration? = null): Boolean {
@@ -1341,10 +1439,12 @@ class AACPManager(private val device: AppleDevice,
     }
 
     fun disconnect(expected: BluetoothSocket? = socket, notifyDevice: Boolean = false,
-        preserveControlState: Boolean = false): Boolean = disconnectInternal(expected, notifyDevice, preserveControlState)
+        preserveControlState: Boolean = false, temporaryFirmwareLoss: Boolean = false): Boolean =
+        disconnectInternal(expected, notifyDevice, preserveControlState, temporaryFirmwareLoss = temporaryFirmwareLoss)
 
     private fun disconnectInternal(expected: BluetoothSocket?, notifyDevice: Boolean = false,
-        preserveControlState: Boolean = false, hearingRefresh: ControlSessionRefresh? = null): Boolean {
+        preserveControlState: Boolean = false, hearingRefresh: ControlSessionRefresh? = null,
+        temporaryFirmwareLoss: Boolean = false): Boolean {
         var retiredSensors: RTBuddyManager? = null
         val retired = retireForTransport(this, expected, { socket }) {
             val preserveNearbyBattery = pendingConnect?.takeIf { it.socket === expected }?.preserveNearbyBattery == true
@@ -1354,6 +1454,7 @@ class AACPManager(private val device: AppleDevice,
                 motionOwners = MotionOwners()
             }
             HeadTracking.reset()
+            resetFirmwareConnection(temporary = temporaryFirmwareLoss)
             socket = null
             pendingConnect = null
             rtBuddyManager = null
@@ -1374,8 +1475,7 @@ class AACPManager(private val device: AppleDevice,
                         battery.status != BatteryStatus.UNKNOWN
                 }
                 val retainedBatteries = when {
-                    preserveNearbyBattery -> knownBatteries.toSet()
-                    preserveControlState && !notifyDevice -> knownBatteries.toSet()
+                    preserveNearbyBattery || (preserveControlState && !notifyDevice) -> knownBatteries.toSet()
                     device.settings.value.cacheDisconnectedComponentBattery -> knownBatteries.map { battery ->
                         battery.copy(status = BatteryStatus.DISCONNECTED, present = false)
                     }.toSet()

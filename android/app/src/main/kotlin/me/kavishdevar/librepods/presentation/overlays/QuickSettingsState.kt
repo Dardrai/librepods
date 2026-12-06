@@ -13,6 +13,7 @@ import me.kavishdevar.librepods.dongle.appleUiState
 import me.kavishdevar.librepods.dongle.appleControlBytes
 import me.kavishdevar.librepods.dongle.canWriteControl
 import me.kavishdevar.librepods.utils.NativeGameModeController
+import me.kavishdevar.librepods.utils.NativeGameModePolicy
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.screens.apple.nativeGameModeDescription
 
@@ -40,10 +41,12 @@ internal fun nativeQuickSettings(metadata: AppleMetadata, state: AppleState, set
     protectedSettingsSupported: Boolean = false, spatial: NativeHeadTrackingState? = null): List<QuickSettingState> {
     // Host/model support is stable; transport readiness only controls whether a visible tile can write.
     val idle = connected && !state.microphoneState.isActive && !state.recordingState.isRecording && state.audioSource.type != AudioSourceType.CALL
-    val gameSupported = metadata.model == AirPodsModel.AIRPODS_PRO_3 && (metadata.firmwareMajor ?: 0) >= 8 &&
-        game != null && (game.hostSupported || settings.nativeGameModeEnabled)
+    val savedGameMode = settings.nativeGameModeEnabled && metadata.model == AirPodsModel.AIRPODS_PRO_3
+    val gameSupported = game != null && (savedGameMode ||
+        (NativeGameModePolicy.supportsReceiver(metadata) && (game.hostSupported || game.available)))
     val gameToggle = QuickSettingState(QuickSetting.GAME_MODE, settings.nativeGameModeEnabled.takeIf { gameSupported },
-        gameSupported, gameSupported && idle && pending.isEmpty() && (game?.available == true || settings.nativeGameModeEnabled), game?.restoring == true || game?.let { it.desiredOn && !it.active && it.issue in setOf(
+        gameSupported, gameSupported && idle && pending.isEmpty() && (savedGameMode || game.available),
+        game?.restoring == true || game?.let { it.desiredOn && !it.active && it.issue in setOf(
                 NativeGameModeController.Issue.WAITING_FOR_AUDIO, NativeGameModeController.Issue.WAITING_FOR_TIMING) } == true,
         descriptionRes = game?.let { nativeGameModeDescription(it, settings.nativeGameModeEnabled) }?.takeIf {
             it == R.string.native_game_mode_start_failed || it == R.string.native_game_mode_restore_failed ||

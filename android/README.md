@@ -114,6 +114,41 @@ app's root helper and Android 17 Device ID module. See the
   old Bluetooth name after LibrePods confirms a rename, re-pairing can
   refresh Android's cached name.
 
+### AirPods firmware updates
+
+Open **AirPods settings → Firmware update → Check for firmware updates** to check Apple's
+catalog for your model. Installing an update requires AirPods Pro 3 paired directly to a
+phone that supports the Bluetooth control connection. The updater itself does not require root.
+
+LibrePods can also check in the background while your AirPods are connected. Tap the
+notification to open their firmware page. You can manage these alerts in
+**Settings → Firmware update notifications**.
+
+Each check reads Apple's production catalog and selects the newest release for that model.
+Later Pro 3 releases can use the same updater while their packages use the supported format
+and report the catalog build on the components they update. LibrePods checks that the build
+inside the download matches the catalog.
+
+1. Pause playback, connect the case to power, put both buds inside and keep the lid open. Choose **Install**
+   to update eligible components. If both buds are current and the case is behind, choose
+   **Update charging case only**. The buds relay the case update over Bluetooth.
+2. A case-only update checks the connection to Apple's signing server before the transfer.
+   When LibrePods prompts you to close the lid, close it once and leave the powered case
+   near the phone. Leave the lid as it is during transfer or reconnection.
+3. After the case responds to the install request, leave it powered with both buds inside
+   and the lid closed. After about 15 minutes, reopen the lid, reconnect and choose
+   **Read installed versions**. The case is confirmed when it reports the target build.
+   If it still reports the earlier build, leave it charging and check again later.
+
+LibrePods downloads the stock package from Apple after you choose to install it, verifies
+the catalog checksum and serves the requested data from memory. If the case requests a
+personalized signing ticket, LibrePods sends its signing information to Apple. A transfer
+can continue when you leave the Version screen or when the other bud becomes primary.
+
+In an Android test, both buds went from 8B34 to 9B47. A separate A3122 case-only run
+transferred the firmware in about 21 minutes. The case went from 8B41 to 9B47,
+which it reported on the first recheck about 11 minutes after accepting the install.
+
 ### Native AAC-ELD, Game Mode and spatial audio
 
 Native AAC-ELD/PCM32 and Game Mode are experimental on supported rooted Pixel

@@ -19,8 +19,10 @@ From Pixel189 the GitHub build uses the settings tested on Pixel188. The
 sender uses one AAC-ELD frame per packet. Game Mode sets a 96-slot (60 ms)
 controller flush timeout and excludes 3 Mbit/s EDR packets. On exit it
 restores the packet permissions and flush timeout captured on that connection.
-When the Pixel advertises Apple Device ID, AirPods Pro 3 running 9B47 can
-use short reports for head tracking. The default requested interval is 20 ms.
+When the Pixel publishes its short-motion capability, AirPods Pro 3 on 9B47 and
+later releases can try the directed motion handshake on the announced motion
+service. If the handshake or reports time out, LibrePods uses ordinary reports
+for that connection. The default requested interval is 20 ms.
 
 Turning Game Mode off during playback restores Android's streaming policy
 (`0xF6`). When playback suspends, Android can put the connection back at
@@ -1038,14 +1040,28 @@ LibrePods uses the native report arrival time to check the two-second
 deadline. Starting a clock adjustment also requires timely observation by
 the app.
 
-The direct Pixel 256 kbps stereo AAC-ELD path now sends each of the ten
-startup silence units in the same four-byte form observed in three Tahoe
-starts. It still feeds the encoder ten frames of zero PCM and sends one
-unit per original deadline. The encoded startup payload falls from 3,200
+For direct 256 kbps stereo AAC-ELD, Pixel174 sent each of its ten startup
+silence units in the same four-byte form observed in three Tahoe
+starts. It fed the encoder ten frames of zero PCM and sent one
+unit per original deadline. The encoded startup payload fell from 3,200
 bytes to 40 across 100 ms. The firmware parser accepted the compact units,
 and two offline decoder comparisons produced identical output through all
 ten silent frames and the following 50 music frames. The native tests
-cover the 16-bit and Q31 PCM inputs. On-device audibility is unverified.
+cover the 16-bit and Q31 PCM inputs.
+
+Pixel206 uses four compact silence units on this path when playback starts
+or resumes. Each unit still occupies one 10 ms slot. In the Pixel205
+comparison at a 15 ms receiver target, the same music reached Bluetooth
+controller submission 61.6–62.3 ms earlier from the accepted Start with
+four units across the 4–18 second windows. Both passages sounded clean.
+The comparison did not measure acoustic playout.
+
+On Pixel206, four five-second pauses at 15 ms each resumed with four compact
+units on the same connection. The first ordinary packet reached the controller
+52.0–53.5 ms after the accepted Start. The listener reported clean playback on
+all four resumes. All 9,016 packets retained continuous RTP sequence numbers
+and 480-sample timestamp steps. Two submission intervals exceeded 20 ms,
+at 24.8 and 26.7 ms, both within the first second of their respective starts.
 
 ### Pixel175 sender pacing at 15 ms
 

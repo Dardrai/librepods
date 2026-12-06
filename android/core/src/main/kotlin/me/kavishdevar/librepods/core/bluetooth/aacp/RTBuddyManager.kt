@@ -58,6 +58,7 @@ internal class RTBuddyManager(
     private var motionNative = false
     private var motionRemote = false
     private var directedMotion = false
+    private var directedMotionRejected = false
     private var awaitingDirectedCapability = false
     private var motionFifoAck: Job? = null
     private var motionStopping = false
@@ -80,7 +81,15 @@ internal class RTBuddyManager(
                     if (stopRetry && isCurrent()) { stopRetry = false; stopMotion(retry = true) }
                     if (motionWanted && !suspended) {
                         if (motionLive == null) startMotion()
-                        if (now() - maxOf(motionSince, lastMotion) >= 5_000) {
+                        val silence = now() - maxOf(motionSince, lastMotion)
+                        if (directedMotion && !directedMotionRejected && !motionStopping && motionFifoAck == null && lastMotion == 0L &&
+                            silence >= DIRECTED_MOTION_TIMEOUT_MS) {
+                            // A FIFO acknowledgement alone does not establish that the directed route delivers poses.
+                            directedMotionRejected = true
+                            stopMotion()
+                            onMotionState(BuddyState.WAITING)
+                            if (motionLive == null) startMotion()
+                        } else if (silence >= 5_000) {
                             clearMotionRequest()
                             stopMotion()
                             onMotionState(BuddyState.INACTIVE)
@@ -338,8 +347,8 @@ internal class RTBuddyManager(
         motionNative = native
         motionRemote = false
         val motion6 = native && service == SensorServiceType.DEVMOTION6.number
-        directedMotion = motion6 && directedMotionAllowed()
-        awaitingDirectedCapability = motion6 && !directedMotion
+        directedMotion = motion6 && !directedMotionRejected && directedMotionAllowed()
+        awaitingDirectedCapability = motion6 && !directedMotionRejected && !directedMotion
         if (native && !motionCommand(service, 1, report = 4)) {
             failMotionStart()
             return
@@ -350,6 +359,7 @@ internal class RTBuddyManager(
                 synchronized(this@RTBuddyManager) {
                     if (closed || !isCurrent() || motionFifoAck !== coroutineContext[Job]) return@synchronized
                     motionFifoAck = null
+                    directedMotionRejected = true
                     directedMotion = false
                     if (motionCommand(service, 1, report = 4)) startMotionInterval(service)
                     else failMotionStart()
@@ -530,6 +540,7 @@ internal class RTBuddyManager(
     companion object {
         private const val DIRECTED_MOTION_BIT = 0x40
         private const val DIRECTED_FIFO_ACK_TIMEOUT_MS = 350L
+        private const val DIRECTED_MOTION_TIMEOUT_MS = 2_000L
         private fun now() = System.nanoTime() / 1_000_000
         private val HEART_INIT = listOf(
             byteArrayOf(0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0) to 180L,

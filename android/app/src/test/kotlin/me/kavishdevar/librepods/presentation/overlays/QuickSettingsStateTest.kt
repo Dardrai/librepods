@@ -350,13 +350,24 @@ class QuickSettingsStateTest {
             .getValue(QuickSetting.GAME_MODE)
         assertTrue(off.supported)
         assertTrue(off.enabled)
-        for (other in listOf(metadata.copy(model = AirPodsModel.AIRPODS_PRO_2_USBC), metadata.copy(version1 = "7A294"),
-                metadata.copy(version1 = ""))) {
-            val unsupported = controls(metadata = other, settings = AppleSettings(nativeGameModeEnabled = true),
-                game = host.copy(available = true)).getValue(QuickSetting.GAME_MODE)
-            assertFalse(unsupported.supported)
-            assertFalse(unsupported.enabled)
+        for (version in listOf("", "10C123")) {
+            val updated = controls(metadata = metadata.copy(version1 = version), game = host.copy(available = true))
+                .getValue(QuickSetting.GAME_MODE)
+            assertTrue(updated.supported)
+            assertTrue(updated.enabled)
         }
+        val older = metadata.copy(version1 = "7A294")
+        val unsupported = controls(metadata = older, game = host.copy(available = true)).getValue(QuickSetting.GAME_MODE)
+        assertFalse(unsupported.supported)
+        assertFalse(unsupported.enabled)
+        val savedOn = AppleSettings(nativeGameModeEnabled = true)
+        val turnOff = controls(metadata = older, settings = savedOn, game = host).getValue(QuickSetting.GAME_MODE)
+        assertTrue(turnOff.supported)
+        assertTrue(turnOff.enabled)
+        assertEquals(true, turnOff.checked)
+        val otherModel = controls(metadata = metadata.copy(model = AirPodsModel.AIRPODS_PRO_2_USBC),
+            settings = savedOn, game = host.copy(available = true)).getValue(QuickSetting.GAME_MODE)
+        assertFalse(otherModel.supported)
         assertFalse(controls(game = null).getValue(QuickSetting.GAME_MODE).supported)
         assertFalse(controls(game = NativeGameModeController.State()).getValue(QuickSetting.GAME_MODE).supported)
     }

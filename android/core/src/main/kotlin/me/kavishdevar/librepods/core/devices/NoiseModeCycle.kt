@@ -18,5 +18,8 @@ fun AppleMetadata.supportedNoiseModeCycleMask(allowOff: Boolean?): Int {
         (if (BaseCapability.ADAPTIVE_AUDIO in caps && (firmwareMajor ?: 0) >= 6) 8 else 0)
 }
 
+fun AppleState.offListeningModeAvailable(settings: AppleSettings, metadata: AppleMetadata): Boolean =
+    metadata.supportedNoiseModeCycleMask(effectiveAllowOff(settings, metadata.modelNumber)) and 1 != 0
+
 fun validNoiseModeCycle(mask: Int, supported: Int): Boolean =
     mask in 1..15 && mask.countOneBits() >= 2 && mask and supported.inv() == 0

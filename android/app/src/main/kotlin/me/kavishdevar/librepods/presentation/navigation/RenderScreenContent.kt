@@ -2,6 +2,7 @@ package me.kavishdevar.librepods.presentation.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelProvider
@@ -29,6 +30,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.DongleAccommodationsS
 import me.kavishdevar.librepods.presentation.screens.apple.DongleTransparencyScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AppleSettingsRoute
+import me.kavishdevar.librepods.presentation.screens.apple.BatteryHealthScreen
 import me.kavishdevar.librepods.presentation.screens.apple.CallControlScreen
 import me.kavishdevar.librepods.presentation.screens.apple.DebugRoute
 import me.kavishdevar.librepods.presentation.screens.apple.EqualizerRoute
@@ -162,6 +164,7 @@ fun RenderScreenContent(
                 navigateToSpatialCalibration = { navigate(Screen.SpatialCalibration(screen.macAddress)) },
                 navigateToAccessibility = { navigate(Screen.Accessibility(screen.macAddress)) },
                 navigateToVersion = { navigate(Screen.VersionInfo(screen.macAddress)) },
+                navigateToBatteryHealth = { navigate(Screen.BatteryHealth(screen.macAddress)) },
                 navigateToCallControlScreen = { navigate(Screen.CallControl(screen.macAddress, it)) },
                 navigateToMicrophoneSettings = { navigate(Screen.MicrophoneSettings(screen.macAddress)) },
                 navigateToRecordingScreen = { navigate(Screen.Recording(screen.macAddress)) },
@@ -471,6 +474,12 @@ fun RenderScreenContent(
                 viewModel = appSettingsViewModel,
                 navigateBack = navigateBack
             )
+        }
+
+        is Screen.BatteryHealth -> {
+            val device = devices[screen.macAddress] as? AppleDevice ?: return
+            val state = device.state.collectAsState().value
+            BatteryHealthScreen(health = state.batteryHealth, battery = state.battery, onBack = navigateBack)
         }
 
         is Screen.HeartRate -> {

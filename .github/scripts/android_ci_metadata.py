@@ -51,7 +51,7 @@ def self_test():
     root = Path(__file__).resolve().parents[2]
     workflow = (root / ".github/workflows/ci-android.yml").read_text()
     assert "inputs.branch" not in workflow, "Source overrides can bypass the workflow ref's signing trust"
-    assert "ref: ${{ github.ref }}" in workflow, "Checkout must use the same ref as the trusted workflow"
+    assert "ref: ${{ github.sha }}" in workflow, "Checkout must use the commit that triggered the workflow"
     properties = "major=2\nminor=0\npatch=0\nstage=alpha\nbuild=1\npixel=11\npixelVersionCode=96\n"
     assert app_version(properties) == ("2.0.0-alpha.1-pixel11", 96)
     assert app_version(properties.replace("alpha", "stable")) == ("2.0.0-pixel11", 96)

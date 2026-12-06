@@ -72,6 +72,9 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
+import me.kavishdevar.librepods.core.devices.AirPodsPro3OfferPackage
+import me.kavishdevar.librepods.core.devices.FirmwareAsset
+import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareOfferResult
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.HearingMode
@@ -527,4 +530,18 @@ class AppleViewModel(
     }
 
     fun sendRawPacket(data: ByteArray): Boolean = device.sendRawPacket(data)
+
+    val firmwareEndpoints get() = device.aacp.firmwareHistory.endpoints
+    val firmwareOperation get() = device.aacp.firmwareOperation
+    val firmwareProgress get() = device.aacp.firmwareProgress
+    fun startFirmwareUpdate(asset: FirmwareAsset, caseOnly: Boolean, explicitCaseRetry: Boolean = false) =
+        device.aacp.beginFirmwareSession(asset, caseOnly = caseOnly, explicitCaseRetry = explicitCaseRetry)
+    fun readFirmwareVersions() = device.aacp.readFirmwareVersions()
+
+    internal suspend fun testFirmwareOffer(asset: FirmwareAsset): FirmwareOfferResult? {
+        val socket = device.aacp.captureAudioSocket() ?: return null
+        if (device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3) return null
+        val offer = AirPodsPro3OfferPackage.download(asset)?.offer ?: return null
+        return device.aacp.probeFirmwareOffer(offer, socket)
+    }
 }

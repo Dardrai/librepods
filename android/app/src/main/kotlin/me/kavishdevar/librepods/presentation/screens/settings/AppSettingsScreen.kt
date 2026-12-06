@@ -19,7 +19,9 @@
 package me.kavishdevar.librepods.presentation.screens.settings
 
 import androidx.compose.runtime.getValue
+import android.app.NotificationManager
 import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +69,7 @@ import me.kavishdevar.librepods.presentation.overlays.QuickSetting
 import me.kavishdevar.librepods.presentation.overlays.QuickSettingsChoices
 import me.kavishdevar.librepods.presentation.overlays.quickSettingsOrder
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
+import me.kavishdevar.librepods.services.FirmwareUpdateNotifications
 import me.kavishdevar.librepods.utils.XposedState
 import me.kavishdevar.librepods.utils.BluetoothIdentitySettings
 import me.kavishdevar.librepods.utils.IdentityUpdateResult
@@ -111,67 +114,62 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            StyledList {
+                styledListItem(contentText = stringResource(R.string.appearance), onClick = navigateToAppAppearanceScreen)
+                styledListItem(contentText = stringResource(R.string.accessibility),
+                    onClick = navigateToAppAccessibilityScreen)
+                styledListItem(contentText = stringResource(R.string.quick_settings_title),
+                    onClick = { quickSettingsSheet.value = true })
+                styledListItem(contentText = stringResource(R.string.island_settings), onClick = navigateToIslandSettingsScreen)
+                styledListItem(contentText = stringResource(R.string.firmware_notification_settings),
+                    supportingText = stringResource(R.string.firmware_notification_settings_description),
+                    orientation = StyledListItemOrientation.Vertical,
+                    onClick = {
+                        val notificationManager = context.getSystemService(NotificationManager::class.java)
+                        val channel = FirmwareUpdateNotifications.CHANNEL
+                        val settings = if (notificationManager.areNotificationsEnabled() &&
+                            notificationManager.getNotificationChannel(channel) != null
+                        ) {
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+                        } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    })
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            StyledList(title = stringResource(R.string.interaction)) {
+                styledToggle(
+                    label = stringResource(R.string.swipe_anywhere_to_go_back),
+                    checked = state.settings.swipeAnywhereForBack,
+                    onCheckedChange = { checked ->
+                        viewModel.updateSettings {
+                            it.copy(swipeAnywhereForBack = checked)
+                        }
+                    },
+                )
+
+                styledToggle(
+                    label = stringResource(R.string.use_highest_refresh_rate),
+                    checked = state.settings.useHighestRefreshRate,
+                    onCheckedChange = { checked ->
+                        viewModel.updateSettings {
+                            it.copy(useHighestRefreshRate = checked)
+                        }
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             CompanionSettingsSection()
             Spacer(modifier = Modifier.height(16.dp))
             PcControlsVisibilitySetting()
             Spacer(modifier = Modifier.height(16.dp))
-            PrivilegedAccessSetting()
-            Spacer(modifier = Modifier.height(16.dp))
-
             StyledListItem(contentText = stringResource(R.string.dongle_title), onClick = navigateToDongleSettings)
             Spacer(modifier = Modifier.height(16.dp))
-
-            if (state.state.hasConnectedToAACP) {
-                StyledListItem(
-                    contentText = stringResource(R.string.appearance),
-                    onClick = navigateToAppAppearanceScreen
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                StyledList(title = stringResource(R.string.interaction)) {
-                    styledToggle(
-                        label = stringResource(R.string.swipe_anywhere_to_go_back),
-                        checked = state.settings.swipeAnywhereForBack,
-                        onCheckedChange = { checked ->
-                            viewModel.updateSettings {
-                                it.copy(swipeAnywhereForBack = checked)
-                            }
-                        },
-                    )
-
-                    styledToggle(
-                        label = stringResource(R.string.use_highest_refresh_rate),
-                        checked = state.settings.useHighestRefreshRate,
-                        onCheckedChange = { checked ->
-                            viewModel.updateSettings {
-                                it.copy(useHighestRefreshRate = checked)
-                            }
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            StyledListItem(
-                contentText = stringResource(R.string.accessibility),
-                onClick = navigateToAppAccessibilityScreen
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            StyledListItem(contentText = stringResource(R.string.quick_settings_title),
-                onClick = { quickSettingsSheet.value = true })
-
-            if (state.state.hasConnectedToAACP) {
-                Spacer(modifier = Modifier.height(16.dp))
-
-                StyledListItem(
-                    contentText = stringResource(R.string.island_settings),
-                    onClick = navigateToIslandSettingsScreen
-                )
-            }
-
+            PrivilegedAccessSetting()
             Spacer(modifier = Modifier.height(16.dp))
 
             StyledList(

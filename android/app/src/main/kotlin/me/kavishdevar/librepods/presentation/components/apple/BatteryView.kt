@@ -35,8 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -58,6 +56,7 @@ fun BatteryView(
     @DrawableRes primaryImageRes: Int,
     @DrawableRes caseImageRes: Int?
 ) {
+    val showBattery = batteryList.any { it.level > 0 }
     Row(
         modifier = Modifier
             .widthIn(max = 350.dp)
@@ -81,7 +80,7 @@ fun BatteryView(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                BatteryIndicator(
+                if (showBattery) BatteryIndicator(
                     headsetBattery.level,
                     headsetBattery.status,
                 )
@@ -95,7 +94,7 @@ fun BatteryView(
             val rightLevel = right?.level ?: 0
             val caseLevel = case?.level ?: 0
 
-            val singleDisplayed = remember { mutableStateOf(false) }
+            val singleDisplayed = left?.status == right?.status && (leftLevel - rightLevel) in -3..3
 
             Column(
                 modifier = Modifier
@@ -117,22 +116,16 @@ fun BatteryView(
                     )
                 }
 
-                Box(
+                if (showBattery) Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (
-                        left?.status == right?.status &&
-                        (leftLevel - rightLevel) in -3..3
-                    ) {
+                    if (singleDisplayed) {
                         BatteryIndicator(
                             leftLevel.coerceAtMost(rightLevel),
                             left?.status ?: BatteryStatus.NOT_CHARGING
                         )
-                        singleDisplayed.value = true
                     } else {
-                        singleDisplayed.value = false
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center
@@ -181,14 +174,14 @@ fun BatteryView(
                     )
                 }
 
-                Box(
+                if (showBattery) Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     BatteryIndicator(
                         caseLevel,
                         case?.status ?: BatteryStatus.NOT_CHARGING,
-                        if (!singleDisplayed.value) "AirPodsPro3CaseFill" else null
+                        if (!singleDisplayed) "AirPodsPro3CaseFill" else null
                     )
                 }
             }

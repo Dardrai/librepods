@@ -3,6 +3,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="spatial_calibration_title">Head Tracking</string>
     <string name="spatial_calibration_entry_description">Set up head tracking</string>
+    <string name="spatial_head_tracking_needs_setup">Head tracking is paused until you finish setup.</string>
     <string name="spatial_head_tracking_description">Sounds stay in place as you move your head in compatible spatial audio.</string>
     <string name="spatial_head_tracking_atmos_active">Head tracking is active in the Atmos renderer.</string>
     <string name="spatial_head_tracking_sending_motion">Sending head motion to Android.</string>
@@ -12,6 +13,17 @@
     <string name="spatial_head_tracking_recalibrate">Recalibrate Head Tracking</string>
     <string name="spatial_head_tracking_paused">Head tracking paused. Turn it off and on to retry, or recalibrate.</string>
     <string name="spatial_head_tracking_needs_spatial">Turn on Fixed Spatial Audio to use head tracking.</string>
+    <string name="head_gesture_preview_start">Start motion preview</string>
+    <string name="head_gesture_preview_pause">Pause motion preview</string>
+    <string name="head_gesture_preview_paused">Motion preview paused</string>
+    <string name="head_gesture_preview_waiting">Waiting for motion from your AirPods…</string>
+    <string name="head_gesture_preview_unavailable">No motion received. Check that you’re wearing your connected AirPods.</string>
+    <string name="head_gesture_velocity">Motion preview</string>
+    <string name="head_gesture_horizontal">Horizontal</string>
+    <string name="head_gesture_vertical">Vertical</string>
+    <string name="head_gesture_test">Test head gestures</string>
+    <string name="head_gesture_yes">Nod detected</string>
+    <string name="head_gesture_no">Head shake detected</string>
     <string name="spatial_calibration_intro_title">Set up your head position</string>
     <string name="spatial_calibration_intro_body">Pause your music before starting. Wear your AirPods and hold your phone still at eye level. You’ll look up once, then face forward again.</string>
     <string name="spatial_calibration_haptic_hint">Gentle vibrations will cue each movement. Keep your AirPods in throughout setup.</string>

@@ -47,20 +47,24 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
+import me.kavishdevar.librepods.audio.ExperimentalAudioController
 import me.kavishdevar.librepods.audio.NativeHeadTrackingState
 import me.kavishdevar.librepods.audio.nativeSpatialVersion
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.PacketDestination
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.effectiveControl
 import me.kavishdevar.librepods.core.devices.legacyEndCallSinglePress
 import me.kavishdevar.librepods.core.devices.supportsCallControls
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
+import me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.effectiveAllowOff
+import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.core.devices.effectiveEarDetection
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.presentation.components.apple.AboutCard
@@ -73,6 +77,7 @@ import me.kavishdevar.librepods.presentation.components.apple.HearingHealthSetti
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.apple.PressAndHoldSettings
 import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
+import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
@@ -103,6 +108,7 @@ fun AppleSettingsRoute(
     navigateToHeadTracking: () -> Unit,
     navigateToAccessibility: () -> Unit,
     navigateToVersion: () -> Unit,
+    navigateToBatteryHealth: () -> Unit,
     navigateToCallControlScreen: (action: String) -> Unit,
     navigateToMicrophoneSettings: () -> Unit,
     navigateToRecordingScreen: () -> Unit,
@@ -147,6 +153,7 @@ fun AppleSettingsRoute(
         navigateToHeadTracking = navigateToHeadTracking,
         navigateToAccessibility = navigateToAccessibility,
         navigateToVersion = navigateToVersion,
+        navigateToBatteryHealth = navigateToBatteryHealth,
         navigateToCallControlScreen = navigateToCallControlScreen,
         navigateToMicrophoneSettings = navigateToMicrophoneSettings,
         navigateToRecordingScreen = navigateToRecordingScreen,
@@ -209,6 +216,7 @@ fun AppleSettingsScreen(
     canWriteControl: (ControlCommandIdentifier) -> Boolean = { true },
     navigateToDongleSettings: (() -> Unit)? = null,
     spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
+    navigateToBatteryHealth: (() -> Unit)? = null,
 ) {
     val state = uiState.state
     val settings = uiState.settings
@@ -240,15 +248,23 @@ fun AppleSettingsScreen(
             }
 
             if (!dongle) {
-            item(key = "spacer_name") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "name") {
-                StyledListItem(
-                    contentText = stringResource(R.string.name),
-                    supportingText = metadata.name,
-                    onClick = navigateToRename,
-                )
-            }
-
+                item(key = "spacer_name") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "name") {
+                    val showFirmwareUpdate = metadata.model != AirPodsModel.UNKNOWN
+                    StyledList(key = showFirmwareUpdate) {
+                        styledListItem(
+                            contentText = stringResource(R.string.name),
+                            supportingText = metadata.name,
+                            onClick = navigateToRename,
+                        )
+                        if (showFirmwareUpdate) {
+                            styledListItem(
+                                contentText = stringResource(R.string.firmware_update_status),
+                                onClick = navigateToVersion,
+                            )
+                        }
+                    }
+                }
             }
 
             navigateToDongleSettings?.let { open ->
@@ -284,7 +300,7 @@ fun AppleSettingsScreen(
                     else NoiseControlSettings(
                         modifier = Modifier.heightIn(min = 108.dp),
                         enabled = canWriteControl(ControlCommandIdentifier.LISTENING_MODE),
-                        showOffListeningMode = state.effectiveAllowOff(settings, metadata.modelNumber) == true,
+                        showOffListeningMode = state.offListeningModeAvailable(settings, metadata),
                         showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
                         noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
                             ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 3,
@@ -329,7 +345,25 @@ fun AppleSettingsScreen(
                 }
             }
 
-            if (!dongle && (metadata.firmwareMajor ?: 0) >= 8) {
+            val allowOffReported = ControlCommandIdentifier.ALLOW_OFF_OPTION in state.liveControlReports
+            if (baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION) &&
+                ((metadata.firmwareMajor ?: 0) >= 8 || allowOffReported)) {
+                item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "off_listening") {
+                    val id = ControlCommandIdentifier.ALLOW_OFF_OPTION
+                    StyledToggle(
+                        label = stringResource(R.string.off_listening_mode),
+                        description = stringResource(R.string.off_listening_mode_description),
+                        checked = state.effectiveAllowOff(settings, metadata.modelNumber) == true,
+                        enabled = canWriteControl(id),
+                        onCheckedChange = { setControlCommandBoolean(id, it) }
+                    )
+                }
+            }
+
+            val recorderVisible = metadata.firmwareMajor?.let { it >= 8 }
+                ?: (metadata.modelNumber in ExperimentalAudioController.MICROPHONE_MODELS)
+            if (!dongle && recorderVisible) {
                 item(key = "spacer_recording") {
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -403,6 +437,7 @@ fun AppleSettingsScreen(
                 val adaptiveVolumeCapability = baseCapabilities.contains(BaseCapability.ADAPTIVE_VOLUME)
                 val conversationAwarenessCapability = baseCapabilities.contains(BaseCapability.CONVERSATION_AWARENESS)
                 val loudSoundReductionCapability = !dongle && baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION)
+                val gameModeSupported = dongle || NativeGameModePolicy.supportsReceiver(metadata)
 
                 val adaptiveVolumeChecked = state.effectiveControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG, settings)?.getOrNull(0) == 0x01.toByte()
                 val conversationAwarenessChecked = state.effectiveControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG, settings)?.getOrNull(0) == 0x01.toByte()
@@ -411,7 +446,9 @@ fun AppleSettingsScreen(
                     adaptiveVolumeCapability = adaptiveVolumeCapability,
                     conversationAwarenessCapability = conversationAwarenessCapability,
                     loudSoundReductionCapability = loudSoundReductionCapability,
-                    customEqCapability = !dongle && metadata.model == me.kavishdevar.librepods.core.devices.AirPodsModel.AIRPODS_PRO_3 && (metadata.firmwareMajor ?: 0) >= 9,
+                    customEqCapability = !dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 &&
+                        ((metadata.firmwareMajor ?: 0) >= 9 ||
+                            state.aacpPackets.any { it is CustomEqPacket && it.destination == PacketDestination.HOST }),
                     adaptiveVolumeChecked = adaptiveVolumeChecked,
                     onAdaptiveVolumeCheckedChange = { checked ->
                         setControlCommandBoolean(
@@ -435,8 +472,8 @@ fun AppleSettingsScreen(
                         )
                     },
                     navigateToEqualizer = navigateToEqualizer,
-                    gameModeVisible = gameMode.hostSupported || gameMode.available || settings.nativeGameModeEnabled,
-                    gameModeEnabled = gameMode.available,
+                    gameModeVisible = (gameModeSupported && (gameMode.hostSupported || gameMode.available)) || settings.nativeGameModeEnabled,
+                    gameModeEnabled = gameModeSupported && gameMode.available,
                     gameModeChecked = settings.nativeGameModeEnabled,
                     gameModeDescription = stringResource(nativeGameModeDescription(gameMode, settings.nativeGameModeEnabled)),
                     onGameModeChanged = { enabled -> updateSettings { it.copy(nativeGameModeEnabled = enabled) } },
@@ -535,25 +572,21 @@ fun AppleSettingsScreen(
 
             }
 
+            if (!dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 && navigateToBatteryHealth != null) {
+                item(key = "spacer_battery_health") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "battery_health") {
+                    StyledListItem(
+                        contentText = stringResource(R.string.battery_health_title),
+                        onClick = navigateToBatteryHealth,
+                    )
+                }
+            }
+
             item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "accessibility") {
                 StyledListItem(
                     contentText = stringResource(R.string.accessibility), onClick = navigateToAccessibility
                 )
-            }
-
-            if (baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION) && (metadata.firmwareMajor ?: 0) >= 8) {
-                item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "off_listening") {
-                    val id = ControlCommandIdentifier.ALLOW_OFF_OPTION
-                    StyledToggle(
-                        label = stringResource(R.string.off_listening_mode),
-                        description = stringResource(R.string.off_listening_mode_description),
-                        checked = state.effectiveAllowOff(settings, metadata.modelNumber) == true,
-                        enabled = canWriteControl(id),
-                        onCheckedChange = { setControlCommandBoolean(id, it) }
-                    )
-                }
             }
 
             item(key = "spacer_about") { Spacer(modifier = Modifier.height(32.dp)) }
@@ -562,7 +595,7 @@ fun AppleSettingsScreen(
                     modelName = metadata.modelName,
                     actualModel = metadata.modelNumber,
                     serialNumbers = listOf(metadata.serialNumber, metadata.leftSerialNumber, metadata.rightSerialNumber),
-                    version = metadata.publicFirmware ?: "â€”",
+                    version = metadata.publicFirmware,
                     navigateToVersion = navigateToVersion
                 )
             }

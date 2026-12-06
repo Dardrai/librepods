@@ -8,19 +8,10 @@ import kotlin.time.Instant
 class HeartRateRepository(
     private val dao: HeartRateDao,
 ) {
-    suspend fun insert(sample: HeartRateSample) {
-        dao.insert(sample.toEntity())
-    }
-
     suspend fun get(
         start: Instant,
         end: Instant,
     ): List<HeartRateSample> = dao.get(start, end).map { it.toSample() }
-
-    private fun HeartRateSample.toEntity() = HeartRateSampleEntity(
-        timestamp = timestamp,
-        bpm = bpm
-    )
 
     private fun HeartRateSampleEntity.toSample() = HeartRateSample(
         bpm = bpm,

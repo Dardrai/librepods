@@ -6,6 +6,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -152,7 +153,7 @@ fun PermissionsPage(
         advance(PermissionStep.MICROPHONE)
     }
     val bluetoothPermissionsState = rememberMultiplePermissionsState(
-        nearbyDevicesPermissions + Manifest.permission.BLUETOOTH_ADVERTISE
+        nearbyDevicesPermissions
     ) { advance(PermissionStep.BLUETOOTH) }
 
     LaunchedEffect(grantAllStep, grantAllStep == PermissionStep.HEALTH && healthLoaded) {
@@ -224,7 +225,8 @@ fun PermissionsPage(
                             request(PermissionStep.BLUETOOTH) { bluetoothPermissionsState.launchMultiplePermissionRequest() }
                         }
                     } else null,
-                    supportingText = stringResource(R.string.permission_description_bluetooth),
+                    supportingText = permissionSummary(R.string.permission_description_bluetooth,
+                        bluetoothPermissionsState.allPermissionsGranted),
                     orientation = StyledListItemOrientation.Vertical,
                     leadingContent = {
                         Box(
@@ -239,7 +241,7 @@ fun PermissionsPage(
                         ) {
                             Icon(
                                 imageVector = MaterialIcons.Bluetooth,
-                                contentDescription = "bluetooth",
+                                contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = animatedBluetoothIconColor
                             )
@@ -267,7 +269,8 @@ fun PermissionsPage(
                             request(PermissionStep.NOTIFICATIONS) { notificationPermissionState.launchPermissionRequest() }
                         }
                     } else null,
-                    supportingText = stringResource(R.string.permission_description_notification),
+                    supportingText = permissionSummary(R.string.permission_description_notification,
+                        notificationPermissionState.status.isGranted),
                     orientation = StyledListItemOrientation.Vertical,
                     leadingContent = {
                         Box(
@@ -282,7 +285,7 @@ fun PermissionsPage(
                         ) {
                             Icon(
                                 imageVector = MaterialIcons.Notifications,
-                                contentDescription = "notifications",
+                                contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = animatedNotificationsIconColor
                             )
@@ -297,7 +300,8 @@ fun PermissionsPage(
                             request(PermissionStep.PHONE) { phonePermissionState.launchMultiplePermissionRequest() }
                         }
                     } else null,
-                    supportingText = stringResource(R.string.permission_description_phone),
+                    supportingText = permissionSummary(R.string.permission_description_phone,
+                        phonePermissionState.allPermissionsGranted),
                     orientation = StyledListItemOrientation.Vertical,
                     leadingContent = {
                         Box(
@@ -312,7 +316,7 @@ fun PermissionsPage(
                         ) {
                             Icon(
                                 imageVector = MaterialIcons.Call,
-                                contentDescription = "call",
+                                contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = animatedPhoneIconColor
                             )
@@ -323,7 +327,8 @@ fun PermissionsPage(
 
             StyledListItem(
                 contentText = stringResource(R.string.microphone),
-                supportingText = stringResource(R.string.permission_description_microphone),
+                supportingText = permissionSummary(R.string.permission_description_microphone,
+                    microphonePermissionState.status.isGranted),
                 orientation = StyledListItemOrientation.Vertical,
                 onClick = if (canRequest && !microphonePermissionState.status.isGranted) ({
                     grantAllStep = null
@@ -343,7 +348,8 @@ fun PermissionsPage(
                         request(PermissionStep.HEALTH) { healthPermissions.launch(setOf(healthPermission)) }
                     }
                 } else null,
-                supportingText = stringResource(R.string.permission_description_healthconnect),
+                supportingText = permissionSummary(R.string.permission_description_healthconnect,
+                    healthGranted.takeIf { healthLoaded }),
                 leadingContent = {
                     Box(
                         modifier = Modifier
@@ -357,7 +363,7 @@ fun PermissionsPage(
                     ) {
                         Icon(
                             imageVector = MaterialIcons.VitalSigns,
-                            contentDescription = "vital signs",
+                            contentDescription = null,
                             modifier = Modifier.size(24.dp),
                             tint = animatedHealthConnectIconColor
                         )
@@ -376,7 +382,7 @@ fun PermissionsPage(
                         request(PermissionStep.OVERLAY) { requestOverlay() }
                     }
                 } else null,
-                supportingText = stringResource(R.string.permission_description_overlay),
+                supportingText = permissionSummary(R.string.permission_description_overlay, canDrawOverlays.value),
                 orientation = StyledListItemOrientation.Vertical,
                 leadingContent = {
                     Box(
@@ -391,7 +397,7 @@ fun PermissionsPage(
                     ) {
                         Icon(
                             imageVector = MaterialIcons.Overlay,
-                            contentDescription = "overlay",
+                            contentDescription = null,
                             modifier = Modifier.size(24.dp),
                             tint = animatedOverlayIconColor
                         )
@@ -414,7 +420,7 @@ fun PermissionsPage(
                 ) {
                     Icon(
                         Icons.AutoMirrored.Default.ArrowBack,
-                        contentDescription = "backward",
+                        contentDescription = stringResource(R.string.back),
                         modifier = Modifier.size(IconButtonDefaults.mediumIconSize),
                     )
                 }
@@ -445,7 +451,7 @@ fun PermissionsPage(
                 ) {
                     Icon(
                         Icons.AutoMirrored.Default.ArrowForward,
-                        contentDescription = "forward",
+                        contentDescription = stringResource(R.string.onboarding_continue),
                         modifier = Modifier.size(IconButtonDefaults.mediumIconSize),
                     )
                 }
@@ -453,3 +459,14 @@ fun PermissionsPage(
         }
     }
 }
+
+@Composable
+private fun permissionSummary(@StringRes description: Int, granted: Boolean?): String = stringResource(
+    R.string.onboarding_permission_summary,
+    stringResource(description),
+    stringResource(when (granted) {
+        true -> R.string.onboarding_permission_granted
+        false -> R.string.onboarding_permission_not_granted
+        null -> R.string.onboarding_permission_checking
+    })
+)

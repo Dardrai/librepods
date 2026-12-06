@@ -50,12 +50,12 @@ fun NotSupportedPage(
                 text = stringResource(R.string.enable_app_in_xposed_or_update_device),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            DeviceInfoCard()
-            AppInfoCard()
             StyledListItem(
                 contentText = stringResource(R.string.bypass_compatibility_check),
                 onClick = bypassCompatibilityCheck
             )
+            DeviceInfoCard()
+            AppInfoCard()
             Spacer(modifier = Modifier.height(16.dp))
         }
     }

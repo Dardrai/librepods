@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.style.TextOverflow
@@ -152,6 +153,7 @@ class IslandMotionRenderingTest {
     @Test fun productionCompactContentSurvivesTheCameraAndStatusOnlyUpdatesDoNotReplayExpansion() {
         val state = mutableStateOf(IslandState.EXPANDED)
         val status = mutableStateOf("Nearby")
+        val compactBatteryStyle = mutableStateOf(IslandBatteryStyle.TEXT)
         val title = "Studio AirPods Pro 3"
         val settings = IslandSettings(expandedWidth = fullWidth.toFloat(), expandedHeight = 630f,
             compactWidth = 300f, compactHeight = 132f, compactBatteryStyle = IslandBatteryStyle.TEXT,
@@ -162,7 +164,8 @@ class IslandMotionRenderingTest {
                     Box(Modifier.requiredSize((fullWidth / 3f).dp, (fullHeight / 3f).dp)
                         .background(Color(0xFF666666)).testTag("motion-host"), contentAlignment = Alignment.TopCenter) {
                         IslandContent(name = title, type = IslandType.CONNECTED, batteryLevel = 100,
-                            reversed = false, otherDeviceName = null, islandSettings = settings, islandState = state.value,
+                            reversed = false, otherDeviceName = null,
+                            islandSettings = settings.copy(compactBatteryStyle = compactBatteryStyle.value), islandState = state.value,
                             showOffListeningMode = false, noiseControlModeValue = 3, onNoiseControlModeChanged = {},
                             onAdaptiveStrengthChanged = {}, model = AirPodsModel.AIRPODS_PRO_3,
                             batteries = setOf(Battery(BatteryComponent.LEFT, 100, BatteryStatus.CHARGING, 1_000),
@@ -214,6 +217,12 @@ class IslandMotionRenderingTest {
         val output = File("build/overlay-previews/island-motion-compact.png")
         output.parentFile.mkdirs()
         output.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        compose.runOnIdle { compactBatteryStyle.value = IslandBatteryStyle.CIRCLE }
+        compose.waitForIdle()
+        compose.onNodeWithText("100", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Left, 100%, Current, Charging", useUnmergedTree = true).assertIsDisplayed()
+        compose.runOnIdle { compactBatteryStyle.value = IslandBatteryStyle.NONE }
+        compose.onNodeWithContentDescription("Left, 100%, Current, Charging", useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun savePreview(label: String) {

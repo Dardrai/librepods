@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.audio.ExperimentalAudioController
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleState
@@ -295,10 +296,13 @@ class BluetoothVolumeSyncServiceTest {
     }
 
     @Test fun bluetoothShutdownRetiresEnrollmentBeforeAnotherConnectionCanNegotiate() {
+        val aacp = mock(AACPManager::class.java)
+        `when`(device.aacp).thenReturn(aacp)
         val receiver = field("bluetoothReceiver").get(service) as BroadcastReceiver
         receiver.onReceive(service, Intent(BluetoothAdapter.ACTION_STATE_CHANGED)
             .putExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.STATE_TURNING_OFF))
         verify(sync).forget(device)
+        verify(aacp).disallowFirmwareResume()
     }
 
     @Test fun inFlightRepairLosesPermissionWhenItsDeviceControllerOrCallOwnerChanges() = runBlocking {

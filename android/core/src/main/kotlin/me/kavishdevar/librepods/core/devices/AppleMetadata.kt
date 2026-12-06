@@ -24,6 +24,10 @@ data class AppleMetadata(
 ): DeviceMetadata {
     val publicFirmware: String? get() = AirPodsFirmware.publicVersion(version1, version3)
     val firmwareMajor: Int? get() = publicFirmware?.let(AirPodsFirmware::major)
+    val supportsDirectedMotionFirmware: Boolean
+        get() = model == AirPodsModel.AIRPODS_PRO_3 && publicFirmware?.let {
+            (FirmwareCatalog.compareBuilds("A3064", it, "9B47") ?: -1) >= 0
+        } == true
     override val iconName: String
         get() = AirPodsSpecs.getSpec(model).genericIconName
 }

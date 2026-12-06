@@ -113,7 +113,7 @@ class DongleNativeConnectionServiceTest {
         verify(device).connect(any<() -> Boolean>() ?: { false })
         verify(device, never()).connect()
         verify(device, never()).disconnect()
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
         assertTrue(holds().contains(address))
         verifyNoInteractions(holdStore, nativeBridge)
     }
@@ -203,13 +203,13 @@ class DongleNativeConnectionServiceTest {
         inhibited.set(true)
         automaticConnect()
         verify(device, never()).connect(any<() -> Boolean>() ?: { false })
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     @Test fun automaticAttachmentStillWorksWithoutAnAttachedOrSelectedDongle() = runBlocking {
         automaticConnect()
         verify(device).connect(any<() -> Boolean>() ?: { false })
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     @Test fun aDongleArrivingDuringAnAutomaticConnectRetiresItsSocketGuard() = runBlocking {
@@ -223,14 +223,14 @@ class DongleNativeConnectionServiceTest {
         }
         automaticConnect()
         assertNotNull(guard)
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     @Test fun anAutomaticCompanionTakeoverCannotBypassTheDongleChoice() = runBlocking {
         inhibited.set(true)
         assertFalse(service.connectNearbyDevice(device, companionRequest = true))
         verify(device, never()).connect(any<() -> Boolean>() ?: { false }, any<(BluetoothSocket) -> Unit>() ?: {})
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     @Test fun anExplicitNativeConnectStillOpensItsControlSocketWithADongleAttached() = runBlocking {
@@ -244,7 +244,7 @@ class DongleNativeConnectionServiceTest {
         }
         assertTrue(withTimeout(2_000) { service.connectNearbyDevice(device) })
         assertTrue(permitted.get())
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     @Test fun aDongleArrivingDuringACompanionTakeoverRetiresItsPendingControlGuard() = runBlocking {
@@ -258,7 +258,7 @@ class DongleNativeConnectionServiceTest {
         }
         assertFalse(withTimeout(2_000) { service.connectNearbyDevice(device, companionRequest = true) })
         assertTrue(retired.get())
-        verify(device, never()).disconnectControl()
+        verify(device, never()).disconnectControl(anyBoolean())
     }
 
     private suspend fun automaticConnect(): Unit = suspendCoroutineUninterceptedOrReturn { continuation ->

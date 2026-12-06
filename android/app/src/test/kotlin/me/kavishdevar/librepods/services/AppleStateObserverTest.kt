@@ -40,7 +40,6 @@ import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.repository.AppDataRepository
 import me.kavishdevar.librepods.repository.AppleRepository
-import me.kavishdevar.librepods.repository.HeartRateRepository
 import me.kavishdevar.librepods.utils.MediaController
 import org.junit.After
 import org.junit.Assert.*
@@ -70,7 +69,6 @@ class AppleStateObserverTest {
     private val states = MutableStateFlow(AppleState(componentState = full))
     private val settings = MutableStateFlow(AppleSettings(showIslandPopup = false))
     private val connections = MutableStateFlow(ConnectionState.CONNECTED)
-    private val samples = mock(HeartRateRepository::class.java)
     private val apple = mock(AppleRepository::class.java)
     private val island = mock(IslandWindow::class.java)
     private val notifications = mock(NotificationManager::class.java)
@@ -96,7 +94,6 @@ class AppleStateObserverTest {
         `when`(bluetooth.bondState).thenReturn(BluetoothDevice.BOND_BONDED)
         `when`(device.bluetoothDevice).thenReturn(bluetooth)
         field("appleRepository\$delegate").set(service, lazyOf(apple))
-        field("heartRateRepository\$delegate").set(service, lazyOf(samples))
         field("islandWindow\$delegate").set(service, lazyOf(island))
         val appSettings = mock(AppDataRepository::class.java)
         `when`(appSettings.settings).thenReturn(MutableStateFlow(AppSettingsEntity()))
@@ -186,6 +183,7 @@ class AppleStateObserverTest {
     }
 
     @Test fun oneCombinedEmissionProcessesBatteryWearControlsAndHeartRate() = runBlocking {
+        settings.value = settings.value.copy(hrmAlertEnabled = true)
         observe()
         val combined = states.value.copy(
             battery = setOf(Battery(BatteryComponent.LEFT, 80, BatteryStatus.NOT_CHARGING)),
@@ -193,12 +191,11 @@ class AppleStateObserverTest {
             controlStates = mapOf(ControlCommandIdentifier.EAR_DETECTION_CONFIG to byteArrayOf(2)),
             currentHeartRate = sample, hrmState = BuddyState.ACTIVE)
         states.value = combined
-        await { calls(samples, "insert") == 1 }
-        verify(samples).insert(sample)
+        await { calls(notifications, "notify") >= 4 }
         verify(apple).saveCacheFromState(address, combined)
         verify(audio, never()).dispatchMediaKeyEvent(any(KeyEvent::class.java))
         assertFalse(MediaController.iPausedTheMedia)
-        verify(notifications, never()).notify(eq(999), any(Notification::class.java))
+        assertEquals(1, alerts())
     }
 
     @Test fun routineDeviceNotificationUpdatesOnlyAlertOnce() {
@@ -242,7 +239,6 @@ class AppleStateObserverTest {
         states.value = states.value.copy(hrmState = BuddyState.INACTIVE)
         await { calls(notifications, "cancel") == 2 }
         assertEquals(2, alerts())
-        verify(samples, never()).insert(sample)
     }
 
     @Test fun disconnectCancelsTheActiveAlertAndAnOldOwnerCannotRecreateIt() = runBlocking {
@@ -252,8 +248,10 @@ class AppleStateObserverTest {
         await { alerts() == 1 }
         connections.value = ConnectionState.DISCONNECTED
         LibrePodsService::class.java.declaredMethods.single {
-            it.name.substringBefore('-') == "onDeviceDisconnected" && it.parameterTypes.contentEquals(arrayOf(String::class.java))
-        }.apply { isAccessible = true }.invoke(service, address.value)
+            it.name.substringBefore('-') == "onDeviceDisconnected" &&
+                it.parameterTypes.contentEquals(arrayOf(String::class.java, Boolean::class.javaPrimitiveType))
+        }.apply { isAccessible = true }.invoke(service, address.value, true)
+        verify(device).disconnectControl(temporaryFirmwareLoss = true)
         verify(notifications).cancel(999)
         settings.value = settings.value.copy(hrmAlertThreshold = 120)
         await { calls(apple, "saveSettings") >= 2 }

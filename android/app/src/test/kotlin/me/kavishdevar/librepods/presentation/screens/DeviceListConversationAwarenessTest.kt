@@ -2,7 +2,9 @@ package me.kavishdevar.librepods.presentation.screens
 
 import android.app.Application
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -39,18 +41,31 @@ import java.util.concurrent.atomic.AtomicReference
 class DeviceListConversationAwarenessTest {
     @get:Rule val compose = createComposeRule()
 
+    private val address = MacAddress("00:11:22:33:44:55")
+
+    @Test fun homeShowsListeningModesForProOneWithoutConversationAwareness() {
+        val metadata = AppleMetadata(name = "AirPods Pro", model = AirPodsModel.AIRPODS_PRO_1, modelNumber = "A2084")
+        val device = connectedAirPods(metadata, MutableStateFlow(AppleState()))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Material) {
+                DeviceListScreen(mapOf(address to device), {}, {}, {})
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        compose.onNodeWithContentDescription(context.getString(R.string.noise_cancellation), useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.off), useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.conversation_awareness)).assertDoesNotExist()
+    }
+
     @Test fun tappingTheLiveDeviceToggleInvertsTheSilentChoiceInsteadOfTheOlderReport() {
-        val device = mock(AppleDevice::class.java)
         val id = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
-        val address = MacAddress("00:11:22:33:44:55")
         val states = MutableStateFlow(AppleState())
         val sent = AtomicReference<Boolean?>()
-        `when`(device.macAddress).thenReturn(address)
-        `when`(device.state).thenReturn(states)
-        `when`(device.settings).thenReturn(MutableStateFlow(AppleSettings()))
-        `when`(device.connectionState).thenReturn(MutableStateFlow(ConnectionState.CONNECTED))
-        `when`(device.metadata).thenReturn(MutableStateFlow(AppleMetadata(name = "AirPods Pro 3",
-            model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063")))
+        val device = connectedAirPods(
+            AppleMetadata(name = "AirPods Pro 3", model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063"), states,
+        )
         doAnswer { call -> sent.set(call.getArgument(1)); true }
             .`when`(device).setControlCommand(eq(id) ?: id, anyBoolean())
         compose.setContent {
@@ -70,4 +85,13 @@ class DeviceListConversationAwarenessTest {
             assertEquals(requested != 1, sent.get())
         }
     }
+
+    private fun connectedAirPods(metadata: AppleMetadata, states: MutableStateFlow<AppleState>) =
+        mock(AppleDevice::class.java).also { device ->
+            `when`(device.macAddress).thenReturn(address)
+            `when`(device.state).thenReturn(states)
+            `when`(device.settings).thenReturn(MutableStateFlow(AppleSettings()))
+            `when`(device.connectionState).thenReturn(MutableStateFlow(ConnectionState.CONNECTED))
+            `when`(device.metadata).thenReturn(MutableStateFlow(metadata))
+        }
 }

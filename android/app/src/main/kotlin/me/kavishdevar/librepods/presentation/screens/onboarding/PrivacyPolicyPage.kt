@@ -40,7 +40,7 @@ fun PrivacyPolicyPage(
         ) {
             Spacer(modifier = Modifier.height(24.dp))
             Text(
-                text = "Last updated: 2 December 2026",
+                text = "Last updated: 5 December 2026",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -66,6 +66,12 @@ fun PrivacyPolicyPage(
             Text(
                 text = "Third Party Services",
                 style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = "Checking firmware requests the model catalog from Apple. LibrePods also checks while supported AirPods are connected and firmware notifications are enabled. Apple sees the requested model and your IP address. Installing an update or testing an offer downloads the matching package into memory. If the charging case requests a signing ticket during installation, LibrePods also sends its signing identifiers, nonce and firmware measurements to Apple. Installed versions and update status are stored on your phone.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
 

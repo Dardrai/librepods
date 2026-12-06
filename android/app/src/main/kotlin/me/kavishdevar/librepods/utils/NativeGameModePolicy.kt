@@ -2,6 +2,8 @@
 package me.kavishdevar.librepods.utils
 
 import me.kavishdevar.librepods.BuildConfig
+import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.AppleMetadata
 
 /** Pure receiver admission/math; native prerequisite probes do not apply this policy. */
 internal object NativeGameModePolicy {
@@ -9,6 +11,10 @@ internal object NativeGameModePolicy {
     const val DEFAULT_TARGET_MS = 60
     const val RESTORE_TARGET_MS = 150
     const val REPORT_WINDOW_MS = 2_000L
+    // Pro 3 shipped with major 8. Missing display metadata still requires live route and timing checks.
+    fun supportsReceiver(metadata: AppleMetadata) =
+        metadata.model == AirPodsModel.AIRPODS_PRO_3 && (metadata.firmwareMajor ?: 8) >= 8
+
     fun configuredTargetMs(targetMs: Int?) =
         targetMs?.takeIf { !BuildConfig.GAME_RECEIVER_TARGET_LOCKED && it in TARGET_RANGE_MS } ?: BuildConfig.GAME_RECEIVER_TARGET_MS
     data class Owner(val peer: List<Int>, val mediaGeneration: Long, val controlSession: Long)

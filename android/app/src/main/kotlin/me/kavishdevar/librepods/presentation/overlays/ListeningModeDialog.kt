@@ -78,7 +78,7 @@ import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.SettingsReadStatus
-import me.kavishdevar.librepods.core.devices.effectiveAllowOff
+import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.dongle.DongleController
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.design.DesignSystem
@@ -483,7 +483,7 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
 internal data class ListeningModeSnapshot(val metadata: AppleMetadata, val state: AppleState, val settings: AppleSettings,
     val quickSettings: List<QuickSettingState> = emptyList(), val enabled: Boolean = true) {
     val adaptive get() = BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(metadata.model).baseCapabilities
-    val allowOff get() = state.effectiveAllowOff(settings, metadata.modelNumber) == true
+    val allowOff get() = state.offListeningModeAvailable(settings, metadata)
     val modes get() = buildList { if (allowOff) add(1); add(3); if (adaptive) add(4); add(2) }
     val mode get() = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
         ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt()?.takeIf { it in 1..4 }

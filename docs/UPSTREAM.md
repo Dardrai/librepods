@@ -94,7 +94,7 @@ The app does not currently provide head tracking information to Android for the 
 Spatializing stereo sound is beyond this project's scope and will never be available. Many OEMs have an implementation of their own for this.
 
 ## Heart Rate Monitoring (AirPods Pro 3 and later)
-Heart rate reading, history, alerts and Health Connect export are implemented
+Heart rate reading, alerts and optional Health Connect export are implemented
 for supported AirPods. Sensors and head gestures have not been retested on
 hardware with this Android rewrite.
 

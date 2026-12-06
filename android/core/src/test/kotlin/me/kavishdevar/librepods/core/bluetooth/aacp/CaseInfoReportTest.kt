@@ -28,4 +28,36 @@ class CaseInfoReportTest {
             assertNull(parseCaseInfoReport(valid.copyOf().apply { this[offset] = value.toByte() }))
         }
     }
+
+    @Test fun normalCaseInfoFromBothTahoeConnectionsAgreesWithCaseUarpReadback() {
+        val prefix = "040004002300034c0002320c00010000"
+        val old = parseCaseInfoReport((prefix + "0c5a01300000150000000000000000").hexToByteArray())
+        val current = parseCaseInfoReport((prefix + "1f5a01300000020000000000000000").hexToByteArray())
+        assertEquals("9A348", old?.pro3Build())
+        assertEquals("9B47", current?.pro3Build())
+    }
+
+    @Test fun caseBuildIsReadIndependentlyOfBothBudsOn8B34() {
+        val report = parseCaseInfoReport("040004002300034c0002320c00010000195001300000020000000000000000".hexToByteArray())!!
+        assertEquals(0x02005019uL, report.version)
+        assertEquals("8B41", report.pro3Build())
+        assertEquals("8B41a", report.copy(version = report.version or (1uL shl 48)).pro3Build())
+        assertEquals("8B41z", report.copy(version = report.version or (26uL shl 48)).pro3Build())
+        // Q is the first branch that uses the high branch fragment. 0x1234 uses both build fragments.
+        assertEquals("8Q4660", report.copy(version = 0x123005004uL or (1uL shl 36)).pro3Build())
+        for (invalid in listOf(0uL, 0x5000uL, report.version or (27uL shl 48),
+                report.version or (1uL shl 56), report.version or (2uL shl 36))) {
+            assertNull(report.copy(version = invalid).pro3Build())
+        }
+        assertNull(report.copy(vendor = 1).pro3Build())
+        assertNull(report.copy(product = 1u).pro3Build())
+        assertNull(report.copy(vendorSource = 2).pro3Build())
+    }
+
+    @Test fun laterCaseVersionDecodesFromItsOwnV3Packet() {
+        val packet = "040004002300034c0002320c000100002b6401300000070000000000000000".hexToByteArray()
+        val report = requireNotNull(parseCaseInfoReport(packet))
+        assertEquals(0x0700642buL, report.version)
+        assertEquals("10C123", report.pro3Build())
+    }
 }

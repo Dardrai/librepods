@@ -23,11 +23,17 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
+import me.kavishdevar.librepods.core.devices.Battery
+import me.kavishdevar.librepods.core.devices.BatteryComponent
+import me.kavishdevar.librepods.core.devices.BatteryStatus
+import me.kavishdevar.librepods.core.devices.PacketDestination
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
@@ -50,6 +56,67 @@ import java.io.File
 @LooperMode(LooperMode.Mode.PAUSED)
 class AppleSettingsRefreshTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun batteryHeaderDoesNotReserveAnEmptyReadout() {
+        val state = mutableStateOf(AppleState())
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Material) { SettingsScreen(state = state.value) }
+        }
+        val firmware = compose.onNodeWithText(text(R.string.firmware_update_status))
+        val withoutBattery = firmware.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle {
+            state.value = AppleState(battery = setOf(Battery(BatteryComponent.CASE, 80, BatteryStatus.CHARGING)))
+        }
+        compose.onNodeWithText("80%", substring = true).assertIsDisplayed()
+        assertTrue(firmware.fetchSemanticsNode().boundsInRoot.top > withoutBattery)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    @Test fun firmwareUpdateIsAvailableBeforeVersionIsReadAndAboutStillOpensIt() {
+        var opened = 0
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                SettingsScreen(firmware = "", navigateToVersion = { opened++ })
+            }
+        }
+        compose.onNodeWithText(text(R.string.firmware_update_status))
+            .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, opened) }
+
+        val version = text(R.string.version)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(version))
+        compose.onNodeWithText(version).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(2, opened) }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    @Test fun recorderRemainsReachableWhenTheFirmwareBuildCannotBeRead() {
+        var opened = 0
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                SettingsScreen(firmware = "", navigateToRecording = { opened++ })
+            }
+        }
+        val label = text(R.string.recorder)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    @Test fun liveOffAndEqualizerReportsKeepControlsVisibleWhenFirmwareCannotBeRead() {
+        val allowOff = ControlCommandIdentifier.ALLOW_OFF_OPTION
+        val state = AppleState(controlStates = mapOf(allowOff to byteArrayOf(1)), liveControlReports = setOf(allowOff),
+            aacpPackets = listOf(CustomEqPacket(CustomEq(1, 50, 50, 50), PacketDestination.HOST)))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) { SettingsScreen(state = state, firmware = "") }
+        }
+        for (resource in listOf(R.string.equalizer, R.string.off_listening_mode)) {
+            val label = text(resource)
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled()
+        }
+    }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
     @Test fun hearingAidRemainsReachableWithoutAnAvailableSettingsTransport() {
@@ -215,11 +282,14 @@ class AppleSettingsRefreshTest {
         state: AppleState = AppleState(),
         settings: AppleSettings = AppleSettings(),
         navigateToHearingAid: () -> Unit = {},
+        firmware: String = "9A348",
+        navigateToRecording: () -> Unit = {},
+        navigateToVersion: () -> Unit = {},
     ) {
         AppleSettingsScreen(
             uiState = AppleUiState(state = state, settings = settings, metadata = AppleMetadata(name = "AirPods Pro 3",
                 model = AirPodsModel.AIRPODS_PRO_3, modelName = "AirPods Pro 3", modelNumber = "A3063",
-                version1 = "9A348"),
+                version1 = firmware),
                 appState = AppStateEntity(isPremium = false, timeUntilFOSSPremiumExpiry = 1)),
             setControlCommandInt = { _, _ -> },
             setControlCommandBoolean = setBoolean,
@@ -235,10 +305,10 @@ class AppleSettingsRefreshTest {
             navigateToEqualizer = {},
             navigateToHeadTracking = {},
             navigateToAccessibility = {},
-            navigateToVersion = {},
+            navigateToVersion = navigateToVersion,
             navigateToCallControlScreen = {},
             navigateToMicrophoneSettings = {},
-            navigateToRecordingScreen = {},
+            navigateToRecordingScreen = navigateToRecording,
             navigateToHeartRateScreen = {},
             navigateToDebugScreen = {}
         )

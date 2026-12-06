@@ -38,7 +38,7 @@ internal fun NativeHeadTrackingSettingContent(
         val description = when {
             !connected -> R.string.spatial_audio_connect
             state.reason == "motion_changed" -> R.string.spatial_head_tracking_paused
-            !state.calibrated -> R.string.spatial_calibration_entry_description
+            !state.calibrated -> R.string.spatial_head_tracking_needs_setup
             state.enabled == null -> R.string.spatial_audio_loading
             !state.available && state.enabled != true -> if (state.reason == "spatial_disabled")
                 R.string.spatial_head_tracking_needs_spatial else R.string.spatial_audio_unavailable

@@ -94,6 +94,9 @@ sealed interface Screen: NavKey {
     ): DeviceScreen
 
     @Serializable
+    data class BatteryHealth(override val macAddress: MacAddress): DeviceScreen
+
+    @Serializable
     data class HearingProtection(
         override val macAddress: MacAddress
     ): DeviceScreen

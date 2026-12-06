@@ -12,9 +12,15 @@ import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.data.apple.AppleCache
+import me.kavishdevar.librepods.core.data.apple.BatteryHealth
+import me.kavishdevar.librepods.core.data.apple.BatteryHealthReport
+import me.kavishdevar.librepods.core.data.apple.BatteryHealthTemperature
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
+import me.kavishdevar.librepods.core.devices.AppleState
+import me.kavishdevar.librepods.database.Converters
 import me.kavishdevar.librepods.database.LibrePodsDatabase
+import me.kavishdevar.librepods.repository.AppleRepository
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -26,6 +32,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
 class AppleDaoTest {
+    @Test fun batteryHealthSurvivesCacheReloadWithIndependentMissingFields() = runBlocking {
+        assertEquals(BatteryHealth(), Converters.bytesToAppleCache(byteArrayOf(0xa0.toByte())).batteryHealth)
+        val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),
+            LibrePodsDatabase::class.java).build()
+        try {
+            val dao = database.appleDao()
+            val address = MacAddress("12:34:56:78:9A:BC")
+            val health = BatteryHealth(
+                left = BatteryHealthReport(12, 580, 3600, 0, 1700000000000, BatteryHealthTemperature(9, 24, 37)),
+                case = BatteryHealthReport(7, null, 7200, 1800, 1700000000000),
+            )
+            AppleRepository(dao).saveCacheFromState(address, AppleState(batteryHealth = health))
+            dao.updateSettings(address, AppleSettings(allowOffChoice = true))
+            assertEquals(health, requireNotNull(dao.get(address)).cache.batteryHealth)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test fun allowOffChoiceStaysWithItsPairedIdentityAcrossOtherColumnUpdates() = runBlocking {
         val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),
             LibrePodsDatabase::class.java).build()

@@ -2,6 +2,8 @@
 package me.kavishdevar.librepods.utils
 
 import kotlinx.coroutines.runBlocking
+import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.AppleMetadata
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -1246,6 +1248,22 @@ class NativeGameModeEngineTest {
         assertFalse(f.step().remoteRestorePending)
         assertNull(f.savedRestore)
         assertEquals(listOf("replace:150", "prepare"), f.effects)
+    }
+
+    @Test fun unknownFirmwareTextDoesNotStrandAPro3ReceiverRestoreAfterReconnect() = runBlocking {
+        val metadata = AppleMetadata(model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063",
+            version1 = "124.9876.1000")
+        val f = replacedFixture()
+        val eligible = NativeGameModePolicy.supportsReceiver(metadata)
+        assertNull(metadata.firmwareMajor)
+        val restoring = f.step(desired = false, eligible = eligible)
+        assertTrue(restoring.remoteRestorePending)
+        assertFalse(restoring.active)
+        assertEquals(listOf("replace:150"), f.effects)
+        f.report(1500)
+        assertFalse(f.step(desired = false, eligible = eligible).remoteRestorePending)
+        assertNull(f.savedRestore)
+        assertEquals(listOf("replace:150"), f.effects)
     }
 
     @Test fun aReplacementRestoreUsesTheArrivalTimeEvenWhenPolledLate() = runBlocking {

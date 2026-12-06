@@ -28,8 +28,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -54,7 +58,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +69,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,15 +114,26 @@ fun HeadTrackingScreen(
     val gestureOwner = remember(viewModel) { Any() }
     var motionRequested by remember(viewModel) { mutableStateOf(true) }
     val motionPlaying = motionRequested && state.headTrackingState == BuddyState.ACTIVE
+    val previewRunning = motionRequested && state.headTrackingState != BuddyState.INACTIVE
+    val motionStatus = when {
+        !motionRequested -> R.string.head_gesture_preview_paused
+        state.headTrackingState == BuddyState.WAITING -> R.string.head_gesture_preview_waiting
+        !motionPlaying -> R.string.head_gesture_preview_unavailable
+        else -> null
+    }
+    val previewAction = stringResource(if (previewRunning) R.string.head_gesture_preview_pause else R.string.head_gesture_preview_start)
     val toggleMotion: () -> Unit = {
-        if (motionPlaying) {
+        if (previewRunning) {
             viewModel.stopHeadTracking(motionOwner)
             motionRequested = false
-        } else motionRequested = viewModel.startHeadTracking(motionOwner)
+        } else {
+            motionRequested = true
+            viewModel.startHeadTracking(motionOwner)
+        }
     }
 
     DisposableEffect(viewModel, motionOwner, gestureOwner) {
-        motionRequested = viewModel.startHeadTracking(motionOwner)
+        viewModel.startHeadTracking(motionOwner)
         onDispose {
             viewModel.stopHeadTracking(motionOwner)
             viewModel.stopHeadTracking(gestureOwner)
@@ -128,7 +145,6 @@ fun HeadTrackingScreen(
     var gestureText by remember { mutableStateOf("") }
     val coroutineScope = rememberCoroutineScope()
 
-    var lastClickTime by remember { mutableLongStateOf(0L) }
 
     val scrollState = rememberScrollState()
 
@@ -139,17 +155,16 @@ fun HeadTrackingScreen(
             { scaffoldBackdrop ->
                 if (LocalDesignSystem.current == DesignSystem.Material) {
                     FilledTonalIconToggleButton(
-                        checked = motionPlaying,
+                        checked = previewRunning,
                         onCheckedChange = { toggleMotion() },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)),
                         shape = IconButtonDefaults.mediumRoundShape,
-                        enabled = !motionRequested || state.headTrackingState != BuddyState.WAITING
                     ) {
                         Icon(
-                            imageVector = if (motionPlaying) MaterialIcons.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
+                            imageVector = if (previewRunning) MaterialIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = previewAction,
                             modifier = Modifier.size(IconButtonDefaults.mediumIconSize),
                         )
                     }
@@ -157,11 +172,10 @@ fun HeadTrackingScreen(
                     StyledIconButton(
                         onClick = toggleMotion,
                         backdrop = scaffoldBackdrop,
-                        enabled = !motionRequested || state.headTrackingState != BuddyState.WAITING
                     ) {
                         Icon(
-                            imageVector = if (motionPlaying) LocalIcons.current.Pause else LocalIcons.current.Play,
-                            contentDescription = "Play/Pause",
+                            imageVector = if (previewRunning) LocalIcons.current.Pause else LocalIcons.current.Play,
+                            contentDescription = previewAction,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
@@ -188,7 +202,7 @@ fun HeadTrackingScreen(
 
 
                 StyledToggle(
-                    label = "Head Gestures",
+                    label = stringResource(R.string.head_gestures),
                     checked = settings.headGesturesEnabled,
                     onCheckedChange = { viewModel.setHeadGesturesEnabled(it) },
                     description = stringResource(R.string.head_gestures_details),
@@ -197,31 +211,35 @@ fun HeadTrackingScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    "Velocity",
-                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    stringResource(R.string.head_gesture_velocity),
+                    style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
 
-                Plot()
+                motionStatus?.let {
+                    Text(stringResource(it), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                Plot(motionPlaying)
 
                 Spacer(modifier = Modifier.height(16.dp))
 
                 LaunchedEffect(gestureText) {
                     if (gestureText.isNotEmpty()) {
-                        lastClickTime = System.currentTimeMillis()
                         delay(3.seconds)
-                        if (System.currentTimeMillis() - lastClickTime >= 3000) {
-                            gestureText = ""
-                        }
+                        gestureText = ""
                     }
                 }
             }
             val gestureTextValue = stringResource(R.string.shake_your_head_or_nod)
+            val nod = stringResource(R.string.head_gesture_yes)
+            val shake = stringResource(R.string.head_gesture_no)
             StyledButton(
                 onClick = {
                     gestureText = gestureTextValue
                     coroutineScope.launch {
-                        viewModel.detectHeadGestures(gestureOwner) { gestureText = if (it) "\"Yes\" gesture detected." else "\"No\" gesture detected." }
+                        viewModel.detectHeadGestures(gestureOwner) { gestureText = if (it) nod else shake }
                     }
                 },
                 backdrop = backdrop,
@@ -231,7 +249,7 @@ fun HeadTrackingScreen(
                 materialButtonStyle = MaterialButtonStyle.Outlined
             ) {
                 Text(
-                    "Test Head Gestures",
+                    stringResource(R.string.head_gesture_test),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -256,7 +274,7 @@ fun HeadTrackingScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -300,14 +318,15 @@ fun HeadTrackingScreen(
 }
 
 @Composable
-private fun Plot() {
+private fun Plot(playing: Boolean) {
     val acceleration by HeadTracking.angularVelocity.collectAsState()
     val maxPoints = 100
     val points = remember { mutableStateListOf<Pair<Float, Float>>() }
 
     var maxAbs by remember { mutableFloatStateOf(1000f) }
 
-    LaunchedEffect(acceleration) {
+    LaunchedEffect(acceleration, playing) {
+        if (!playing) return@LaunchedEffect
         points.add(Pair(acceleration.horizontal, acceleration.vertical))
         if (points.size > maxPoints) {
             points.removeAt(0)
@@ -317,6 +336,16 @@ private fun Plot() {
         maxAbs = maxOf(currentMax * 1.2f, 1000f)
     }
 
+    val horizontalColor = MaterialTheme.colorScheme.primary
+    val verticalColor = MaterialTheme.colorScheme.tertiary
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for ((label, color) in listOf(R.string.head_gesture_horizontal to horizontalColor, R.string.head_gesture_vertical to verticalColor)) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(color, CircleShape))
+                Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -324,9 +353,6 @@ private fun Plot() {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         shape = RoundedCornerShape(28.dp)
     ) {
-        val horizontalColor = MaterialTheme.colorScheme.primary
-        val verticalColor = MaterialTheme.colorScheme.secondaryContainer // random
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -405,28 +431,6 @@ private fun Plot() {
                     drawText("-${maxAbs.toInt()}", 30.dp.toPx(), height - 10.dp.toPx(), paint)
                 }
 
-                val legendY = 15.dp.toPx()
-                val textOffsetY = legendY + 5.dp.toPx() / 2
-
-                drawCircle(horizontalColor, 5.dp.toPx(), Offset(width - 150.dp.toPx(), legendY))
-                drawContext.canvas.nativeCanvas.apply {
-                    val paint = Paint().apply {
-                        color = onBackground.toArgb()
-                        textSize = 12.sp.toPx()
-                        textAlign = Paint.Align.LEFT
-                    }
-                    drawText("Horizontal", width - 140.dp.toPx(), textOffsetY, paint)
-                }
-
-                drawCircle(verticalColor, 5.dp.toPx(), Offset(width - 70.dp.toPx(), legendY))
-                drawContext.canvas.nativeCanvas.apply {
-                    val paint = Paint().apply {
-                        color = onBackground.toArgb()
-                        textSize = 12.sp.toPx()
-                        textAlign = Paint.Align.LEFT
-                    }
-                    drawText("Vertical", width - 60.dp.toPx(), textOffsetY, paint)
-                }
             }
         }
     }

@@ -11,6 +11,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.ConnectedDevice
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
+import me.kavishdevar.librepods.core.data.apple.BatteryHealth
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.audio.MicrophoneState
 import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
@@ -34,6 +35,7 @@ data class AppleState(
     val capabilities: Set<CapabilityEntry> = emptySet(),
 
     val battery: Set<Battery> = emptySet(),
+    val batteryHealth: BatteryHealth = BatteryHealth(),
     val controlStates: Map<ControlCommandIdentifier, ByteArray> = emptyMap(),
     val requestedControls: Map<ControlCommandIdentifier, ByteArray> = emptyMap(),
     val liveControlReports: Set<ControlCommandIdentifier> = emptySet(),

@@ -2,7 +2,9 @@ package me.kavishdevar.librepods.presentation.screens
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import android.util.Log
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -73,7 +75,7 @@ import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
-import me.kavishdevar.librepods.core.devices.effectiveAllowOff
+import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
@@ -126,7 +128,7 @@ fun DeviceListScreen(
                         ) {
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = "settings",
+                            contentDescription = stringResource(R.string.settings),
                             modifier = Modifier.size(IconButtonDefaults.mediumIconSize),
                         )
                     }
@@ -137,7 +139,7 @@ fun DeviceListScreen(
                     ) {
                         Icon(
                             imageVector = LocalIcons.current.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = stringResource(R.string.settings),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -153,11 +155,25 @@ fun DeviceListScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
+            if (devices.isEmpty()) {
+                StyledList(
+                    title = stringResource(R.string.device_list_empty_title),
+                    description = stringResource(R.string.device_list_empty_description),
+                ) {
+                    styledListItem(
+                        contentText = stringResource(R.string.companion_open_bluetooth),
+                        onClick = {
+                            if (runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.isFailure) {
+                                Toast.makeText(context, R.string.companion_bluetooth_settings_failed, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                    )
+                }
+            }
+
             CompanionHomeSection(onOpenSettings = navigateToAppSettings, service = service)
 
             me.kavishdevar.librepods.presentation.screens.settings.DongleSettingsSection(onManage = navigateToDongleSettings)
-
-            Log.d("DeviceListScreen", "Rendering device list with ${devices.size} devices")
 
             devices.forEach { (macAddress, device) ->
                 val connectionState by device.connectionState.collectAsState()
@@ -182,15 +198,23 @@ fun DeviceListScreen(
                                 val connected = withContext(Dispatchers.IO) {
                                     if (device is AppleDevice) service?.connectNearbyDevice(device) == true else device.connect()
                                 }
-                                if (!connected) android.widget.Toast.makeText(context, R.string.device_connect_failed, android.widget.Toast.LENGTH_LONG).show()
+                                if (!connected) Toast.makeText(context, R.string.device_connect_failed, Toast.LENGTH_LONG).show()
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { android.widget.Toast.makeText(context, R.string.device_connect_failed, android.widget.Toast.LENGTH_LONG).show() }
+                            catch (_: Exception) { Toast.makeText(context, R.string.device_connect_failed, Toast.LENGTH_LONG).show() }
                         }
                     }
                 }
                 val connectionDescription = stringResource(
                     if (connectionState == ConnectionState.CONNECTED) R.string.device_disconnect_description else R.string.device_connect_description,
                     deviceMetadata.name)
+                val connectionStatus = when (connectionState) {
+                    ConnectionState.AVAILABLE -> R.string.device_nearby
+                    ConnectionState.DISCONNECTING -> R.string.device_disconnecting
+                    ConnectionState.DISCONNECTED -> R.string.device_not_connected
+                    ConnectionState.CONNECTING -> R.string.connecting
+                    ConnectionState.CONNECTED -> null
+                }
+                val canUseConnectionAction = canConnect || connectionState == ConnectionState.CONNECTED
                 val currentConnectionAction by rememberUpdatedState(connectionAction)
 
                 fun ConnectionState.shape() = when (this) {
@@ -385,9 +409,10 @@ fun DeviceListScreen(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .semantics {
-                                        contentDescription = connectionDescription
-                                        if (canConnect || connectionState == ConnectionState.CONNECTED)
+                                        if (canUseConnectionAction) {
+                                            contentDescription = connectionDescription
                                             onClick { connectionAction(); true }
+                                        }
                                     }
                                     .pointerInput(Unit) {
                                         detectTapGestures(
@@ -460,64 +485,23 @@ fun DeviceListScreen(
                             }
                         },
                         supportingContent = {
-                            when (connectionState) {
-                                ConnectionState.AVAILABLE -> {
-                                    when (deviceState) {
-                                        is AppleState -> {
-//                                        battery from BLE
-                                        }
-
-                                        else -> Text(
-                                            text = "????",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                ConnectionState.DISCONNECTING, ConnectionState.DISCONNECTED -> {
-                                    Text(
-                                        text = macAddress.value,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                ConnectionState.CONNECTING -> {
-                                    Text(
-                                        text = stringResource(R.string.connecting),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                ConnectionState.CONNECTED -> {
-                                    when (deviceState) {
-                                        is AppleState -> {
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                val deviceState = deviceState as AppleState
-                                                val deviceMetadata = deviceMetadata as AppleMetadata
-
-                                                val batteryRichText =
-                                                    createAirPodsBatteryRichText(
-                                                        battery = deviceState.battery,
-                                                        airPodsSpec = AirPodsSpecs.getSpec(
-                                                            deviceMetadata.model
-                                                        )
-                                                    )
-
-                                                Text(
-                                                    text = batteryRichText.text,
-                                                    inlineContent = batteryRichText.inlineContent,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                            if (connectionStatus != null) {
+                                Text(
+                                    text = stringResource(connectionStatus),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (deviceState is AppleState && deviceMetadata is AppleMetadata) {
+                                val batteryRichText = createAirPodsBatteryRichText(
+                                    battery = (deviceState as AppleState).battery,
+                                    airPodsSpec = AirPodsSpecs.getSpec((deviceMetadata as AppleMetadata).model),
+                                )
+                                Text(
+                                    text = batteryRichText.text,
+                                    inlineContent = batteryRichText.inlineContent,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         },
                         orientation = StyledListItemOrientation.Vertical
@@ -529,19 +513,20 @@ fun DeviceListScreen(
                                 val deviceState = deviceState as AppleState
                                 val deviceMetadata = deviceMetadata as AppleMetadata
 
-                                val listeningModeCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.LISTENING_MODE)
-                                val conversationAwarenessCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.CONVERSATION_AWARENESS)
-                                val hrmCapability = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities.contains(BaseCapability.HRM)
+                                val capabilities = AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities
+                                val listeningModeCapability = BaseCapability.LISTENING_MODE in capabilities
+                                val conversationAwarenessCapability = BaseCapability.CONVERSATION_AWARENESS in capabilities
+                                val hrmCapability = BaseCapability.HRM in capabilities
 
-                                if (conversationAwarenessCapability || hrmCapability) {
+                                if (listeningModeCapability || conversationAwarenessCapability || hrmCapability) {
                                     StyledList {
                                         if (listeningModeCapability) {
                                             styledListItem(
                                                 content = {
                                                     NoiseControlSettings(
                                                         modifier = Modifier.padding(vertical = 8.dp).height(64.dp),
-                                                        showOffListeningMode = deviceState.effectiveAllowOff(deviceSettings as AppleSettings, (deviceMetadata as AppleMetadata).modelNumber) == true,
-                                                        showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(deviceMetadata.model).baseCapabilities,
+                                                        showOffListeningMode = deviceState.offListeningModeAvailable(deviceSettings as AppleSettings, deviceMetadata),
+                                                        showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in capabilities,
                                                         noiseControlModeValue = (deviceState.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
                                                             ?: deviceState.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 2,
                                                         onNoiseControlModeChanged = { newMode ->
@@ -549,7 +534,7 @@ fun DeviceListScreen(
                                                                 (device as AppleDevice).setListeningModeFromUi(newMode)
                                                             }
                                                         },
-                                                        adaptiveStrength = deviceState.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.get(0)?.toInt() ?: 50,
+                                                        adaptiveStrength = deviceState.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt() ?: 50,
                                                         requestedAdaptiveStrength = deviceState.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt(),
                                                         onAdaptiveStrengthChanged = {
                                                             CoroutineScope(Dispatchers.IO).launch {

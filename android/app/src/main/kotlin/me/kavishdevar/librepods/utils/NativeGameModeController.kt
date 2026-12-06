@@ -26,7 +26,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
-import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import java.util.concurrent.atomic.AtomicBoolean
@@ -246,9 +245,7 @@ class NativeGameModeController(
         }
     }
 
-    private fun eligible() = Build.VERSION.SDK_INT == 37 &&
-        device.metadata.value.model == AirPodsModel.AIRPODS_PRO_3 &&
-        (device.metadata.value.firmwareMajor ?: 0) >= 8
+    private fun eligible() = Build.VERSION.SDK_INT == 37 && NativeGameModePolicy.supportsReceiver(device.metadata.value)
     private fun blocked() = microphoneBlocked.get() || runCatching(hostBlocked).getOrDefault(true)
     private fun captureControl(): GameControlOwner? {
         if (device.connectionState.value != ConnectionState.CONNECTED) return null

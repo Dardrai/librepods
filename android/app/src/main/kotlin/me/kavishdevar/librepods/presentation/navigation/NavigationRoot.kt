@@ -28,7 +28,9 @@ fun NavigationRoot(
     showOnboarding: Boolean = false,
     onboardingComplete: () -> Unit = {},
     devicesState: State<Map<MacAddress, Device<*, *, *>>>,
-    refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult
+    refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult,
+    firmwareDevice: MacAddress? = null,
+    firmwareOpened: () -> Unit = {},
 ) {
     val devices by devicesState
 
@@ -48,10 +50,23 @@ fun NavigationRoot(
                 is AppleDevice -> Screen.AppleScreen(connectedDevice.macAddress)
             }
 
-            if (targetScreen !in backStack) {
+            if (targetScreen !in backStack && backStack.lastOrNull() !is Screen.VersionInfo) {
                 backStack.add(targetScreen)
             }
         }
+    }
+
+    val firmwareTarget = firmwareDevice?.let { devices[it] as? AppleDevice }
+    LaunchedEffect(showOnboarding, firmwareTarget) {
+        if (showOnboarding || firmwareTarget == null) return@LaunchedEffect
+        val destination = Screen.VersionInfo(firmwareTarget.macAddress)
+        if (backStack.lastOrNull() != destination) {
+            backStack.clear()
+            backStack.add(Screen.DeviceList)
+            backStack.add(Screen.AppleScreen(firmwareTarget.macAddress))
+            backStack.add(destination)
+        }
+        firmwareOpened()
     }
 
     AppNavGraph(

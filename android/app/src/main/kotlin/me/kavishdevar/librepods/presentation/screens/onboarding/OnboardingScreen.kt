@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.FilledTonalIconButton
@@ -53,7 +55,7 @@ fun OnboardingScreen(
     onOnboardingComplete: () -> Unit,
 ) {
     val sharedPreferences = LocalContext.current.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    val isSupported = isSupported(sharedPreferences) || XposedState.bluetoothScopeEnabled
+    fun supportsOnboarding() = isSupported(sharedPreferences) || XposedState.bluetoothScopeEnabled
 
     val state = rememberCarouselState(
         initialItem = initialItem,
@@ -74,7 +76,7 @@ fun OnboardingScreen(
 
     BackHandler(enabled = state.canScrollBackward) {
         animationScope.launch {
-            val targetItem = if (isSupported && state.currentItem == 3) 1 else state.currentItem - 1
+            val targetItem = if (supportsOnboarding() && state.currentItem == 3) 1 else state.currentItem - 1
             state.animateScrollToItem(targetItem)
         }
     }
@@ -115,9 +117,10 @@ fun OnboardingScreen(
                         titles[index]?.let {
                             Text(
                                 text = it,
-                                style = MaterialTheme.typography.displayMedium,
+                                style = MaterialTheme.typography.headlineLarge,
                                 color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
                         when (index) {
@@ -129,18 +132,20 @@ fun OnboardingScreen(
                                 ) {
                                     Column(
                                         modifier = Modifier
-                                            .fillMaxWidth(),
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
                                             text = stringResource(R.string.welcome_to_appname),
-                                            style = MaterialTheme.typography.displayLarge,
+                                            style = MaterialTheme.typography.headlineSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             textAlign = TextAlign.Center,
                                         )
                                         Text(
                                             text = stringResource(R.string.app_name),
-                                            style = MaterialTheme.typography.displayLargeEmphasized,
+                                            style = MaterialTheme.typography.headlineLargeEmphasized,
                                             color = MaterialTheme.colorScheme.tertiary,
                                             textAlign = TextAlign.Center,
                                         )
@@ -151,7 +156,7 @@ fun OnboardingScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                             textAlign = TextAlign.Center
                                         )
-                                        Spacer(modifier = Modifier.height(64.dp))
+                                        Spacer(modifier = Modifier.height(32.dp))
                                         FilledTonalIconButton(
                                             onClick = {
                                                 animationScope.launch {
@@ -169,7 +174,7 @@ fun OnboardingScreen(
                                         ) {
                                             Icon(
                                                 Icons.AutoMirrored.Default.ArrowForward,
-                                                contentDescription = "forward",
+                                                contentDescription = stringResource(R.string.onboarding_continue),
                                                 modifier = Modifier.size(IconButtonDefaults.largeIconSize),
                                             )
                                         }
@@ -180,7 +185,7 @@ fun OnboardingScreen(
                                 PrivacyPolicyPage(
                                     onForward = {
                                         animationScope.launch {
-                                            if (isSupported) state.animateScrollToItem(3) else state.animateScrollToItem(2)
+                                            state.animateScrollToItem(if (supportsOnboarding()) 3 else 2)
                                         }
                                     }
                                 )
@@ -189,6 +194,7 @@ fun OnboardingScreen(
                                 NotSupportedPage(
                                     bypassCompatibilityCheck = {
                                         bypassDeviceCheck(sharedPreferences)
+                                        animationScope.launch { state.animateScrollToItem(3) }
                                     }
                                 )
                             }
@@ -196,7 +202,7 @@ fun OnboardingScreen(
                                 PermissionsPage(
                                     onBackward = {
                                         animationScope.launch {
-                                            if (state.canScrollBackward) state.animateScrollToItem(if (isSupported) 1 else 2)
+                                            if (state.canScrollBackward) state.animateScrollToItem(if (supportsOnboarding()) 1 else 2)
                                         }
                                     },
                                     onForward = onOnboardingComplete

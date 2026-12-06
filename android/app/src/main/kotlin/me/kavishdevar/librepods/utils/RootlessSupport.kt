@@ -19,25 +19,11 @@
 package me.kavishdevar.librepods.utils
 
 import android.content.SharedPreferences
-import android.os.Build
 import androidx.core.content.edit
+import me.kavishdevar.librepods.core.bluetooth.isKnownRootlessBluetoothBuild
 
-fun isSupported(sharedPreferences: SharedPreferences): Boolean {
-    if (Build.VERSION.SDK_INT >= 37) return true
-
-    val isBypassFlagActive = sharedPreferences.getBoolean("bypass_device_check.v2", false)
-    if (isBypassFlagActive) return true
-
-    val isPixel = Build.MANUFACTURER.lowercase() == "google"
-    val isOppoFamily = Build.MANUFACTURER.lowercase() in listOf("oneplus", "oppo", "realme")
-
-    if (isPixel && Build.VERSION.SDK_INT == 36) {
-        return Build.ID.startsWith("CP1A")
-    } else if (isOppoFamily) {
-        return Build.VERSION.SDK_INT >= 36
-    }
-    return false
-}
+fun isSupported(sharedPreferences: SharedPreferences): Boolean =
+    isKnownRootlessBluetoothBuild() || sharedPreferences.getBoolean("bypass_device_check.v2", false)
 
 fun bypassDeviceCheck(sharedPreferences: SharedPreferences) {
     sharedPreferences.edit{ putBoolean("bypass_device_check.v2", true) }

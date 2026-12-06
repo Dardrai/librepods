@@ -1218,3 +1218,73 @@ original CCCD before closing its owned connection, without changing bonds.
 ATT acceptance, typed responses, completion and audible playback remain distinct.
 Windows tests were silent; these research fixtures do not establish a working
 locator.
+
+### Pro 3 case firmware version
+
+On the paired Classic link, AACP case-info v3 (`0x23`) carries the charging
+case version as a packed integer. Tahoe 26.7.3 (`25G342`) formats it as a
+public build in `bluetoothd`. The x86_64 formatter at `0x100496043` splits
+the version fields, formats the major, branch and revision, then appends the
+lowercase build suffix when present. Its result is stored as `CaseInfoVersion`.
+
+| Packed case version | Public case build |
+| --- | --- |
+| `0x02005019` | 8B41 |
+| `0x15005a0c` | 9A348 |
+| `0x02005a1f` | 9B47 |
+
+UARP reports the active firmware of each endpoint as four unsigned words. For
+production builds such as `9.1.47.0`, the first three give the major, zero-based
+branch letter and revision (`9B47`). The case-info formatter also decodes a
+lowercase suffix from its own packed field. The captured UARP release reports
+had a zero fourth word. Other values need separate evidence.
+
+In an Android tester run, A3063 and A3064 reported 8B34 before the update
+and 9B47 after reconnecting. A later case-only run moved A3122 from 8B41 to
+9B47, confirmed by its first case-info reply about 11 minutes 26 seconds after
+the case accepted the install. This interval measures when the version was
+checked. A fresh case-info reply or the A3122 endpoint's UARP active-version
+response confirms the case's installed build.
+
+During Tahoe's 9B47 update the case announced an `MTIC` asset before its
+model reply. After identifying A3122, Tahoe echoed the announcement with
+`0x0d` and requested the 44-byte SuperBinary header. It then read each
+40-byte part descriptor followed by that part's metadata and payload. The
+case returned up to 206 bytes per reply. Tahoe advanced by the actual bytes
+returned and requested the remainder. For this 9,030-byte asset Tahoe made
+92 reads, then sent `0x09` with the case's asset ID and flags 1. The case
+echoed it with `0x0f` before requesting its first firmware range. These
+are separate assets flowing in opposite directions. LibrePods and the tester
+use the same MTIC reader during an explicit update.
+
+On AirPods Pro 3, LibrePods also reads announced MTIC assets over the normal
+paired control session. It retains only the last reported battery-health
+fields for each component. The battery decoder matches the model, event and
+payload length from the 9B47 telemetry schema before reading cycle count,
+capacity, charging time or historical battery temperatures. The earbud reports identify physical side
+independently of relay endpoint and current primary role. A zero capacity
+field leaves capacity unavailable unless another supported report supplies it.
+Temperature reports contain maximum, average and minimum in that order as
+little-endian 16-bit integers in whole degrees Celsius. The case triplet
+starts at payload offset `0x5f` and the earbud triplet at `0x87`.
+
+The case starts a firmware pull by reading the 44-byte SuperBinary header and
+40-byte payload descriptors. Its first payload in the Tahoe capture was BAPP at
+offset 308,221, after the case also read that image's metadata. An offer response
+or a descriptor read alone does not establish that the case received firmware.
+The successful Android case-only run served 2,028,412 firmware-asset bytes across
+selected ranges of the 17,881,231-byte offer in about 21 minutes 28 seconds.
+The updater shows bytes sent because the case chooses which ranges to request.
+
+Tahoe completed the case's ROSE signing exchange before the first STFW request
+at frame 122901. A completed ROSE transfer and receipt of its signing challenge
+therefore leave more work before Apply. LibrePods checks the HTTPS signing
+endpoint before a case-only attempt and accepts HTTP 401 on a bodyless HEAD as
+evidence that the endpoint is reachable. The case's actual ticket request and
+verification still run when the case supplies its challenge.
+
+Tahoe 26.7.3's dynamic asset parser places the 32-byte nonce hash from TLV
+`0x88b29108` in the ROSE signing request's `Rap,Nonce` field. A synthetic
+704-byte challenge verified that the parser selects the hash when both fields
+are present. LibrePods checks the hash against the raw nonce from
+`0x88b29107` and requires the signed ticket's `BNCH` to match before delivery.

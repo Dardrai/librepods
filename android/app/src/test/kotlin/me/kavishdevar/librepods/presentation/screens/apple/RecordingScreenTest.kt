@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Environment
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -42,6 +43,7 @@ import me.kavishdevar.librepods.core.data.audio.MicrophoneState as DeviceMicroph
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
+import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import me.kavishdevar.librepods.shizuku.BridgeState
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import org.junit.After
@@ -50,6 +52,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -59,6 +63,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadow.api.Shadow
 import java.io.File
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -89,6 +94,43 @@ class RecordingScreenTest {
         controllers.forEach { it.close() }
         sockets.forEach { it.close() }
         files.forEach { it.delete() }
+    }
+
+    @Test fun historyLoadsOffTheUiThreadOnEntryAndAfterRecording() {
+        val viewModel = mock(AppleViewModel::class.java)
+        val controller = controller()
+        val capture = microphone(controller)
+        val state = MutableStateFlow(AppleUiState())
+        val scans = AtomicInteger()
+        `when`(viewModel.uiState).thenReturn(state)
+        `when`(viewModel.audioController).thenReturn(controller)
+        `when`(viewModel.recordings()).thenAnswer {
+            check(Looper.myLooper() != Looper.getMainLooper())
+            scans.incrementAndGet()
+            emptyList<Recording>()
+        }
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Material) { RecordingScreenRoute(viewModel, null) }
+        }
+        compose.waitUntil(5_000) { scans.get() == 1 }
+        capture.value = MicrophoneState(MicrophonePhase.CAPTURING, generation = 1)
+        state.value = AppleUiState(state = AppleState(recordingState = RecordingState(isRecording = true)))
+        compose.onNodeWithTag("recording-waveform").assertExists()
+        repeat(3) { tick ->
+            capture.value = capture.value.copy(level = (tick + 1) / 4f)
+            state.value = state.value.copy(state = state.value.state.copy(
+                microphoneState = DeviceMicrophoneState(level = (tick + 1) / 4f)))
+            compose.waitForIdle()
+        }
+        assertEquals(1, scans.get())
+        state.value = AppleUiState()
+        compose.waitForIdle()
+        assertEquals(1, scans.get())
+        capture.value = capture.value.copy(phase = MicrophonePhase.STOPPING)
+        compose.waitUntil(5_000) { scans.get() == 2 }
+        capture.value = capture.value.copy(phase = MicrophonePhase.IDLE)
+        compose.waitForIdle()
+        assertEquals(2, scans.get())
     }
 
     @Test fun startRequestsPermissionAndReportsDenialBeforeItCanRecord() {

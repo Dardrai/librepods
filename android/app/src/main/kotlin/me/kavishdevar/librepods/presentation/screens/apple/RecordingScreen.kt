@@ -31,6 +31,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.ExperimentalAudioController
@@ -48,15 +53,29 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun RecordingScreenRoute(viewModel: AppleViewModel, navigateBack: (() -> Unit)?) {
     val uiState by viewModel.uiState.collectAsState()
-    RecordingScreen(uiState, navigateBack, viewModel.recordings(), viewModel::startRecording,
-        viewModel::stopRecording, viewModel.audioController)
+    val controller = viewModel.audioController
+    val recordings by produceState<List<Recording>?>(null, viewModel, controller) {
+        val finished = controller?.microphone?.state?.map {
+            // STOPPING and the later phases are published after the WAV writer closes.
+            when (it.phase) {
+                MicrophonePhase.STARTING, MicrophonePhase.CAPTURING -> null
+                else -> it.generation
+            }
+        } ?: flowOf(0L)
+        finished.distinctUntilChanged().collect { generation ->
+            if (value == null || generation != null)
+                value = withContext(Dispatchers.IO) { viewModel.recordings() }
+        }
+    }
+    RecordingScreen(uiState, navigateBack, recordings, viewModel::startRecording,
+        viewModel::stopRecording, controller)
 }
 
 @Composable
 fun RecordingScreen(
     uiState: AppleUiState,
     navigateBack: (() -> Unit)?,
-    recordings: List<Recording>,
+    recordings: List<Recording>?,
     startRecording: () -> Unit,
     stopRecording: () -> Unit,
     audioController: ExperimentalAudioController? = null,
@@ -87,9 +106,10 @@ fun RecordingScreen(
             .padding(top = top, bottom = bottom), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-                    contentAlignment = if (recording || recordings.isEmpty()) Alignment.Center else Alignment.TopStart) {
+                    contentAlignment = if (recording || recordings.isNullOrEmpty()) Alignment.Center else Alignment.TopStart) {
                     when {
                         recording -> RecordingWaveform(history)
+                        recordings == null -> Unit
                         recordings.isEmpty() -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {

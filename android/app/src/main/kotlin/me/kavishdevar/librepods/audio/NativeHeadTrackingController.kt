@@ -73,7 +73,7 @@ class NativeHeadTrackingController internal constructor(
         ShizukuAudioClient(device.context, requireRoot = true), SpatialPoseProfileStore(device.context),
         HeadTracking.motionSamples, Dispatchers.Default, enableAtmos = true, gameMode = gameMode)
 
-    private fun motionGameMode() = gameMode?.takeIf { device.metadata.value.publicFirmware == "9B47" }
+    private fun motionGameMode() = gameMode?.takeIf { device.metadata.value.supportsDirectedMotionFirmware }
 
     private data class Choice(val epoch: Long, val enabled: Boolean, val started: Long, val spatial: Boolean = false)
     private val preferences = device.context.getSharedPreferences("spatial-controls", android.content.Context.MODE_PRIVATE)

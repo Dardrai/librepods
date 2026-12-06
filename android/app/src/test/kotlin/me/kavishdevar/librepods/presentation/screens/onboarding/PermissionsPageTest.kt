@@ -4,6 +4,7 @@ package me.kavishdevar.librepods.presentation.screens.onboarding
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.os.Build
@@ -15,9 +16,11 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.core.app.ActivityOptionsCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -51,8 +54,7 @@ import org.robolectric.shadows.ShadowSettings
 class PermissionsPageTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = RuntimeEnvironment.getApplication()
-    private val bluetooth = setOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
-        Manifest.permission.BLUETOOTH_ADVERTISE)
+    private val bluetooth = setOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
     private val phone = setOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
 
     private class Requests : ActivityResultRegistry(), ActivityResultRegistryOwner {
@@ -85,9 +87,54 @@ class PermissionsPageTest {
 
     @Before fun denyPermissions() {
         shadowOf(context).denyPermissions(*(bluetooth + phone + Manifest.permission.POST_NOTIFICATIONS +
-            Manifest.permission.RECORD_AUDIO).toTypedArray())
+            Manifest.permission.RECORD_AUDIO + Manifest.permission.BLUETOOTH_ADVERTISE).toTypedArray())
         ShadowSettings.setCanDrawOverlays(false)
         if (Build.VERSION.SDK_INT == 33) assertNotEquals(HealthConnectClient.SDK_AVAILABLE, HealthConnectClient.getSdkStatus(context))
+    }
+
+    @Test fun compatibilityBypassContinuesToPermissionsAndIsRememberedWhenGoingBack() {
+        val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        settings.edit().remove("bypass_device_check.v2").commit()
+        compose.setContent { OnboardingScreen(initialItem = 2) {} }
+        compose.onNodeWithText(context.getString(R.string.bypass_compatibility_check)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.permissions)).assertIsDisplayed()
+        assertTrue(settings.getBoolean("bypass_device_check.v2", false))
+        compose.onNodeWithContentDescription(context.getString(R.string.back)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.privacy_policy)).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h280dp-mdpi")
+    fun canContinueFromWelcomeOnShortScreenWithLargeText() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                OnboardingScreen {}
+            }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue))
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        compose.onNodeWithText(context.getString(R.string.privacy_policy)).assertIsDisplayed()
+    }
+
+    @Test fun permissionStatusIsReadableAndNearbyDevicesAloneEnablesContinue() {
+        val requests = Requests()
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides requests) {
+                LibrePodsTheme(designSystem = DesignSystem.Material) { PermissionsPage({}, {}) }
+            }
+        }
+        fun summary(@androidx.annotation.StringRes status: Int) = context.getString(R.string.onboarding_permission_summary,
+            context.getString(R.string.permission_description_bluetooth), context.getString(status))
+        compose.onNodeWithText(summary(R.string.onboarding_permission_not_granted)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.bluetooth)).performClick()
+        compose.runOnIdle {
+            assertEquals(bluetooth, requests.permissions())
+            requests.answerRuntime(true)
+        }
+        compose.onNodeWithText(summary(R.string.onboarding_permission_granted)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue)).performScrollTo().assertIsEnabled()
     }
 
     @Test fun grantAllKeepsItsSequenceAcrossRecompositionAndRequestsTheBridgeOnlyAfterOverlayReturns() {
@@ -135,7 +182,7 @@ class PermissionsPageTest {
                 (client.state as MutableStateFlow<BridgeState>).value = BridgeState(availability = "Start Shizuku before connecting")
             }
             compose.onNodeWithText("Start Shizuku before connecting").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithContentDescription("forward").assertIsEnabled()
+            compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue)).assertIsEnabled()
             compose.runOnIdle { visible.value = false }
             compose.waitForIdle()
             verify(client).close()
@@ -160,7 +207,7 @@ class PermissionsPageTest {
             compose.waitForIdle()
             assertEquals("Denied optional permissions must not be requested in a loop", 5, requests.launched.size)
             verify(clients.constructed().single()).requestPermission()
-            compose.onNodeWithContentDescription("forward").assertIsEnabled()
+            compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue)).assertIsEnabled()
         }
     }
 
@@ -179,7 +226,7 @@ class PermissionsPageTest {
             assertEquals(1, requests.launched.size)
             verify(clients.constructed().single(), never()).requestPermission()
             compose.onNodeWithText("Grant all").assertIsEnabled()
-            compose.onNodeWithContentDescription("forward").assertIsNotEnabled()
+            compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue)).assertIsNotEnabled()
         }
     }
 
@@ -259,7 +306,7 @@ class PermissionsPageTest {
                 compose.waitForIdle()
                 verify(clients.constructed().single()).requestPermission()
                 assertEquals(1, requests.launched.size)
-                compose.onNodeWithContentDescription("forward").assertIsEnabled()
+                compose.onNodeWithContentDescription(context.getString(R.string.onboarding_continue)).assertIsEnabled()
             }
         }
     }

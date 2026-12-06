@@ -9,6 +9,8 @@
         <exclude domain="database" path="librepods.db" />
         <exclude domain="sharedpref" path="settings.xml" />
         <exclude domain="sharedpref" path="packet_logs.xml" />
+        <exclude domain="sharedpref" path="firmware-update-history.xml" />
+        <exclude domain="sharedpref" path="airpods_firmware_updates.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -19,5 +21,7 @@
         <exclude domain="database" path="librepods.db" />
         <exclude domain="sharedpref" path="settings.xml" />
         <exclude domain="sharedpref" path="packet_logs.xml" />
+        <exclude domain="sharedpref" path="firmware-update-history.xml" />
+        <exclude domain="sharedpref" path="airpods_firmware_updates.xml" />
     </device-transfer>
 </data-extraction-rules>

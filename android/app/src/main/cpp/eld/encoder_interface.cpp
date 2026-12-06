@@ -257,6 +257,9 @@ void retire_locked(bool failed) {
     state.staged.size = 0;
     state.due_us = 0;
 }
+bool compact_primer() {
+    return state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate;
+}
 void restart_clock_locked(bool new_transport = false) {
     stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::FeedingReset);
     state.filled = state.queued = 0;
@@ -276,7 +279,7 @@ void restart_clock_locked(bool new_transport = false) {
         state.timestamp = 0;
         state.sequence = 0;
     }
-    state.primer = kPrimerFrames;
+    state.primer = compact_primer() ? 4 : kPrimerFrames;
     state.empty_outputs = 0;
     state.pcm.fill(0);
     state.pcm_q31.fill(0);
@@ -504,7 +507,7 @@ void send_frames(uint64_t now_us) {
             }
             if (!fatal) {
                 if (!draining) state.empty_outputs = 0;
-                if (priming && state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate) {
+                if (priming && compact_primer()) {
                     // Encoding the silent PCM above also primes FDK for the first music frame.
                     std::copy(kStereoSilenceAu.begin(), kStereoSilenceAu.end(), au.data.begin());
                     au.size = kStereoSilenceAu.size();
