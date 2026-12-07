@@ -118,7 +118,7 @@ bool collect(const void* scb,Candidate* out) {
     return true;
 }
 bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_delay=false,uint16_t delay=0,
-             uint8_t expected_bta=0,const uint8_t* expected_peer=nullptr) {
+             uint8_t expected_bta=0,const uint8_t* expected_peer=nullptr,uint64_t delay_received_ns=0) {
     Candidate next;
     if(!collect(scb,&next)) {
         Pixel17GameHostState previous;
@@ -174,9 +174,12 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
         if(has_delay) {
             if(next_delay_serial==UINT64_MAX) return false;
             next.value.delay_serial=++next_delay_serial;
-            next.value.delay_received_ns=next.value.observed_ns;
+            // Receipt precedes stock forwarding; observation includes its work.
+            // A pre-write report must not become fresh because the callback ran late.
+            next.value.delay_received_ns=delay_received_ns && delay_received_ns<=next.value.observed_ns
+                ? delay_received_ns : 0;
             next.value.delay_tenths=delay;
-            next.value.delay_valid=next.value.reporting && delay!=0 && delay!=0xffff;
+            next.value.delay_valid=next.value.reporting && next.value.delay_received_ns && delay!=0 && delay!=0xffff;
         }
         if(!state.native_sco && next.value.native_sco) { invalidate=true; reason=Pixel17GameInvalidation::Sco; }
         state=next.value; state_scb=scb; ++revision;
@@ -240,10 +243,10 @@ void reconfigured(void* scb,void* data) {
     if(ready && enter()) observe(scb,before,false);
 }
 void delayed(uint8_t bta,const void* peer,uint16_t tenths) {
-    const bool ready=enter(); const auto before=fence();
+    const bool ready=enter(); const auto received_ns=ready ? host.now_ns() : 0; const auto before=fence();
     uint8_t saved[6]{}; const bool valid=ready && peer && host.copy(peer,6,saved) && valid_peer(saved);
     const auto next=original<void (*)(uint8_t,const void*,uint16_t)>(Delay); if(next) next(bta,peer,tenths);
-    if(valid && enter()) observe(host.scb(bta),before,false,true,tenths,bta,saved);
+    if(valid && enter()) observe(host.scb(bta),before,false,true,tenths,bta,saved,received_ns);
 }
 void sco_changed(uint32_t status,uint8_t links,uint8_t app,const void* peer) {
     const bool ready=enter();

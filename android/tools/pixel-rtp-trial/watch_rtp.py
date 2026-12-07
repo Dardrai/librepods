@@ -11,7 +11,61 @@ from pathlib import Path
 HEADER = b"btsnoop\0" + struct.pack(">II", 1, 1002)
 EPOCH_US = 0x00DCDDB30F2F8000
 COLUMNS = ("utc_us", "acl", "cid", "previous_seq", "sequence", "skipped",
-           "gap_us", "rtp_high16", "timestamp_step", "au_step", "snoop_drops", "timestamp", "au")
+           "gap_us", "rtp_high16", "timestamp_step", "au_step", "snoop_drops", "timestamp", "au",
+           "previous_au_count", "au_count", "previous_au_valid", "au_valid",
+           "previous_au_single", "au_single", "au_complete", "au_internal_gaps",
+           "receiver_au_step", "receiver_au", "timestamp_samples_match", "timestamp_media_ms_match",
+           "timestamp_host_ms_match")
+
+
+def au_headers(payload, declared_size):
+    """Inspect repeated Apple headers without retaining the coded bytes.
+
+    A filtered capture may still contain every header, including the last AU's
+    header without its coded bytes. Keep header validity and payload completeness
+    separate. None means the capture cannot establish the remaining layout.
+    """
+    result = {"au": None, "count": None, "valid": None, "single": None,
+              "complete": int(len(payload) == declared_size), "internal_gaps": None}
+    if declared_size < 4 or len(payload) > declared_size:
+        result["valid"] = 0
+        return result
+    offset = 0
+    counters = []
+    while offset < declared_size:
+        if declared_size - offset < 4:
+            result["valid"] = 0
+            return result
+        if len(payload) < offset + 4:
+            return result
+        counter, length = struct.unpack_from(">HH", payload, offset)
+        size = length & 4095
+        if counter >> 12 != 11 or length >> 12 != 1 or not size or offset + 4 + size > declared_size:
+            result["valid"] = 0
+            return result
+        counters.append(counter & 4095)
+        if len(counters) == 1:
+            result["au"] = counters[0]
+            result["single"] = int(4 + size == declared_size)
+        if len(counters) > 3:
+            result["valid"] = 0
+            return result
+        offset += 4 + size
+    result.update(count=len(counters), valid=1,
+                  internal_gaps=sum((b - a) & 2047 != 1 for a, b in zip(counters, counters[1:])))
+    return result
+
+
+def timestamp_consistency(step, gap_us, outer_step, receiver_step, previous, current):
+    """Return comparison flags, not a claim about the receiver's live clock mode."""
+    host_ms = int(abs(step * 1000 - gap_us) <= 2000) if step is not None else None
+    coherent = (step is not None and outer_step == 1 and previous["valid"] == 1
+                and current["valid"] == 1 and not previous["internal_gaps"]
+                and not current["internal_gaps"] and receiver_step == previous["count"])
+    if not coherent:
+        return None, None, host_ms
+    count = previous["count"]  # The first current AU follows all AUs in the previous packet.
+    return int(step == 480 * count), int(abs(step - 10 * count) <= 2), host_ms
 
 
 def edges(data):
@@ -42,31 +96,39 @@ def edges(data):
             continue
         acl_bytes, l2cap_bytes, cid = struct.unpack_from("<HHH", body, 3)
         stream = (handle & 0x0fff, cid)
-        if acl_bytes != l2cap_bytes + 4 or len(body) < 15:
+        if length != 5 + acl_bytes or acl_bytes != l2cap_bytes + 4 or len(body) < 15:
             # A fragmented/unreadable media record breaks the sequence of witnessed neighbors.
+            # Filtering changes captured length, not original H4+ACL packet length.
+            # A mismatched original length is not evidence of valid hidden AU bytes.
             previous.pop(stream, None)
             continue
         if l2cap_bytes < 16:
+            previous.pop(stream, None)
             continue
         if body[9] != 0x80 or body[10] & 0x7f != 0x60:
+            previous.pop(stream, None)
             continue
         seq, high = struct.unpack_from(">HH", body, 11)
         ticks = struct.unpack_from(">I", body, 13)[0] if len(body) >= 17 else None
-        au = None
-        if len(body) >= 25:
-            counter, size = struct.unpack_from(">HH", body, 21)
-            if counter >> 12 == 11 and size >> 12 == 1 and (size & 4095) == l2cap_bytes - 16:
-                au = counter & 4095
+        layout = au_headers(body[21:], l2cap_bytes - 12)
+        au = layout["au"]
         prior = previous.get(stream)
-        previous[stream] = (stamp, seq, ticks, au, drops)
+        previous[stream] = (stamp, seq, ticks, layout, drops)
         if prior is None or stamp < prior[0]:
             continue
-        old_stamp, old_seq, old_ticks, old_au, old_drops = prior
+        old_stamp, old_seq, old_ticks, old_layout, old_drops = prior
+        old_au = old_layout["au"]
+        tick_step = (ticks - old_ticks) & 0xffffffff if old_ticks is not None and ticks is not None else None
+        raw_step = (au - old_au) & 4095 if old_au is not None and au is not None else None
+        receiver_step = raw_step & 2047 if raw_step is not None else None
+        gap = stamp - old_stamp
         yield (stamp - EPOCH_US, *stream, old_seq, seq, (seq - old_seq - 1) & 65535,
-               stamp - old_stamp, high,
-               (ticks - old_ticks) & 0xffffffff if old_ticks is not None and ticks is not None else None,
-               (au - old_au) & 4095 if old_au is not None and au is not None else None,
-               drops - old_drops, ticks, au)
+               gap, high, tick_step, raw_step, drops - old_drops, ticks, au,
+               old_layout["count"], layout["count"], old_layout["valid"], layout["valid"],
+               old_layout["single"], layout["single"], layout["complete"], layout["internal_gaps"],
+               receiver_step, au & 2047 if au is not None else None,
+               *timestamp_consistency(tick_step, gap, (seq - old_seq) & 65535,
+                                      receiver_step, old_layout, layout))
 
 
 def main():

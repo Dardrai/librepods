@@ -155,6 +155,36 @@ void fresh_delay() {
     assert(!pixel17_game_host_snapshot().reporting && !pixel17_game_host_snapshot().delay_valid);
     assert(forwards[5]==6);
 }
+void delay_receipt_precedes_forwarding() {
+    setup();playing();
+    const auto received=now;
+    const auto target_write=received+10000000;
+    during_original=[] {now+=20000000;};
+    delay(1500);
+    auto observed=pixel17_game_host_snapshot();
+    assert(observed.delay_valid && observed.delay_received_ns==received && observed.observed_ns==now);
+    assert(observed.delay_received_ns<target_write && observed.observed_ns>target_write);
+
+    // A nested newer report wins; the outer callback's old revision cannot replace it.
+    const auto prior_serial=observed.delay_serial;
+    const auto nested_receipt=now+5;
+    during_original=[] {now+=5;delay(900);now+=5;};
+    delay(1500);
+    observed=pixel17_game_host_snapshot();
+    assert(observed.delay_serial==prior_serial+1 && observed.delay_tenths==900);
+    assert(observed.delay_received_ns==nested_receipt);
+
+    now=0;
+    during_original=[] {now=5000000000;};
+    delay(1500);
+    observed=pixel17_game_host_snapshot();
+    assert(observed.route_valid && observed.observed_ns==now);
+    assert(!observed.delay_valid && !observed.delay_received_ns);
+    during_original=[] {--now;};
+    delay(1500);
+    observed=pixel17_game_host_snapshot();
+    assert(!observed.delay_valid && !observed.delay_received_ns);
+}
 void stop_restart() {
     setup();playing();delay(1500);const auto before=pixel17_game_host_snapshot();event(2);auto stopped=pixel17_game_host_snapshot();
     assert(!stopped.streaming && !stopped.started_ns && stopped.route_valid && stopped.media_generation==before.media_generation);
@@ -371,9 +401,9 @@ void real_contract(const char* path) {
 }
 }
 int main(int argc,char** argv) {
-    preparation();initial_delay();fresh_delay();stop_restart();close_reset();rtp_reconfiguration();rtp_feeding_reset();late_and_reentry();
+    preparation();initial_delay();fresh_delay();delay_receipt_precedes_forwarding();stop_restart();close_reset();rtp_reconfiguration();rtp_feeding_reset();late_and_reentry();
     failures_and_forwarding();sco_without_media_stop();sco_with_media_stop_and_encoder_reset();
     thread_and_snapshot();batching_and_invalidation();checked_memory_batches();
     if(argc==2) real_contract(argv[1]);
-    pixel17_game_host_reset_for_test();std::cout<<"thirteen game-host groups passed\n";
+    pixel17_game_host_reset_for_test();std::cout<<"game-host groups passed\n";
 }

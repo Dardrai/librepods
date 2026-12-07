@@ -307,8 +307,9 @@ void rtp_trial_cases() {
     for (unsigned t = 44; t < 51; ++t) sends(t, {});
     sends(51, {0});
 
-    // A real late callback retains its debt: 90 ms => nine skipped numbers on the first AU only.
-    sends(60, {9, 0, 0, 0});
+    // A late callback with queued PCM catches up without advancing the receiver
+    // a second time. No ordinary incomplete read established producer shortage.
+    sends(60, {0, 0, 0, 0});
     sends(61, {0, 0, 0, 0});
     sends(62, {0, 0, 0});
     sends(63, {0});
@@ -325,7 +326,7 @@ void rtp_trial_cases() {
     sends(70, {0, 0});
     // Even if only the local enqueue count reaches twelve during catch-up, a deferral clears the anchor.
     encoder->queue_length(10);
-    sends(75, {5, 0});
+    sends(75, {0, 0});
     encoder->queue_length(0);
     sends(79, {0, 0, 0, 0});
     sends(80, {0, 0, 0, 0});
@@ -345,7 +346,35 @@ void rtp_trial_cases() {
     encoder->reset();
     for (unsigned t = 87; t <= 99; ++t) sends(t, {0});
     assert(!encoder_rtp_can_adjust(generation));
-    sends(108, {9, 0, 0, 0});
+    sends(108, {0, 0, 0, 0});
+    encoder->cleanup();
+
+    defaults(); start();
+    for (unsigned i = 0; i <= 20; ++i) tick(i);
+    // Completing old partial PCM must not acquire an artificial receiver gap.
+    read_limit = kTestPcmBytes / 2;
+    sends(21, {});
+    pcm_available = 0;
+    sends(22, {}); sends(23, {});
+    read_limit = kTestPcmBytes; pcm_available = SIZE_MAX;
+    sends(24, {0});
+    sends(25, {0});
+    // A subsequent zero-read shortage on the ordinary phase remains eligible.
+    pcm_available = 0;
+    sends(26, {}); sends(27, {}); sends(28, {});
+    pcm_available = SIZE_MAX;
+    sends(29, {4});
+    // Prior shortage does not license a later callback to combine backlog and
+    // a skip. The retained timer debt is serviced without changing its headers.
+    pcm_available = 0;
+    sends(30, {}); sends(31, {});
+    pcm_available = SIZE_MAX;
+    sends(35, {0, 0, 0, 0});
+    sends(36, {0});
+    // A complete slow read is ambiguous: producer wait and lock contention
+    // have the same result here, without a prior observed PCM shortage.
+    pcm_read_delay_us = 40000;
+    sends(37, {0});
     encoder->cleanup();
 }
 #endif
@@ -1312,6 +1341,12 @@ int main(int argc, char** argv) {
     assert(eld::encoder_prepare(host) && eld::encoder_ready());
     if (test_pcm_recovery) {
         eld::nonblocking_pcm_recovery_cases();
+#if LIBREPODS_RTP_TRIAL
+        // The shipping Pixel adapter binds this optional reader. Repeat the
+        // trial classifications with its independent ordinary-read fence.
+        eld::rtp_trial_cases();
+        assert(allocations.empty());
+#endif
         return 0;
     }
     if (test_pair) {

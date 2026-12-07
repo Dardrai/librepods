@@ -64,6 +64,7 @@ struct State {
 };
 std::mutex mutex;
 State state;
+EncoderEventHistory event_history;
 std::mutex health_mutex;
 EncoderHealth health;
 // Writers own mutex first; readers never acquire mutex while holding health_mutex.
@@ -103,6 +104,8 @@ struct RtpTrial {
     uint16_t candidate = 0, requested = 0, au = 0;
     uint32_t timestamp = 0;
     unsigned arm_policy = 0;
+    uint64_t natural_candidates = 0, natural_suppressed = 0;
+    RtpNaturalGapRejection natural_rejection = RtpNaturalGapRejection::None;
 };
 RtpTrial trial;
 
@@ -163,15 +166,20 @@ struct StageTiming {
     uint64_t& maximum;
     uint64_t* slow_calls;
     std::array<uint64_t, kPcmReadDurationBuckets>* durations;
+    uint64_t* observed_max;
+    uint64_t* observed_end;
     const uint64_t started = real_us();
     explicit StageTiming(uint64_t& max, uint64_t* slow = nullptr,
-                         std::array<uint64_t, kPcmReadDurationBuckets>* buckets = nullptr)
-        : maximum(max), slow_calls(slow), durations(buckets) {}
+                         std::array<uint64_t, kPcmReadDurationBuckets>* buckets = nullptr,
+                         uint64_t* sample_max = nullptr, uint64_t* sample_end = nullptr)
+        : maximum(max), slow_calls(slow), durations(buckets), observed_max(sample_max), observed_end(sample_end) {}
     ~StageTiming() {
         const auto finished = real_us();
+        if (observed_end) *observed_end = finished;
         if (!started || !finished || finished < started) return;
         const auto elapsed = finished - started;
         maximum = std::max(maximum, elapsed);
+        if (observed_max) *observed_max = std::max(*observed_max, elapsed);
         if (slow_calls && elapsed >= 1000) ++*slow_calls;
         if (durations) {
             constexpr uint64_t limits[] = {100, 500, 1000, 5000, 10000, 20000};
@@ -179,6 +187,70 @@ struct StageTiming {
             while (bucket < kPcmReadDurationBuckets - 1 && elapsed >= limits[bucket]) ++bucket;
             ++(*durations)[bucket];
         }
+    }
+};
+// Reuse existing timing samples and counters. No extra clock reads, allocation,
+// logging or locks are added to the audio callback. Construct before its timing
+// guard so the final duration is available before recording under mutex.
+struct CallbackTrace {
+    EncoderEvent event;
+    uint64_t finished_us = 0;
+    const uint64_t underflows = state.status.underflows;
+    const uint64_t recovery_deferrals = state.status.pcm_recovery_deferrals;
+    const uint64_t budget_deferrals = state.status.pcm_budget_deferrals;
+    const uint64_t catch_up_expirations = state.status.pcm_catch_up_expirations;
+    const uint64_t queue_deferrals = state.status.queue_deferrals;
+    const uint64_t discards = state.status.host_discards;
+    const uint64_t rebases = state.status.clock_rebases;
+    const unsigned empty_outputs = state.empty_outputs;
+
+    CallbackTrace(uint64_t now_us, uint64_t gap_us) {
+        event.generation = state.status.generation;
+        event.packet_begin = state.status.packets;
+        event.callback_gap_us = gap_us;
+        event.due_lag_us = state.due_us && now_us >= state.due_us ? now_us - state.due_us : 0;
+        event.host_queue = state.queued;
+        event.partial_begin = static_cast<uint32_t>(state.filled);
+        event.staged_begin = static_cast<uint32_t>(state.staged.size);
+        event.timestamp_begin = state.timestamp;
+        event.au_begin = state.sequence;
+        event.primer_begin = static_cast<uint16_t>(state.primer);
+        event.clock_phase = static_cast<uint32_t>(state.clock.phase);
+        event.interval_tenths = state.clock.effective_interval_tenths;
+    }
+    void read(bool recovery, uint32_t requested, uint32_t returned) {
+        if (recovery) ++event.recovery_reads;
+        else ++event.ordinary_reads;
+        event.requested_bytes += requested;
+        event.returned_bytes += returned;
+    }
+    ~CallbackTrace() {
+        auto flag = [&](bool changed, EncoderEventFlag value) {
+            if (changed) event.flags |= encoder_event_bit(value);
+        };
+        flag(state.status.underflows != underflows, EncoderEventFlag::Underflow);
+        flag(state.status.pcm_recovery_deferrals != recovery_deferrals, EncoderEventFlag::RecoveryDeferred);
+        flag(state.status.pcm_budget_deferrals != budget_deferrals, EncoderEventFlag::WorkBudget);
+        flag(state.status.pcm_catch_up_expirations != catch_up_expirations, EncoderEventFlag::CatchUpExpired);
+        flag(state.status.queue_deferrals != queue_deferrals, EncoderEventFlag::QueueFull);
+        flag(state.status.host_discards != discards, EncoderEventFlag::HostDiscard);
+        flag(event.read_max_us >= kPeriodUs, EncoderEventFlag::SlowRead);
+        flag(event.work_max_us >= kPeriodUs, EncoderEventFlag::LongCallback);
+        flag(event.callback_gap_us > 2 * kPeriodUs || event.due_lag_us > kPeriodUs,
+             EncoderEventFlag::LateCallback);
+        flag(state.status.clock_rebases != rebases, EncoderEventFlag::DeadlineRebased);
+        flag(state.status.failed, EncoderEventFlag::EncoderFailure);
+        flag(state.empty_outputs > empty_outputs, EncoderEventFlag::EmptyOutput);
+        flag(state.host.monotonic_us && (!event.first_us || !finished_us || finished_us < event.first_us),
+             EncoderEventFlag::InvalidClock);
+        event.last_us = finished_us;
+        event.packet_end = state.status.packets;
+        event.partial_end = static_cast<uint32_t>(state.filled);
+        event.staged_end = static_cast<uint32_t>(state.staged.size);
+        event.timestamp_end = state.timestamp;
+        event.au_end = state.sequence;
+        event.primer_end = static_cast<uint16_t>(state.primer);
+        event_history.observe(event);
     }
 };
 uint64_t period_us() { return uint64_t(state.clock.effective_interval_tenths) * 1000; }
@@ -432,8 +504,9 @@ void send_frames(uint64_t now_us) {
         if (!state.status.active) return;
         refresh_clock(real_us());
         ++state.status.send_calls;
-        if (state.last_send_us && now_us >= state.last_send_us)
-            state.status.max_gap_us = std::max(state.status.max_gap_us, now_us - state.last_send_us);
+        const auto callback_gap_us = state.last_send_us && now_us >= state.last_send_us
+            ? now_us - state.last_send_us : 0;
+        state.status.max_gap_us = std::max(state.status.max_gap_us, callback_gap_us);
         state.last_send_us = now_us;
         if (state.pace_drain && state.clock.phase == EncoderClockPhase::Active) {
             now_us = real_us();
@@ -452,7 +525,10 @@ void send_frames(uint64_t now_us) {
                     state.due_us != deadline || now_us < deadline) return;
             }
         }
-        const StageTiming callback_timing(state.status.callback_max_us);
+        CallbackTrace trace(now_us, callback_gap_us);
+        const StageTiming callback_timing(state.status.callback_max_us, nullptr, nullptr,
+                                         &trace.event.work_max_us, &trace.finished_us);
+        trace.event.first_us = callback_timing.started;
 #if LIBREPODS_RTP_TRIAL
         if (trial_holds_source(callback_timing.started, now_us)) return;
 #endif
@@ -509,6 +585,15 @@ void send_frames(uint64_t now_us) {
                 break; // Keep opt-in debt: the next callback may see a drained native queue.
             }
             bool fatal = false, draining = false, stop_after_packet = false;
+#if LIBREPODS_RTP_TRIAL
+            // Snapshot before a successful read clears underflow_run or consumes
+            // retained PCM. Controlled holds have their own explicit trial path.
+            const RtpNaturalGapState natural_gap{
+                state.status.continuity.underflow_run != 0, state.filled != 0,
+                state.staged.size != 0, attempt != 0,
+                state.pcm_recovery_due_us != 0 || state.pcm_catch_up_deferred_us != 0,
+                now_us, state.due_us};
+#endif
             AccessUnit au;
             auto drain_staged = [&] {
                 au = state.staged;
@@ -570,12 +655,13 @@ void send_frames(uint64_t now_us) {
                     ++state.status.feeding_read_calls;
                     {
                         const StageTiming timing(state.status.pcm_read_max_us, &state.status.pcm_read_slow_calls,
-                                                 &state.status.pcm_read_duration_counts);
+                                                 &state.status.pcm_read_duration_counts, &trace.event.read_max_us);
                         read_started_us = timing.started;
                         count = nonblocking
                             ? state.host.try_read_pcm(state.read, destination, static_cast<uint32_t>(remaining))
                             : state.read(destination, static_cast<uint32_t>(remaining));
                     }
+                    trace.read(nonblocking, static_cast<uint32_t>(remaining), count);
                     if (count > remaining || count % (kChannels * state.config.pcm_sample_bytes) != 0) {
                         fatal = true;
                     } else {
@@ -718,6 +804,14 @@ void send_frames(uint64_t now_us) {
                             if (armed_candidate) candidate = armed_candidate;
                         }
                         const unsigned policy = trial.awaiting_packet ? trial.arm - 'A' : trial.enabled;
+                        if (!trial.awaiting_packet && policy && candidate) {
+                            ++trial.natural_candidates;
+                            trial.natural_rejection = rtp_natural_gap_rejection(natural_gap);
+                            if (trial.natural_rejection != RtpNaturalGapRejection::None) {
+                                ++trial.natural_suppressed;
+                                candidate = 0;
+                            }
+                        }
                         // The receiver counts the next packet's ordinary RTP step as one interval.
                         const uint16_t requested = policy && candidate ? candidate - (policy == 2) : 0;
                         if (state.host.catch_up_after_stall)
@@ -849,6 +943,10 @@ EncoderStatus encoder_status() {
     status.primer_remaining = status.active ? state.primer : 0;
     return status;
 }
+EncoderEventSnapshot encoder_events() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return event_history.snapshot();
+}
 EncoderHealth encoder_health() {
     std::lock_guard<std::mutex> lock(health_mutex);
     return health;
@@ -868,10 +966,13 @@ void encoder_rtp_trial_dump(int fd) {
     }
     dprintf(fd, "  RTP trial: enabled=%d fired=%" PRIu64 " gap_us=%" PRIu64
         " end_us=%" PRIu64 " candidate=%u requested=%u au=%u timestamp=%u control=%d arm_enabled=%d"
-        " arm_policy=%u nominal_gap_us=%" PRIu64 "\n",
+        " arm_policy=%u nominal_gap_us=%" PRIu64
+        " natural_candidates=%" PRIu64 " natural_suppressed=%" PRIu64 " natural_rejection=%s\n",
         snapshot.enabled, snapshot.fired, snapshot.gap_us, snapshot.end_us, snapshot.candidate,
         snapshot.requested, snapshot.au, snapshot.timestamp, snapshot.available,
-        snapshot.arm_policy != 0, snapshot.arm_policy, kRtpArmedGapUs);
+        snapshot.arm_policy != 0, snapshot.arm_policy, kRtpArmedGapUs,
+        snapshot.natural_candidates, snapshot.natural_suppressed,
+        rtp_natural_gap_rejection_name(snapshot.natural_rejection));
 }
 #endif
 uint64_t encoder_clock_begin(const uint8_t* peer, size_t size, uint64_t generation,

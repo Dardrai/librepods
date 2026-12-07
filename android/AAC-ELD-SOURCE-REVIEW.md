@@ -81,7 +81,11 @@ per-frame size, with optional opcode fields. The ordinary `Bseq`, `1size`, raw-A
 layout can fit that description. No missing additional two-byte prefix has been
 established. Nor should the Apple payload be replaced with LATM or generic
 RFC 3640 AU headers. The optional paired implementation repeats the four-byte
-prefix per AU; compare that against an Apple multi-AU capture before shipping it.
+prefix per AU. The later December Tahoe capture review parsed all 2,098 packets
+and 5,205 AUs with that repeated layout and no additional leading prefix.
+Synthetic header/length fixtures now cover pairs, triples and grouping changes
+in the [capture tools](tools/pixel-rtp-trial/README.md). This establishes the
+observed framing, not the stability or latency of pairing on the Pixel.
 Both pairing and RTP experiments are OFF by default in [CMakeLists.txt](app/src/main/cpp/CMakeLists.txt).
 
 The source advances content timestamps by 480 samples per AU, preserves continuity
@@ -257,6 +261,6 @@ and is not a codec control.
    first AU enqueue, data-ready notification and first transmit; measure primer
    and upstream PCM latency independently.
 4. Keep VBR and multi-AU comparisons separate. Validate encoder bounds offline
-   before VBR testing; obtain an Apple multi-AU capture before changing command
-   placement. Neither experiment should obscure whether the shared-path fixes
+   before VBR testing; retain the now-validated repeated AU headers if testing
+   grouping. Neither experiment should obscure whether the shared-path fixes
    themselves improve long-session behavior.

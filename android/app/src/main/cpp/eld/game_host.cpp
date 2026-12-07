@@ -53,6 +53,8 @@ bool native_sco(const GameHostState& owner) {
     return sco_links() != 0 || peer_sco(owner.peer);
 }
 void delay(uint8_t handle, const void* address, uint16_t tenths) {
+    // Keep arrival time separate from work performed by the stock callback.
+    const auto received_ns = clock_ns();
     const auto owner = snapshot();
     const auto host = reinterpret_cast<void (*)(uint8_t, const void*, uint16_t)>(originals[Delay]);
     if (host) host(handle, address, tenths);
@@ -65,11 +67,12 @@ void delay(uint8_t handle, const void* address, uint16_t tenths) {
     const bool matching_peer = game_host_current_peer(active_peer, sizeof(active_peer)) &&
                                equal_peer(active_peer, owner.peer);
     std::lock_guard<std::mutex> guard(state_mutex);
-    if (!same_owner(owner)) return;
+    // A reentrant report may already have published a newer receipt for this peer.
+    if (!same_owner(owner) || state.delay_serial != owner.delay_serial) return;
     state.avdt_handle = handle;
     state.delay_tenths = tenths;
-    state.delay_valid = tenths != 0;
-    state.delay_received_ns = now;
+    state.delay_received_ns = received_ns && received_ns <= now ? received_ns : 0;
+    state.delay_valid = tenths != 0 && state.delay_received_ns;
     ++state.delay_serial;
     state.native_sco_active = sco;
     state.sco_checked_ns = now;

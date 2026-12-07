@@ -161,6 +161,44 @@ class EventMatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "2 matching"):
             assess(snap(0, 1), snap(1, 1), [a, b])
 
+    def test_trial_rejects_observed_multi_au_or_malformed_layout(self):
+        packet = row(10205600, 1, 10, gap=79300)
+        single = {"previous_au_count": 1, "au_count": 1, "previous_au_valid": 1,
+                  "au_valid": 1, "previous_au_single": 1, "au_single": 1, "au_internal_gaps": 0}
+        valid = dict(packet, **single)
+        result = assess(snap(0, 1), snap(1, 1), [valid, *tail(valid)])
+        self.assertIs(result["single_au_layout_verified_on_wire"], True)
+        self.assertTrue(passed(result))
+        for mutation in ({"au_count": 2}, {"au_count": 3}, {"previous_au_count": 2},
+                         {"au_valid": 0}, {"previous_au_valid": 0}, {"au_internal_gaps": 1},
+                         {"au_count": None, "au_valid": None, "au_single": 0}):
+            with self.subTest(mutation=mutation):
+                hit = dict(valid, **mutation)
+                result = assess(snap(0, 1), snap(1, 1), [hit, *tail(hit)])
+                self.assertIs(result["single_au_layout_verified_on_wire"], False)
+                self.assertFalse(passed(result))
+        # Older TSVs and filtered records remain explicitly unknown, not falsely validated.
+        result = assess(snap(0, 1), snap(1, 1), [packet, *tail(packet)])
+        self.assertIsNone(result["single_au_layout_verified_on_wire"])
+
+    def test_follow_on_checks_observed_au_and_timestamp_progression(self):
+        hit = row(10205600, 1, 10, gap=79300)
+        ticks = tail(hit)
+        for mutation in ({"au_step": 2}, {"timestamp_step": 10}, {"timestamp_step": 960}):
+            with self.subTest(mutation=mutation):
+                wire = [hit, *ticks[:50], dict(ticks[50], **mutation), *ticks[51:]]
+                result = assess(snap(0, 1), snap(1, 1), wire)
+                self.assertEqual(result["follow_on_status"], "interrupted")
+                self.assertIn("AU or sample-tick", result["follow_on_reason"])
+                self.assertFalse(passed(result))
+        for mutation in ({"au_count": 2}, {"au_valid": 0}, {"au_single": 0}):
+            with self.subTest(mutation=mutation):
+                wire = [hit, *ticks[:50], dict(ticks[50], **mutation), *ticks[51:]]
+                result = assess(snap(0, 1), snap(1, 1), wire)
+                self.assertEqual(result["follow_on_status"], "inconclusive")
+                self.assertIn("malformed or non-single-AU", result["follow_on_reason"])
+                self.assertFalse(passed(result))
+
 
 if __name__ == "__main__":
     unittest.main()

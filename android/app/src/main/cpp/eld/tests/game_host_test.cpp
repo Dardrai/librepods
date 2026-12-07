@@ -13,6 +13,7 @@ bool running = false, sco = false, switch_start = false, switch_delay = false;
 bool rotate_peer = false, empty_peer = false;
 size_t forwarded_start = 0, forwarded_stop = 0, forwarded_delay = 0, sco_reads = 0;
 size_t peer_reads = 0;
+void (*during_delay)() = nullptr;
 void check(bool value) {
     if (!value) { std::fputs("game host check failed\n", stderr); std::abort(); }
 }
@@ -34,6 +35,7 @@ void host_stop() { ++forwarded_stop; running = false; }
 void host_delay(uint8_t, const void*, uint16_t) {
     ++forwarded_delay;
     if (switch_delay) check(game_host_set_peer(first, 6, 12, true, false));
+    if (during_delay) { const auto callback = during_delay; during_delay = nullptr; callback(); }
 }
 const Note8HookSpec* find(const char* name) {
     size_t count;
@@ -47,6 +49,7 @@ void prepare() {
     game_host_reset_for_test();
     running = sco = switch_start = switch_delay = rotate_peer = empty_peer = false;
     peer_reads = 0;
+    during_delay = nullptr;
     check(game_host_state().block == GameHostBlock::NotPrepared);
     check(!game_host_prepare_for_test(nullptr, &sco_count, &peer_sco, &clock_ns));
     check(game_host_prepare_for_test(&streaming, &sco_count, &peer_sco, &clock_ns, &active_peer));
@@ -131,6 +134,37 @@ void generation_and_interrupted_callbacks() {
     state = game_host_state();
     check(state.generation == 12 && !state.delay_valid && state.delay_serial == 0);
 }
+void delay_receipt_precedes_forwarding() {
+    prepare();
+    check(game_host_set_peer(first, 6, 10, true, false));
+    hook<void (*)()>("start_event")();
+    const auto delay = hook<DelayFn>("audio_delay");
+    const auto received = now;
+    const auto target_write = received + 10000000;
+    during_delay = [] { now += 20000000; };
+    delay(4, first, 1500);
+    auto state = game_host_state();
+    check(state.delay_valid && state.delay_received_ns == received && state.sco_checked_ns == now);
+    check(state.delay_received_ns < target_write && state.sco_checked_ns > target_write);
+
+    const auto serial = state.delay_serial;
+    const auto nested_receipt = now + 5;
+    during_delay = [] { now += 5; hook<DelayFn>("audio_delay")(4, first, 900); now += 5; };
+    delay(4, first, 1500);
+    state = game_host_state();
+    check(state.delay_serial == serial + 1 && state.delay_tenths == 900);
+    check(state.delay_received_ns == nested_receipt);
+
+    now = 0;
+    during_delay = [] { now = 5000000000; };
+    delay(4, first, 1500);
+    state = game_host_state();
+    check(!state.delay_valid && !state.delay_received_ns && state.sco_checked_ns == now);
+    during_delay = [] { --now; };
+    delay(4, first, 1500);
+    state = game_host_state();
+    check(!state.delay_valid && !state.delay_received_ns);
+}
 void actual_peer_is_not_the_java_selection() {
     prepare();
     check(game_host_set_peer(second, 6, 20, true, false));
@@ -150,6 +184,7 @@ void actual_peer_is_not_the_java_selection() {
 int main() {
     source_and_delay();
     generation_and_interrupted_callbacks();
+    delay_receipt_precedes_forwarding();
     actual_peer_is_not_the_java_selection();
     std::puts("Game host checks passed: stock forwarding, native timing, peer ownership, stale generations, SCO/mic gates, native peer readback, explicit flush limitation.");
 }

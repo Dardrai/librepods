@@ -8,6 +8,45 @@ inline constexpr uint64_t kRtpTrialMaxWaitUs = 500000;
 inline constexpr uint64_t kRtpArmedGapUs = 90000;
 inline constexpr uint64_t kRtpArmedGapToleranceUs = 3000;
 
+enum class RtpNaturalGapRejection : uint8_t {
+    None, NoShortage, RetainedPcm, StagedAu, AdditionalAu, RecoveryPending, CallbackDebt
+};
+struct RtpNaturalGapState {
+    bool ordinary_shortage = false;
+    bool retained_pcm = false;
+    bool staged_au = false;
+    bool additional_au = false;
+    bool recovery_pending = false;
+    uint64_t callback_us = 0;
+    uint64_t due_us = 0;
+};
+// An output gap also occurs when an encoder callback is late while PCM is still
+// queued. Do not combine source catch-up with a receiver-position correction.
+// An ordinary incomplete read is the positive shortage evidence available here;
+// a full but slow read cannot distinguish producer wait from other blocking.
+inline constexpr RtpNaturalGapRejection rtp_natural_gap_rejection(const RtpNaturalGapState& gap) {
+    if (gap.retained_pcm) return RtpNaturalGapRejection::RetainedPcm;
+    if (gap.staged_au) return RtpNaturalGapRejection::StagedAu;
+    if (gap.additional_au) return RtpNaturalGapRejection::AdditionalAu;
+    if (gap.recovery_pending) return RtpNaturalGapRejection::RecoveryPending;
+    if (!gap.callback_us || !gap.due_us ||
+        (gap.callback_us >= gap.due_us ? gap.callback_us - gap.due_us : gap.due_us - gap.callback_us) > 2000)
+        return RtpNaturalGapRejection::CallbackDebt;
+    return gap.ordinary_shortage ? RtpNaturalGapRejection::None : RtpNaturalGapRejection::NoShortage;
+}
+inline constexpr const char* rtp_natural_gap_rejection_name(RtpNaturalGapRejection reason) {
+    switch (reason) {
+        case RtpNaturalGapRejection::None: return "none";
+        case RtpNaturalGapRejection::NoShortage: return "no_shortage";
+        case RtpNaturalGapRejection::RetainedPcm: return "retained_pcm";
+        case RtpNaturalGapRejection::StagedAu: return "staged_au";
+        case RtpNaturalGapRejection::AdditionalAu: return "additional_au";
+        case RtpNaturalGapRejection::RecoveryPending: return "recovery_pending";
+        case RtpNaturalGapRejection::CallbackDebt: return "callback_debt";
+    }
+    return "unknown";
+}
+
 inline constexpr uint16_t rtp_armed_gap_candidate(uint64_t elapsed_us) {
     // The test compares two counts on the same nominal gap, even if jitter crosses 90 ms.
     return elapsed_us >= kRtpArmedGapUs - kRtpArmedGapToleranceUs &&

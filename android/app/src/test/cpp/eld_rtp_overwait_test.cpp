@@ -27,6 +27,36 @@ int main() {
     assert(eld::rtp_armed_gap_candidate(93000) == 9);
     assert(eld::rtp_armed_gap_candidate(93001) == 0);
 
+    // Elapsed output silence alone does not distinguish an absent producer
+    // frame from retained audio waiting for a delayed encoder callback.
+    using Reason = eld::RtpNaturalGapRejection;
+    const eld::RtpNaturalGapState shortage{true, false, false, false, false, start, start};
+    assert(eld::rtp_natural_gap_rejection(shortage) == Reason::None);
+    auto gap = shortage;
+    gap.ordinary_shortage = false;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::NoShortage);
+    gap = shortage; gap.retained_pcm = true;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::RetainedPcm);
+    gap = shortage; gap.staged_au = true;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::StagedAu);
+    gap = shortage; gap.additional_au = true;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::AdditionalAu);
+    gap = shortage; gap.recovery_pending = true;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::RecoveryPending);
+    for (const auto offset : {uint64_t(0), uint64_t(2000), uint64_t(2001)}) {
+        gap = shortage; gap.callback_us = start + offset;
+        const auto expected = offset <= 2000 ? Reason::None : Reason::CallbackDebt;
+        assert(eld::rtp_natural_gap_rejection(gap) == expected);
+        gap.callback_us = start - offset;
+        assert(eld::rtp_natural_gap_rejection(gap) == expected);
+    }
+    gap = shortage; gap.callback_us = 0;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::CallbackDebt);
+    gap = shortage; gap.due_us = 0;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::CallbackDebt);
+    gap = shortage; gap.callback_us = UINT64_MAX;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::CallbackDebt);
+
     eld::RtpOverwaitLedger ledger;
     constexpr uintptr_t stream = 42;
     assert(ledger.adjust(7, stream, 65534, 9600, 4094, 3) == 65534);

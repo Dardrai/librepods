@@ -200,8 +200,14 @@ verified 48 kHz media timestamps.
 
 The private Pixel build (`-PpixelRtpTrial=true`) can apply this correction at
 the final AVDT media write on the tested SDK 37 Bluetooth module. The Pixel
-sends one 10 ms AU per RTP packet. For a music supply gap over 30 ms and up to
-500 ms, it skips one outer sequence number per complete 10 ms of the gap.
+sends one 10 ms AU per RTP packet. For an admitted music supply gap over 30 ms
+and up to 500 ms, it skips one outer sequence number per complete 10 ms of the gap.
+Natural correction now requires an observed ordinary incomplete PCM read,
+no retained partial PCM or staged AU, no recovery/deferred catch-up debt, and
+the first AU of an on-time callback (within the existing 2 ms tolerance).
+A delayed callback with queued PCM, or a full but slow read without a preceding
+shortage, is insufficient evidence of missing producer audio. The explicit
+A/B/C induced-gap experiments remain separate from this natural-event guard.
 The media timestamp and encoded AU stay intact. A full transmit queue resets
 the gap measurement because buffered audio can still be leaving the phone.
 Packet numbering keeps its accumulated offset across codec reconfiguration on
@@ -248,7 +254,10 @@ and C requests eight, independent of which side of 90 ms the measured
 gap landed on. The checker rejects source or HCI gaps outside that
 window. It also requires both source gaps and both HCI gaps to agree
 within 2 ms before accepting the listening comparison. Natural stalls
-continue to use the measured Tahoe rule.
+use the measured Tahoe rule only after the natural-event guard admits them.
+The dump's `natural_candidates`, `natural_suppressed` and `natural_rejection`
+show how that guard treated observed gaps. Ordinary release builds still omit
+the RTP trial entirely.
 
 The same firmware masks off bit 11 of the AU word for receiver timing.
 Two Tahoe recordings contain 80,258 valid encoded units, including
@@ -1202,7 +1211,18 @@ transmission, response arrival and completed coordination are separate results.
 | Restore sent on a replacement route without confirmation | Turning Game Mode back on after the report deadline can retry once on the verified route. Other pairs keep their own restore state. |
 | Saved preference is read without an active eligible route | Do not claim active Game Mode or send a target from UI hydration. Wait for real current-session admission. |
 
+Native DelayReport receipt time is sampled on callback entry, before forwarding
+to the stock callback. Route and SCO observation retain their later sample.
+Otherwise a report that arrived before a target write could appear fresh merely
+because the stock callback finished after that write. Reentrant newer reports
+cannot be overwritten by the older callback's eventual completion.
+
 The finite clock calculation truncates the report's tenths to whole milliseconds.
+For the 15 ms target, a valid report above target keeps normal cadence with zero
+clock work. That return precedes the 500 ms finite-work cap; a valid high report
+alone must not force restoration on this no-work path. Report validity,
+ownership and post-write freshness are still required. Other targets and the
+150 ms restoration retain the existing finite-work cap and calculation below.
 Let `difference = abs(report_ms - target_ms)`. Subtract 10 ms only when the
 difference exceeds 10 and the target is not 150. Use interval multiplier `1.1`
 when the report is above target, `0.9` when below, or `1.0` when equal. For example,
