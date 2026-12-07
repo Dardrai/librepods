@@ -34,6 +34,8 @@
     <ID>ComplexCondition:CallControls.kt:value == null || value.size !in 2..4 || value[0] != 0.toByte() || value.drop(2).any { it != 0.toByte() }</ID>
     <ID>ComplexCondition:CaseBatteryReport.kt:CaseBatteryReport.Companion$model != AirPodsModel.AIRPODS_PRO_3 || observedAt &lt; 0 || encryption.size != 16 || encryption.all { it == 0.toByte() }</ID>
     <ID>ComplexCondition:CaseBatteryReport.kt:CaseBatteryReport.Companion$plain[0] != 0x29.toByte() || plain[1] != 0x20.toByte() || listOf(8, 10, 11).any { plain[it] != 0.toByte() } || plain[2].toInt() and 0xf0 != 0 || (3..5).any { (plain[it].toInt() and 255) != 255 &amp;&amp; (plain[it].toInt() and 127) &gt; 100 }</ID>
+    <ID>ComplexCondition:CaseMtic.kt:CaseMtic$section == Section.HEADER || section == Section.DESCRIPTOR || section == Section.METADATA &amp;&amp; readHealthMetadata</ID>
+    <ID>ComplexCondition:FirmwareUpdateSession.kt:FirmwareUpdateSession$closed || asset != null || peers[peer.id] !== peer || peer.mtic !== mtic || !shouldExpirePassiveMtic()</ID>
     <ID>ComplexCondition:HearingAid.kt:data.size != 104 || data[0] != 2.toByte() || data[1] !in byteArrayOf(0, 2) || data[2] !in byteArrayOf(0x60, 0x64) || data[3] != 0.toByte()</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$enabled &amp;&amp; (enrolled != true || gate != (hearing || voice || media))</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$mode == HearingMode.MEDIA_ASSIST &amp;&amp; (voice != enabled || media != enabled || uncertain == mode)</ID>
@@ -48,6 +50,7 @@
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || !isCurrent() || motionStopping || us !in 20_000..1_000_000 || us % 1000 != 0L</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || !isCurrent() || service !in 1..127 || value &lt; 0</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || descriptorsRequested || !isCurrent() || remoteAllowed()</ID>
+    <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$directedMotion &amp;&amp; !directedMotionRejected &amp;&amp; !motionStopping &amp;&amp; motionFifoAck == null &amp;&amp; lastMotion == 0L &amp;&amp; silence &gt;= DIRECTED_MOTION_TIMEOUT_MS</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$enabled &amp;&amp; us != null &amp;&amp; (us !in 5_000..1_000_000 || interval != us.microseconds)</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$motionLive != null || suspended || !motionWanted || !isCurrent()</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$packet.kind == 2 &amp;&amp; packet.device == remoteService &amp;&amp; motionLive == packet.device &amp;&amp; packet.payload.size == 58 &amp;&amp; motionWanted &amp;&amp; !suspended &amp;&amp; !motionStopping</ID>
@@ -77,6 +80,8 @@
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$suspend fun setAccommodations: AccommodationsResult</ID>
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$suspend fun writeATTCharacteristic: Boolean</ID>
     <ID>CyclomaticComplexMethod:CaseBatteryReport.kt:CaseBatteryReport.Companion$fun decode: CaseBatteryReport?</ID>
+    <ID>CyclomaticComplexMethod:CaseMtic.kt:CaseMtic$private fun advance</ID>
+    <ID>CyclomaticComplexMethod:FirmwareUpdateSession.kt:FirmwareUpdateSession$private fun receiveMticRange: Boolean</ID>
     <ID>CyclomaticComplexMethod:GestureDetector.kt:GestureDetector$fun processHeadOrientation: Unit</ID>
     <ID>CyclomaticComplexMethod:GestureDetector.kt:GestureDetector$private fun processDirectionChanges: Boolean?</ID>
     <ID>CyclomaticComplexMethod:GestureFeedback.kt:GestureFeedback$fun playDirectional</ID>
@@ -84,6 +89,7 @@
     <ID>CyclomaticComplexMethod:HearingModes.kt:HearingModes$fun withReport: HearingModes</ID>
     <ID>CyclomaticComplexMethod:InformationPacket.kt:InformationPacket.Companion$fun parse: InformationPacket</ID>
     <ID>CyclomaticComplexMethod:MotionSourceTiming.kt:MotionSourceTiming$@Synchronized fun motionPublished</ID>
+    <ID>CyclomaticComplexMethod:MticBatteryHealth.kt:MticBatteryHealth.Companion$fun layout: MticBatteryHealth?</ID>
     <ID>CyclomaticComplexMethod:NearbyAirPods.kt:NearbyAirPods.InvitationProximity$fun observe: Boolean</ID>
     <ID>CyclomaticComplexMethod:ProximityReport.kt:ProximityReport.Companion$fun decode: ProximityReport?</ID>
     <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun feedLocked</ID>
@@ -107,13 +113,17 @@
     <ID>InstanceOfCheckForException:ATTProtocol.kt:ATTBearer$error is java.io.IOException</ID>
     <ID>LargeClass:AACPManager.kt:AACPManager</ID>
     <ID>LargeClass:AppleDevice.kt:AppleDevice : Device</ID>
+    <ID>LargeClass:FirmwareUpdateSession.kt:FirmwareUpdateSession</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$@OptIn(ExperimentalStdlibApi::class) fun processPacket</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$fun sendControlCommand: Boolean</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$private fun connect: Boolean</ID>
+    <ID>LongMethod:AACPManager.kt:AACPManager$private fun disconnectInternal: Boolean</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$private suspend fun setHearingMode: Boolean</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$suspend fun setAccommodations: AccommodationsResult</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$suspend fun writeATTCharacteristic: Boolean</ID>
     <ID>LongParameterList:Accommodations.kt:ReceivedAccommodations</ID>
+    <ID>LongParameterList:MticBatteryHealth.kt:MticBatteryHealth$private fun collectField</ID>
+    <ID>LongParameterList:MticBatteryHealth.kt:MticBatteryHealth</ID>
     <ID>LongParameterList:RTBuddyManager.kt:RTBuddyManager</ID>
     <ID>LoopWithTooManyJumpStatements:AACPManager.kt:AACPManager$while</ID>
     <ID>LoopWithTooManyJumpStatements:AppleDevice.kt:AppleDevice$while</ID>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<!-- shortcut: fork text uses English fallback until translations are contributed. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="battery_health_title">Battery Health</string>
     <string name="battery_health_charge_level">Charge level</string>
     <string name="battery_charging_settings">Charging settings</string>

@@ -43,6 +43,7 @@
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$!isActive || generation != connectGeneration || ownerAddress != address || islandState == IslandState.CLOSE</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$!isVisible || !nearby || connectState == IslandConnectState.CONNECTING || (connectState == IslandConnectState.IDLE &amp;&amp; connectActionDeferred) || type != IslandType.CONNECTED || statusText != null</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; it in 1..4 &amp;&amp; (it != 4 || BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities) &amp;&amp; (it != 1 || device.state.value.effectiveAllowOff(device.settings.value, device.metadata.value.modelNumber) == true)</ID>
+    <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; it in 1..4 &amp;&amp; (it != 4 || BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities) &amp;&amp; (it != 1 || device.state.value.offListeningModeAvailable(device.settings.value, device.metadata.value))</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; mode == 4 &amp;&amp; it in 0..100 &amp;&amp; BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device == null || ownerDevice !== device || !isVisible || type != IslandType.CONNECTED || nearby || listeningPickerTokens.isNotEmpty() || device.connectionState.value != ConnectionState.CONNECTED</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$owner != null &amp;&amp; ownerDevice === owner &amp;&amp; isVisible &amp;&amp; type == IslandType.CONNECTED &amp;&amp; this.type == IslandType.CONNECTED &amp;&amp; statusText != null</ID>
@@ -77,17 +78,22 @@
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$!blocked &amp;&amp; ownsRemote(control, value) &amp;&amp; value.host.streaming &amp;&amp; (value.host.startedMs != lastRestoreStart || becameUnblocked || desiredChanged || restoreRetryRequested)</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$!blocked &amp;&amp; value.host.streaming &amp;&amp; value.host.encoderReady &amp;&amp; !value.host.scoOrMicrophone</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$(eligible &amp;&amp; (!capabilityKnown || desired)) || holdSerial &gt; 0 || remoteRestorePending</ID>
+    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$(stage == Stage.REPORT_ON || stage == Stage.CLOCK_ON || activeHold) &amp;&amp; (value == null || !verifiedHold(value))</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$remoteRestorePending &amp;&amp; restoreWriteMayHaveReachedRemote &amp;&amp; !restoreReportSeen &amp;&amp; ownsRemote(control, value) &amp;&amp; NativeGameModePolicy.freshRestoreReport(policyOwner()!!, owner!!.session, value!!.host, beforeReport, sentAt, ports.nowMs(), sentAtNs)</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$remoteRestorePending || holdSerial &lt;= 0 || value == null || !sameNativeOwner(value) || !value.noControllerMutation</ID>
+    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$retryAllowed &amp;&amp; (target != gameTargetMs || failedTargetMs != null) &amp;&amp; NativeGameModePolicy.canTarget(value.host, target, ports.nowMs())</ID>
+    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.ACTIVE &amp;&amp; stage != Stage.RETARGET &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; ports.nowMs() &gt;= transitionDeadline</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.ACTIVE &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; ports.nowMs() &gt;= transitionDeadline</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; (!desired || blocked || !eligible || !sameControl(owner, control) || !ports.owns(owner!!) || value == null || !sameRoute(value) || !value.host.streaming || value.host.scoOrMicrophone)</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value != null &amp;&amp; sameNativeOwner(value) &amp;&amp; value.clockRequest == clockRequest &amp;&amp; !value.clockPending</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value != null &amp;&amp; sameNativeOwner(value) &amp;&amp; value.restored &amp;&amp; !remoteRestorePending</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value == null || !sameNativeOwner(value) || !value.holding || !value.hasExpectedFlush(keepFlushBaseline)</ID>
+    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value.host.startedMs != lastRestoreStart || becameUnblocked || desiredChanged || restoreRetryRequested</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameTargetGuard$target !in setOf(60, 150) || serial &lt;= 0 || value.serial != serial || value.requestPeer != owner.peer || value.requestMedia != route.host.mediaGeneration || value.requestEncoder != route.encoderGeneration || value.requestAcl != route.acl || value.host.peer != owner.peer || value.host.mediaGeneration != route.host.mediaGeneration || nowMs - value.observedMs !in 0..100</ID>
     <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$!((input.size == 79 &amp;&amp; input[0] == 1L) || (input.size == 86 &amp;&amp; input[0] == 2L)) || input[61] != 1L</ID>
     <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$input.size == 86 &amp;&amp; (listOf(79, 82, 83, 84).any { input[it] !in 0L..1L } || input[80] !in 0L..65535L || input[81] !in 0L..65535L || input[85] !in 0L..7L)</ID>
     <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$listOf(1, 2, 9, 11, 13, 14, 56, 57).any { input[it] !in 0L..1L } || input[3] !in 0L..11L || input[4] !in 1L..3L || input[7] !in 0L..7L || input[10] !in 0L..2047L || input[12] !in 0L..2047L || input[17] !in 0L..65535L || input[31] !in 0L..65535L || input[30] !in 0L..65535L || input[32] !in 0L..65535L || input[33] !in 0L..255L || input[34] !in 0L..255L || input[35] !in 0L..63L || input[43] !in 0L..6L || input[45] !in 9L..11L || input[46] !in 0L..500L || input[53] !in 0L..65535L || input[54] !in 0L..255L || input[55] !in 0L..65535L || input[62] !in 0L..6L || input[71] !in 9L..11L || input[72] !in 9L..11L || input[73] !in 0L..500L || ((18..23) + (36..41) + (65..70)).any { input[it] !in 0L..255L }</ID>
+    <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$size == 91 &amp;&amp; (input[90] !in 0L..1L || (input[90] == 0L &amp;&amp; input[88] != 0L))</ID>
     <ID>ComplexCondition:NativeGameTransportClient.kt:NativeGameTransportClient$serial &lt;= 0 || closed || serverNonce == null || requestId == Long.MAX_VALUE</ID>
     <ID>ComplexCondition:NativeSpatialAudioSetting.kt:!headTracking.busy &amp;&amp; !headTracking.spatialBusy &amp;&amp; snapshot?.writable == true &amp;&amp; current() &amp;&amp; (headTracking.spatialEnabled != null || !enabled)</ID>
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController$!consentReady() || candidates.ambiguous || receivedAt &gt; now || now &gt;= pending.deadline || device.bondState != BluetoothDevice.BOND_BONDING || device.type !in setOf(BluetoothDevice.DEVICE_TYPE_CLASSIC, BluetoothDevice.DEVICE_TYPE_DUAL) || !NearbyAirPods.matchesName(model, device.name) || selected?.device?.address?.let { it != device.address } == true</ID>
@@ -160,6 +166,7 @@
     <ID>CyclomaticComplexMethod:DongleUsb.kt:DongleUsb.Link$fun exchange: ByteArray</ID>
     <ID>CyclomaticComplexMethod:DongleUsbVolume.kt:DongleUsbVolume$fun probe</ID>
     <ID>CyclomaticComplexMethod:DongleUsbVolume.kt:DongleUsbVolume$private suspend fun run</ID>
+    <ID>CyclomaticComplexMethod:FirmwareUpdateNotifications.kt:FirmwareUpdateNotifications$suspend fun observe</ID>
     <ID>CyclomaticComplexMethod:GameNativeGateway.kt:NativeGameTransportRules$fun validPayload</ID>
     <ID>CyclomaticComplexMethod:HfpCallSuppression.kt:HfpCallSuppression$@Synchronized override fun acquire: Bundle</ID>
     <ID>CyclomaticComplexMethod:HfpCallTransport.kt:HfpCallTransport$suspend fun discover: IHfpCallControl?</ID>
@@ -406,6 +413,7 @@
     <ID>SwallowedException:DongleProtocol.kt:DongleSession$_: Exception</ID>
     <ID>SwallowedException:DongleUsbVolume.kt:DongleUsbVolume$_: Exception</ID>
     <ID>SwallowedException:DongleUsbVolume.kt:DongleUsbVolume$_: SupersededHostRequest</ID>
+    <ID>SwallowedException:FirmwareUpdateNotifications.kt:FirmwareUpdateNotifications$_: SecurityException</ID>
     <ID>SwallowedException:HfpCallSuppression.kt:HfpCallSuppression$_: android.os.RemoteException</ID>
     <ID>SwallowedException:HfpCallTransport.kt:HfpCallTransport$_: RuntimeException</ID>
     <ID>SwallowedException:IslandWindow.kt:IslandWindow$_: TimeoutCancellationException</ID>
