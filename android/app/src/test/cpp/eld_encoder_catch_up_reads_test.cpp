@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Exercise the capability-bound scheduler with the existing ordered PCM fixture.
+#define main encoder_fixture_main
+#include "eld_encoder_test.cpp"
+#undef main
+
+namespace {
+const uint8_t target_peer[]{1, 2, 3, 4, 5, 6};
+
+void begin_case(ProducerModel* source = nullptr) {
+    encoder->cleanup();
+    defaults();
+    monotonic_now = 1000000;
+    payloads.clear(); timestamps.clear(); enqueue_times.clear();
+    producer_model = source;
+    start();
+    for (unsigned i = 0; i <= 20; ++i) {
+        if (source) source->produce_until(uint64_t(i) * 10000);
+        tick(i);
+    }
+    const auto status = eld::encoder_status();
+    assert(status.active && !status.failed && status.packets == 21);
+    assert(status.underflows == 0 && status.primer_remaining == 0);
+}
+
+void generic_backlog_cases() {
+    begin_case();
+    pcm_available = 3 * kTestPcmBytes;
+    auto normal = reads, tries = try_reads;
+    auto packets = eld::encoder_status().packets;
+    send_at(1230000);
+    assert(reads == normal + 1 && try_reads == tries + 2);
+    assert(eld::encoder_status().packets == packets + 3 && pcm_available == 0);
+    assert(eld::encoder_status().underflows == 0);
+    tick(23); send_at(1231000);
+    assert(reads == normal + 1 && try_reads == tries + 2);
+    pcm_available = kTestPcmBytes; tick(24);
+    assert(reads == normal + 2 && try_reads == tries + 2);
+
+    // Four-AU budget exhaustion does not grant another ordinary read on retry.
+    begin_case();
+    pcm_available = 5 * kTestPcmBytes;
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    tick(25);
+    assert(reads == normal + 1 && try_reads == tries + 3);
+    assert(eld::encoder_status().packets == packets + 4);
+    tick(25);
+    assert(reads == normal + 1 && try_reads == tries + 4);
+    assert(eld::encoder_status().packets == packets + 5 && pcm_available == 0);
+    tick(25);
+    assert(reads == normal + 1 && try_reads == tries + 4);
+
+    // Old, fully available timer backlog keeps the existing bounded burst drain.
+    // The shortage window must not be applied to lateness before any try defers.
+    begin_case();
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    send_at(1675000); send_at(1685000);
+    assert(reads == normal + 2 && try_reads == tries + 6);
+    assert(eld::encoder_status().packets == packets + 8);
+    assert(eld::encoder_status().underflows == 0 && eld::encoder_status().clock_rebases == 0);
+
+    // A consistently early native timer must repay the admitted slot as well.
+    begin_case(); pcm_available = kTestPcmBytes; tick(22);
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    pcm_available = 2 * kTestPcmBytes; send_at(1229000);
+    assert(reads == normal + 1 && try_reads == tries + 1);
+    assert(eld::encoder_status().packets == packets + 2 && pcm_available == 0);
+    for (unsigned i = 24; i <= 26; ++i) {
+        pcm_available = kTestPcmBytes; normal = reads; tries = try_reads;
+        send_at(1000000 + uint64_t(i) * 10000 - 1000);
+        assert(reads == normal + 1 && try_reads == tries && pcm_available == 0);
+        assert(timestamps.back() == i * 480);
+    }
+
+    // A late ordinary read retains the original native timer phase.
+    begin_case(); pcm_available = kTestPcmBytes;
+    normal = reads; tries = try_reads; send_at(1216000);
+    pcm_available = kTestPcmBytes; tick(22);
+    assert(reads == normal + 2 && try_reads == tries && pcm_available == 0);
+}
+
+void ordered_partial_cases() {
+    ProducerModel source;
+    begin_case(&source);
+    const auto resident = source.resident();
+    source.produce_until(230000);
+    const auto normal = reads, tries = try_reads;
+    const auto packets = eld::encoder_status().packets;
+    try_read_limit = kTestPcmBytes / 2;
+    tick(23);
+    assert(reads == normal + 1 && try_reads == tries + 1);
+    assert(eld::encoder_status().packets == packets + 1);
+    assert(source.consumed == source.encoded + 240);
+    assert(eld::encoder_status().underflows == 0 && eld::encoder_status().pcm_recovery_deferrals == 1);
+    eld::EncoderClockAdmission admission;
+    assert(!eld::encoder_clock_begin_checked(target_peer, 6, eld::encoder_status().generation, 9, 8, &admission));
+    assert(admission.reason == eld::EncoderClockRejection::Pending);
+    try_read_limit = 0; tick(23);
+    assert(reads == normal + 1 && try_reads == tries + 2 && source.consumed == source.encoded + 240);
+    try_read_limit = kTestPcmBytes; send_at(1231000);
+    assert(reads == normal + 1 && try_reads == tries + 4);
+    assert(eld::encoder_status().packets == packets + 3);
+    assert(source.consumed == source.encoded && source.resident() == resident);
+    assert(eld::encoder_status().pcm_read_bytes == source.consumed * 2 * kTestPcmWidth);
+    source.produce_until(240000); tick(24);
+    assert(reads == normal + 2 && try_reads == tries + 4);
+    assert(source.consumed == source.encoded && source.resident() == resident);
+    encoder->cleanup(); producer_model = nullptr;
+}
+
+void elapsed_budget_cases() {
+    for (unsigned stage = 0; stage < 3; ++stage) {
+        begin_case(); pcm_available = 3 * kTestPcmBytes;
+        pcm_read_delay_us = stage == 0 ? 15000 : stage == 1 ? 9000 : 0;
+        encode_delay_us = stage == 1 ? 1000 : 0;
+        enqueue_delay_us = stage == 2 ? 10000 : 0;
+        const auto normal = reads, tries = try_reads;
+        const auto packets = eld::encoder_status().packets;
+        const auto calls = eld::encoder_status().pcm_read_calls;
+        tick(23);
+        auto status = eld::encoder_status();
+        assert(reads == normal + 1 && try_reads == tries && status.packets == packets + 1);
+        assert(status.pcm_read_calls == calls + 1 && status.pcm_budget_deferrals == 1 && status.underflows == 0);
+        assert(monotonic_now >= 1240000);
+        pcm_read_delay_us = encode_delay_us = enqueue_delay_us = 0;
+        // Keep real time monotonic while retrying the same callback argument.
+        encoder->send_frames(1230000);
+        status = eld::encoder_status();
+        assert(reads == normal + 1 && try_reads == tries + 2);
+        assert(status.packets == packets + 3 && pcm_available == 0);
+    }
+
+    // Invalid elapsed clocks suppress only extra reads; they cannot cause a
+    // fallback ordinary wait or inflate the number of actual read calls.
+    for (unsigned fault = 1; fault <= 2; ++fault) {
+        begin_case(); pcm_available = 3 * kTestPcmBytes; read_clock_fault = fault;
+        const auto normal = reads, tries = try_reads;
+        const auto calls = eld::encoder_status().pcm_read_calls;
+        tick(23);
+        const auto status = eld::encoder_status();
+        assert(reads == normal + 1 && try_reads == tries && status.pcm_read_calls == calls + 1);
+        assert(status.pcm_budget_deferrals == 1 && status.active && !status.failed && status.underflows == 0);
+    }
+    begin_case(); pcm_available = 3 * kTestPcmBytes;
+    const auto normal = reads, tries = try_reads;
+    monotonic_now = 0; encoder->send_frames(1230000);
+    assert(reads == normal + 1 && try_reads == tries && eld::encoder_status().pcm_budget_deferrals == 1);
+}
+
+void retirement_and_starvation_cases() {
+    begin_case(); pcm_available = kTestPcmBytes; tick(23);
+    const auto normal = reads, tries = try_reads;
+    encoder->queue_length(12); tick(23);
+    assert(reads == normal && try_reads == tries);
+    encoder->queue_length(0); pcm_available = 2 * kTestPcmBytes; tick(23);
+    assert(reads == normal && try_reads == tries + 2 && pcm_available == 0);
+
+    // A full queue before any read must not consume the available ordinary slot.
+    begin_case(); encoder->queue_length(12);
+    auto ordinary = reads; auto additional = try_reads; tick(21);
+    assert(reads == ordinary && try_reads == additional);
+    encoder->queue_length(0); pcm_available = kTestPcmBytes; tick(21);
+    assert(reads == ordinary + 1 && try_reads == additional);
+
+    // Ordinary shortage recovery keeps its original 60 ms deadline.
+    begin_case(); pcm_available = 0; tick(21);
+    pcm_available = kTestPcmBytes; tick(22);
+    ordinary = reads; additional = try_reads;
+    pcm_available = 8 * kTestPcmBytes; send_at(1271000);
+    assert(reads == ordinary + 1 && try_reads == additional);
+    send_at(1271000);
+    assert(reads == ordinary + 1 && try_reads == additional);
+    tick(28);
+    assert(reads == ordinary + 2 && try_reads == additional);
+
+    // A generic source that only supplies its normal AU cannot defer forever.
+    begin_case(); ordinary = reads; additional = try_reads;
+    const auto packets = eld::encoder_status().packets;
+    for (unsigned i = 0; i <= 10; ++i) {
+        pcm_available = kTestPcmBytes; send_at(1300000 + uint64_t(i) * 10000);
+        assert(reads == ordinary + i + 1 && eld::encoder_status().packets == packets + i + 1);
+        assert(eld::encoder_status().underflows == 0);
+        assert(try_reads == additional + std::min(i + 1, 7U));
+    }
+    assert(eld::encoder_status().pcm_catch_up_expirations == 1);
+    eld::EncoderClockAdmission admission;
+    auto clock = eld::encoder_clock_begin_checked(target_peer, 6, eld::encoder_status().generation, 9, 8, &admission);
+    assert(clock && admission.reason == eld::EncoderClockRejection::None);
+    assert(eld::encoder_clock_cancel(clock));
+
+    // Servicing an old AU on an early callback must not renew the deferral
+    // episode while its already-admitted native slot still lacks PCM.
+    begin_case(); additional = try_reads;
+    pcm_available = kTestPcmBytes; tick(22);
+    for (unsigned i = 23; i <= 31; ++i) {
+        pcm_available = kTestPcmBytes;
+        send_at(1000000 + uint64_t(i) * 10000 - 1000);
+        assert(eld::encoder_status().underflows == 0);
+        if (i <= 28) {
+            assert(!eld::encoder_clock_begin_checked(target_peer, 6, eld::encoder_status().generation,
+                9, 8, &admission));
+            assert(admission.reason == eld::EncoderClockRejection::Pending);
+        }
+    }
+    assert(try_reads == additional + 7);
+    assert(eld::encoder_status().pcm_catch_up_expirations == 1);
+
+    // Retiring generic debt must keep the bytes from the final partial try.
+    ProducerModel source; begin_case(&source);
+    try_read_limit = kTestPcmBytes / 2;
+    additional = try_reads;
+    for (unsigned i = 0; i <= 7; ++i) {
+        source.produce_until(300000 + uint64_t(i) * 10000);
+        send_at(1300000 + uint64_t(i) * 10000);
+        assert(source.consumed == source.encoded + (i < 7 ? 240 : 0));
+        assert(eld::encoder_status().underflows == 0);
+    }
+    assert(try_reads == additional + 7 && eld::encoder_status().pcm_catch_up_expirations == 1);
+    assert(eld::encoder_status().pcm_read_bytes == source.consumed * 2 * kTestPcmWidth);
+    clock = eld::encoder_clock_begin_checked(target_peer, 6, eld::encoder_status().generation, 9, 8, &admission);
+    assert(clock && admission.reason == eld::EncoderClockRejection::None);
+    assert(eld::encoder_clock_cancel(clock));
+    encoder->cleanup(); producer_model = nullptr;
+
+    // Feeding reset retires partial PCM and the old ordinary-slot fence.
+    begin_case(); pcm_available = kTestPcmBytes + kTestPcmBytes / 2; tick(23);
+    const auto last_timestamp = timestamps.back();
+    encoder->reset(); pcm_available = SIZE_MAX;
+    ordinary = reads; additional = try_reads;
+    for (unsigned i = 0; i < primer_frames; ++i) send_at(2000000 + uint64_t(i) * 10000);
+    assert(reads == ordinary && try_reads == additional && eld::encoder_status().primer_remaining == 0);
+    assert(timestamps.back() == last_timestamp + primer_frames * 480);
+    send_at(2040000); send_at(2040000);
+    assert(reads == ordinary + 1 && try_reads == additional);
+}
+
+void pair_and_clock_cases() {
+    // Draining a previously staged AU consumes no ordinary PCM read slot.
+    begin_case(); pair_packets = true; tick(21); pair_packets = false;
+    auto normal = reads, tries = try_reads;
+    auto packets = eld::encoder_status().packets;
+    tick(22);
+    assert(reads == normal + 1 && try_reads == tries && eld::encoder_status().packets == packets + 2);
+
+    // A failed extra read releases the encoded first half of a pair immediately.
+    for (size_t partial : {size_t(0), kTestPcmBytes / 2}) {
+        begin_case(); pair_packets = true; pcm_available = kTestPcmBytes + partial;
+        normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+        tick(23);
+        assert(reads == normal + 1 && try_reads == tries + 1);
+        assert(eld::encoder_status().packets == packets + 1 && payloads.back().size() == 14);
+        assert(eld::encoder_status().underflows == 0 && eld::encoder_status().pcm_recovery_deferrals == 1);
+        pair_packets = false; pcm_available = 2 * kTestPcmBytes - partial; tick(23);
+        assert(reads == normal + 1 && try_reads == tries + 3 && pcm_available == 0);
+        assert(eld::encoder_status().packets == packets + 3);
+    }
+
+    begin_case(); pair_packets = true; pcm_available = 3 * kTestPcmBytes; pcm_read_delay_us = 10000;
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    tick(23);
+    assert(reads == normal + 1 && try_reads == tries && eld::encoder_status().packets == packets + 1);
+    assert(payloads.back().size() == 14 && eld::encoder_status().pcm_budget_deferrals == 1);
+
+    // A native10ms fence must not authorize the next9ms media AU prematurely.
+    begin_case();
+    auto serial = eld::encoder_clock_begin(target_peer, 6, eld::encoder_status().generation, 9, 100);
+    assert(serial); tick(21);
+    assert(eld::encoder_clock_status().phase == eld::EncoderClockPhase::Active);
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    tick(22); tick(23);
+    assert(reads == normal + 2 && try_reads == tries && eld::encoder_status().packets == packets + 2);
+    normal = reads; tries = try_reads; packets = eld::encoder_status().packets;
+    tick(26);
+    assert(reads == normal + 1 && try_reads == tries + 2 && eld::encoder_status().packets == packets + 3);
+    assert(eld::encoder_clock_status().phase == eld::EncoderClockPhase::Active);
+    assert(eld::encoder_clock_cancel(serial));
+
+    // Reuse the exact11ms pacing/ledger and unlocked lifecycle fixtures with
+    // the capability supplied; their ordinary --clock mode has no try reader.
+    eld::live_drain_timer_cases();
+}
+}
+
+int main() {
+    defaults();
+    custom_codec = custom_peer = catch_up = finite_clock = true;
+    primer_frames = 4;
+    eld::EncoderHost host{{api_open, api_set, api_get, api_info, api_encode, api_close, kTestPcmWidth},
+        allocate, release, failed, peer};
+    host.codec_info = native_codec_info; host.peer_params = native_peer_params;
+    host.pcm_sample_bytes = kTestPcmWidth; host.compact_silence_primer = true;
+    host.catch_up_after_stall = true; host.monotonic_us = clock_us;
+    host.clock_opportunity = clock_opportunity; host.wait_until_us = wait_until;
+    host.pair_frames = [](uint64_t) { return pair_packets; };
+    host.try_read_pcm = try_read_pcm;
+    assert(eld::encoder_prepare(host));
+    generic_backlog_cases();
+    ordered_partial_cases();
+    elapsed_budget_cases();
+    retirement_and_starvation_cases();
+    pair_and_clock_cases();
+    encoder->cleanup(); defaults();
+    assert(allocations.empty());
+}

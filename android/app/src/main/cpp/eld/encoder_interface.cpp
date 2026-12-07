@@ -46,7 +46,11 @@ struct State {
     // Nonzero retains the original bounded deadline and requires nonblocking
     // admission for every additional read, including on subsequent callbacks.
     uint64_t pcm_recovery_due_us = 0;
+    // Independent 10 ms native PCM phase. With an optional reader, consuming a
+    // regular slot fences further blocking reads even across duplicate callbacks,
+    // recovery cancellation and finite media-clock changes.
     uint64_t pcm_next_read_us = 0;
+    uint64_t pcm_catch_up_deferred_us = 0;
     uint64_t last_send_us = 0;
     uint64_t clock_serial = 0;
     EncoderClockStatus clock{};
@@ -60,6 +64,16 @@ struct State {
 };
 std::mutex mutex;
 State state;
+std::mutex health_mutex;
+EncoderHealth health;
+// Writers own mutex first; readers never acquire mutex while holding health_mutex.
+// Keep native calls and codec work outside this short publication lock.
+void publish_health_locked(bool transitioning = false) {
+    EncoderHealth next{state.status.generation, state.status.active && !transitioning, state.status.failed, {}};
+    std::memcpy(next.peer, state.status.peer, sizeof(next.peer));
+    std::lock_guard<std::mutex> lock(health_mutex);
+    health = next;
+}
 #if LIBREPODS_RTP_TRIAL
 struct TrialProperty {
     const prop_info* info = nullptr;
@@ -176,6 +190,13 @@ uint64_t next_pcm_slot(uint64_t slot_us, uint64_t now_us) {
     if (now_us >= slot_us) slot_us += (now_us - slot_us) / kPeriodUs * kPeriodUs;
     return following_period(slot_us);
 }
+bool early_pcm_slot_admitted(uint64_t now_us) {
+    // A native callback may own its exact 10 ms slot up to 2 ms early. Catch-up
+    // may finish that slot too, but cannot spend a future 9/11 ms media deadline.
+    return !clock_pending() && state.pcm_next_read_us >= kPeriodUs &&
+        state.due_us == state.pcm_next_read_us - kPeriodUs && state.due_us > now_us &&
+        state.due_us - now_us <= 2000;
+}
 void clock_progress(uint64_t now_us) {
     if (state.clock.phase != EncoderClockPhase::Active || now_us < state.clock.started_us) return;
     const auto elapsed = std::min(now_us, state.clock.deadline_us) - state.clock.started_us;
@@ -258,15 +279,17 @@ bool default_peer_params(const void* peer, uint16_t* mtu) {
     return true;
 }
 void retire_locked(bool failed) {
-    stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::Retired);
-    eld_fdk_close(&state.encoder);
     state.status.active = false;
     state.status.failed = failed;
+    publish_health_locked();
+    stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::Retired);
+    eld_fdk_close(&state.encoder);
     state.read = nullptr;
     state.enqueue = nullptr;
     state.filled = state.queued = 0;
     state.staged.size = 0;
     state.due_us = state.pcm_stall_due_us = state.pcm_recovery_due_us = state.pcm_next_read_us = 0;
+    state.pcm_catch_up_deferred_us = 0;
 }
 bool compact_primer() {
     return state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate;
@@ -276,6 +299,7 @@ void restart_clock_locked(bool new_transport = false) {
     state.filled = state.queued = 0;
     state.staged.size = 0;
     state.due_us = state.pcm_stall_due_us = state.pcm_recovery_due_us = state.pcm_next_read_us = 0;
+    state.pcm_catch_up_deferred_us = 0;
     state.last_send_us = 0;
     state.status.continuity = {};
 #if LIBREPODS_RTP_TRIAL
@@ -324,6 +348,7 @@ void init(const void* peer, void* codec, ReadPcm read, EnqueuePacket enqueue) {
             state.enqueue = enqueue;
             state.status.active = true;
             state.status.bitrate = rate;
+            publish_health_locked();
         } else {
             retire_locked(true);
             failed = state.host.failed;
@@ -336,6 +361,7 @@ void cleanup() {
     std::lock_guard<std::mutex> lock(mutex);
     retire_locked(false);
     ++state.status.generation;
+    publish_health_locked();
 }
 void reset() {
     void (*failed)(uint64_t) = nullptr;
@@ -344,12 +370,14 @@ void reset() {
         std::lock_guard<std::mutex> lock(mutex);
         if (!state.status.active) return;
         ++state.status.generation;
+        publish_health_locked(/*transitioning=*/true);
         if (eld_fdk_reset(state.encoder) != ELD_FDK_OK) {
             retire_locked(true);
             failed = state.host.failed;
             generation = state.status.generation;
         } else {
             restart_clock_locked();
+            publish_health_locked();
         }
     }
     if (failed) failed(generation);
@@ -360,6 +388,7 @@ int effective_frame_size() {
     return state.status.active ? state.mtu : 0;
 }
 void rebase_clock_locked(uint64_t now_us, bool preserve_phase = false) {
+    state.pcm_catch_up_deferred_us = 0;
     uint64_t interval_us = kPeriodUs;
     if (state.due_us) {
         ++state.status.clock_rebases;
@@ -374,9 +403,25 @@ void rebase_clock_locked(uint64_t now_us, bool preserve_phase = false) {
 void abandon_pcm_recovery_locked() {
     if (!state.pcm_recovery_due_us) return;
     state.pcm_recovery_due_us = state.pcm_stall_due_us = 0;
+    state.pcm_catch_up_deferred_us = 0;
     // Retire the overdue deadline together with its nonblocking provenance.
     // The next ordinary callback must not inherit it and make blocking extra reads.
     state.due_us = 0;
+}
+void defer_catch_up_locked(uint64_t now_us) {
+    if (!state.pcm_recovery_due_us && !state.pcm_catch_up_deferred_us)
+        state.pcm_catch_up_deferred_us = now_us;
+}
+bool expire_catch_up_locked(uint64_t now_us) {
+    const auto since = state.pcm_catch_up_deferred_us;
+    if (!since || (now_us >= since && now_us - since <= kPcmRecoveryWindowUs)) return false;
+    // An empty extra read is not permission to keep an unpaid deadline forever.
+    // Retire only the timing debt, retaining partial PCM and the blocking-read fence.
+    stop_clock(EncoderClockPhase::Cancelled, now_us, EncoderClockStopReason::DueDebt);
+    state.pcm_catch_up_deferred_us = state.pcm_stall_due_us = 0;
+    state.due_us = 0;
+    ++state.status.pcm_catch_up_expirations;
+    return true;
 }
 void send_frames(uint64_t now_us) {
     void (*failed)(uint64_t) = nullptr;
@@ -415,6 +460,7 @@ void send_frames(uint64_t now_us) {
             state.status.max_due_lag_us = std::max(state.status.max_due_lag_us, now_us - state.due_us);
         if (state.due_us && now_us < state.due_us && state.due_us - now_us > 2000) return;
         const bool catch_up = state.host.catch_up_after_stall;
+        const bool bounded_reads = catch_up && state.host.try_read_pcm;
         const bool priming = state.primer != 0;
         const bool pair = catch_up && !priming && !clock_pending() && state.host.pair_frames &&
             state.mtu >= 13 + 2 * (kAuHeaderSize + state.config.max_au_bytes) &&
@@ -428,10 +474,11 @@ void send_frames(uint64_t now_us) {
             (!recover_pcm_stall || !state.host.try_read_pcm || clock_pending() ||
              now_us < state.pcm_recovery_due_us || now_us - state.pcm_recovery_due_us > kPcmRecoveryWindowUs))
             abandon_pcm_recovery_locked();
+        if (bounded_reads) expire_catch_up_locked(now_us);
         const bool normal_read_early = state.pcm_next_read_us && now_us < state.pcm_next_read_us &&
             state.pcm_next_read_us - now_us > 2000;
-        if (normal_read_early && !state.pcm_recovery_due_us) return;
-        if (!state.pcm_recovery_due_us) state.pcm_next_read_us = 0;
+        if (normal_read_early && !state.pcm_recovery_due_us &&
+            (!bounded_reads || !state.due_us || (state.due_us > now_us && !early_pcm_slot_admitted(now_us)))) return;
         if (catch_up) {
             if (!state.due_us) state.due_us = now_us;
         } else if (state.due_us && now_us >= state.due_us && now_us - state.due_us < 2 * kPeriodUs) {
@@ -440,6 +487,7 @@ void send_frames(uint64_t now_us) {
         const unsigned budget = catch_up && !priming ? kCatchUpFrames : 1;
         size_t queued = state.queued;
         unsigned produced = 0;
+        bool ordinary_read = false;
         bool accepted_media = false, opportunity_blocked = false;
         for (unsigned attempt = 0; attempt < budget; ++attempt) {
             // An ordinary read admitted within the phase tolerance owns that
@@ -447,7 +495,8 @@ void send_frames(uint64_t now_us) {
             // but must not consume any later slot early.
             const bool admitted_recovery = state.pcm_recovery_due_us && state.pcm_next_read_us &&
                 state.due_us < state.pcm_next_read_us;
-            if (attempt && state.due_us > now_us && !admitted_recovery) break;
+            if (attempt && state.due_us > now_us && !admitted_recovery &&
+                !(bounded_reads && early_pcm_slot_admitted(now_us))) break;
             if (queued >= 12) {
                 state.pcm_stall_due_us = 0;
                 abandon_pcm_recovery_locked();
@@ -477,83 +526,112 @@ void send_frames(uint64_t now_us) {
                 uint64_t read_started_us;
                 // A duplicate callback may still be repaying this same timer slot.
                 // It must not get a fresh blocking read just because attempt is zero.
-                const bool nonblocking = state.pcm_recovery_due_us && (attempt || normal_read_early);
+                const bool nonblocking = bounded_reads && (ordinary_read || normal_read_early);
+                bool read_admitted = true;
                 if (nonblocking) {
+                    // Bound additional work even when lateness did not originate
+                    // in an incomplete read. Never start another ordinary wait to
+                    // repay media debt. The native timer can dispatch queued AUs
+                    // once this callback returns.
+                    const auto recovery_now = real_us();
+                    if (expire_catch_up_locked(recovery_now)) {
+                        opportunity_blocked = true;
+                        read_admitted = false;
+                    } else if (!callback_timing.started || recovery_now < callback_timing.started ||
+                        recovery_now - callback_timing.started >= kPeriodUs) {
+                        ++state.status.pcm_budget_deferrals;
+                        defer_catch_up_locked(now_us);
+                        opportunity_blocked = true;
+                        read_admitted = false;
+                    }
                     // The ordinary read or enqueue may have consumed the remaining
                     // recovery window since the callback's entry-time snapshot.
-                    const auto recovery_now = real_us();
-                    if (!recovery_now || recovery_now < state.pcm_recovery_due_us ||
-                        recovery_now - state.pcm_recovery_due_us > kPcmRecoveryWindowUs) {
+                    else if (state.pcm_recovery_due_us && (recovery_now < state.pcm_recovery_due_us ||
+                        recovery_now - state.pcm_recovery_due_us > kPcmRecoveryWindowUs)) {
                         abandon_pcm_recovery_locked();
                         opportunity_blocked = true;
-                        break;
+                        read_admitted = false;
                     }
                 }
-                if (!nonblocking && state.pcm_recovery_due_us)
-                    state.pcm_next_read_us = next_pcm_slot(state.pcm_next_read_us, now_us);
-                ++state.status.pcm_read_calls;
-                ++state.status.feeding_read_calls;
-                {
-                    const StageTiming timing(state.status.pcm_read_max_us, &state.status.pcm_read_slow_calls,
-                                             &state.status.pcm_read_duration_counts);
-                    read_started_us = timing.started;
-                    count = nonblocking
-                        ? state.host.try_read_pcm(state.read, destination, static_cast<uint32_t>(remaining))
-                        : state.read(destination, static_cast<uint32_t>(remaining));
-                }
-                if (count > remaining || count % (kChannels * state.config.pcm_sample_bytes) != 0) {
-                    fatal = true;
+                if (!read_admitted) {
+                    if (!state.staged.size) break;
+                    // A completed pair's first AU must not wait for another read
+                    // budget. Deliver it alone, retaining any partial next PCM AU.
+                    drain_staged();
+                    stop_after_packet = true;
                 } else {
-                    state.status.pcm_read_bytes += count;
-                    state.status.feeding_read_bytes += count;
-                    if (!count) ++state.status.pcm_zero_reads;
-                    else if (count < remaining) ++state.status.pcm_short_reads;
-                    state.filled += count;
-                    auto& continuity = state.status.continuity;
-                    if (state.filled < kFrameSamples * kChannels * state.config.pcm_sample_bytes) {
-                        opportunity_blocked = true;
-                        if (nonblocking) {
-                            // No scheduled frame was lost here. Keep partial PCM and
-                            // the original recovery deadline for a later bounded attempt.
-                            ++state.status.pcm_recovery_deferrals;
-                            break;
-                        }
-                        ++state.status.underflows;
-                        if (!attempt && !continuity.underflow_run && recover_pcm_stall && continuity.last_media_us &&
-                            !state.pcm_recovery_due_us && !clock_pending() && !state.staged.size && now_us >= state.due_us &&
-                            now_us - state.due_us <= kPeriodUs)
-                            state.pcm_stall_due_us = state.due_us;
-                        continuity.last_underflow_us = real_us();
-                        continuity.last_underflow_read_us = read_started_us && continuity.last_underflow_us >= read_started_us
-                            ? continuity.last_underflow_us - read_started_us : 0;
-                        continuity.last_underflow_due_lag_us = state.due_us && now_us >= state.due_us
-                            ? now_us - state.due_us : 0;
-                        ++continuity.underflow_run;
-                        continuity.max_underflow_run = std::max(continuity.max_underflow_run, continuity.underflow_run);
-                        stop_clock(EncoderClockPhase::Cancelled, continuity.last_underflow_us, EncoderClockStopReason::Underflow);
-                        // Keep the next normal timer slot even when this incomplete read started late.
-                        if (catch_up && !state.pcm_recovery_due_us)
-                            rebase_clock_locked(now_us, /*preserve_phase=*/true);
-                        continuity.last_underflow_next_due_us = state.due_us;
-                        if (!state.staged.size) break;
-                        drain_staged();
-                        stop_after_packet = true;
+                    if (!nonblocking) {
+                        ordinary_read = true;
+                        if (bounded_reads)
+                            state.pcm_next_read_us = next_pcm_slot(
+                                state.pcm_next_read_us ? state.pcm_next_read_us : state.due_us, now_us);
+                    }
+                    ++state.status.pcm_read_calls;
+                    ++state.status.feeding_read_calls;
+                    {
+                        const StageTiming timing(state.status.pcm_read_max_us, &state.status.pcm_read_slow_calls,
+                                                 &state.status.pcm_read_duration_counts);
+                        read_started_us = timing.started;
+                        count = nonblocking
+                            ? state.host.try_read_pcm(state.read, destination, static_cast<uint32_t>(remaining))
+                            : state.read(destination, static_cast<uint32_t>(remaining));
+                    }
+                    if (count > remaining || count % (kChannels * state.config.pcm_sample_bytes) != 0) {
+                        fatal = true;
                     } else {
-                        // Keep retry timing while PCM is empty, then spend any recoverable debt with real audio.
-                        const auto missed_due = state.pcm_stall_due_us;
-                        state.pcm_stall_due_us = 0;
-                        if (missed_due && now_us >= missed_due && !clock_pending() && recover_pcm_stall &&
-                            (continuity.underflow_run > 1 || state.host.try_read_pcm) &&
-                            now_us - missed_due <= kPcmRecoveryWindowUs) {
-                            if (state.host.try_read_pcm) {
-                                // Keep ordinary reads on the existing timer phase,
-                                // separate from the media deadline being recovered.
-                                state.pcm_next_read_us = next_pcm_slot(state.due_us, now_us);
-                                state.pcm_recovery_due_us = missed_due;
+                        state.status.pcm_read_bytes += count;
+                        state.status.feeding_read_bytes += count;
+                        if (!count) ++state.status.pcm_zero_reads;
+                        else if (count < remaining) ++state.status.pcm_short_reads;
+                        state.filled += count;
+                        auto& continuity = state.status.continuity;
+                        if (state.filled < kFrameSamples * kChannels * state.config.pcm_sample_bytes) {
+                            opportunity_blocked = true;
+                            if (nonblocking) {
+                                // This did not consume another ordinary-read slot. Keep
+                                // partial PCM and its media deadline for a bounded retry.
+                                ++state.status.pcm_recovery_deferrals;
+                                defer_catch_up_locked(now_us);
+                                stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::Underflow);
+                            } else {
+                                ++state.status.underflows;
+                                if (!attempt && !continuity.underflow_run && recover_pcm_stall && continuity.last_media_us &&
+                                    !state.pcm_recovery_due_us && !clock_pending() && !state.staged.size && now_us >= state.due_us &&
+                                    now_us - state.due_us <= kPeriodUs)
+                                    state.pcm_stall_due_us = state.due_us;
+                                continuity.last_underflow_us = real_us();
+                                continuity.last_underflow_read_us = read_started_us && continuity.last_underflow_us >= read_started_us
+                                    ? continuity.last_underflow_us - read_started_us : 0;
+                                continuity.last_underflow_due_lag_us = state.due_us && now_us >= state.due_us
+                                    ? now_us - state.due_us : 0;
+                                ++continuity.underflow_run;
+                                continuity.max_underflow_run = std::max(continuity.max_underflow_run, continuity.underflow_run);
+                                stop_clock(EncoderClockPhase::Cancelled, continuity.last_underflow_us, EncoderClockStopReason::Underflow);
+                                // Keep the next normal timer slot even when this incomplete read started late.
+                                if (catch_up && !state.pcm_recovery_due_us)
+                                    rebase_clock_locked(now_us, /*preserve_phase=*/true);
+                                continuity.last_underflow_next_due_us = state.due_us;
                             }
-                            state.due_us = missed_due;
+                            if (!state.staged.size) break;
+                            drain_staged();
+                            stop_after_packet = true;
+                        } else {
+                            // Keep retry timing while PCM is empty, then spend any recoverable debt with real audio.
+                            const auto missed_due = state.pcm_stall_due_us;
+                            state.pcm_stall_due_us = 0;
+                            if (missed_due && now_us >= missed_due && !clock_pending() && recover_pcm_stall &&
+                                (continuity.underflow_run > 1 || state.host.try_read_pcm) &&
+                                now_us - missed_due <= kPcmRecoveryWindowUs) {
+                                if (state.host.try_read_pcm) {
+                                    // Keep ordinary reads on the existing timer phase,
+                                    // separate from the media deadline being recovered.
+                                    state.pcm_recovery_due_us = missed_due;
+                                    state.pcm_catch_up_deferred_us = 0;
+                                }
+                                state.due_us = missed_due;
+                            }
+                            continuity.underflow_run = 0;
                         }
-                        continuity.underflow_run = 0;
                     }
                 }
             } else if (priming) {
@@ -599,6 +677,8 @@ void send_frames(uint64_t now_us) {
                     state.staged = au;
                     state.staged_at_us = now_us;
                     state.due_us = following_period(state.due_us, period_us());
+                    if (state.due_us > now_us && !early_pcm_slot_admitted(now_us))
+                        state.pcm_catch_up_deferred_us = 0;
                     continue;
                 }
                 const uint16_t frames = state.staged.size ? 2 : 1;
@@ -672,6 +752,8 @@ void send_frames(uint64_t now_us) {
                         state.timestamp += static_cast<uint32_t>(frames * kFrameSamples);
                         state.sequence = static_cast<uint16_t>((state.sequence + frames) & 0xfff);
                         if (catch_up && !draining) state.due_us = following_period(state.due_us, period_us());
+                        if (!state.filled && state.due_us > now_us && !early_pcm_slot_admitted(now_us))
+                            state.pcm_catch_up_deferred_us = 0;
                         // An early ordinary tick already consumed its nominal slot.
                         // Repay through that slot before dropping the extra-read guard.
                         if (state.pcm_recovery_due_us && state.due_us >= state.pcm_next_read_us)
@@ -767,6 +849,10 @@ EncoderStatus encoder_status() {
     status.primer_remaining = status.active ? state.primer : 0;
     return status;
 }
+EncoderHealth encoder_health() {
+    std::lock_guard<std::mutex> lock(health_mutex);
+    return health;
+}
 #if LIBREPODS_RTP_TRIAL
 bool encoder_rtp_can_adjust(uint32_t generation) {
     std::lock_guard<std::mutex> lock(mutex);
@@ -807,7 +893,10 @@ uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t ge
         result.reason=EncoderClockRejection::Unavailable;
     else if(!state.status.active || state.status.failed) result.reason=EncoderClockRejection::Inactive;
     else if(state.primer) result.reason=EncoderClockRejection::Priming;
-    else if(clock_pending() || state.staged.size || state.pcm_recovery_due_us) result.reason=EncoderClockRejection::Pending;
+    else if(clock_pending() || state.staged.size || state.filled || state.pcm_recovery_due_us ||
+            state.pcm_catch_up_deferred_us ||
+            (state.pcm_next_read_us && state.due_us && state.due_us < state.pcm_next_read_us &&
+             state.due_us <= now_us)) result.reason=EncoderClockRejection::Pending;
     else if(!peer || size != sizeof(state.status.peer) || !generation || generation != state.status.generation ||
         std::memcmp(peer, state.status.peer, size) != 0 ||
         !std::any_of(peer, peer + size, [](uint8_t value) { return value != 0; }) ||
@@ -822,7 +911,7 @@ uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t ge
     else if(now_us>UINT64_MAX-kClockSafeguardUs || state.clock_serial==UINT64_MAX) result.reason=EncoderClockRejection::Range;
     if(admission) *admission=result;
     if(result.reason!=EncoderClockRejection::None) return 0;
-    state.pcm_next_read_us = 0; // A finite clock owns its independently validated cadence.
+    // The media cadence changes; the native ordinary-read phase remains owned.
     state.clock = {};
     state.pace_drain = pace_drain;
     state.clock.phase = EncoderClockPhase::Armed;
@@ -854,6 +943,7 @@ void encoder_fail_route() {
         retire_locked(true);
         ++state.status.generation;
         capture_peer_locked();
+        publish_health_locked();
         failed = state.host.failed;
         generation = state.status.generation;
     }

@@ -53,7 +53,7 @@ struct EncoderHost {
     bool compact_silence_primer = false;
     void (*wait_until_us)(uint64_t deadline_us) = nullptr;
     bool (*pair_frames)(uint64_t generation) = nullptr;
-    // Optional PCM reader for additional shortage-recovery attempts. Called under
+    // Optional PCM reader for additional catch-up/recovery attempts. Called under
     // the encoder mutex: do not re-enter encoder APIs, call source, wait (including
     // for locks), or fall back to a blocking reader. source identifies the init
     // callback ABI, not a session. Verified native route/lifetime guards must ensure
@@ -111,14 +111,27 @@ struct EncoderStatus {
     uint64_t feeding_resets; // Successful reset/flush calls, excluding initial init.
     uint64_t pcm_zero_reads;
     uint64_t pcm_short_reads; // Nonzero, valid reads smaller than the requested remainder.
-    // Incomplete optional nonblocking reads while repaying an earlier shortage.
+    // Incomplete optional nonblocking reads while catching up media deadlines.
     // These are admission deferrals, not another scheduled PCM underflow.
     uint64_t pcm_recovery_deferrals;
+    // Extra reads deferred because this callback already spent 10 ms or its
+    // elapsed-time clock was invalid. The first ordinary read is not time-bounded.
+    uint64_t pcm_budget_deferrals;
+    // Generic catch-up stopped finding available PCM/work budget for 60 ms.
+    // Retiring that deadline preserves partial PCM and the ordinary-read phase.
+    uint64_t pcm_catch_up_expirations;
     // Since the latest feeding start; these clear on init or successful reset/flush.
     uint64_t feeding_read_calls;
     uint64_t feeding_read_bytes;
     FeedingContinuity continuity;
     uint32_t primer_remaining; // Current accepted-AU remainder, zero while inactive.
+};
+
+struct EncoderHealth {
+    uint64_t generation = 0;
+    bool active = false;
+    bool failed = false;
+    uint8_t peer[6]{};
 };
 
 enum class EncoderClockPhase : uint32_t {
@@ -162,6 +175,11 @@ bool encoder_prepare(const EncoderHost& host);
 bool encoder_ready();
 const EncoderInterface* encoder_interface();
 EncoderStatus encoder_status();
+// Coherent lifecycle snapshot, using only a separate short-copy mutex. Event
+// observers never wait behind PCM reads, encoding, enqueue or codec teardown.
+// Transitions publish inactive before touching the codec; commands must still
+// validate current ownership through the checked encoder APIs.
+EncoderHealth encoder_health();
 #if LIBREPODS_RTP_TRIAL
 void encoder_rtp_trial_dump(int fd);
 #endif
