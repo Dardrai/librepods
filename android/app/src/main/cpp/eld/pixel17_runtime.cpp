@@ -11,6 +11,7 @@
 #include "pixel17_game_host.h"
 #include "pixel17_game_runtime.h"
 #include "pixel17_packet_policy.h"
+#include "pixel17_pcm_queue.h"
 #include "encoder_interface.h"
 #include "hook_transaction.h"
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
@@ -38,6 +39,7 @@
 #include <memory>
 #include <time.h>
 #include <sys/system_properties.h>
+#include <pthread.h>
 #if LIBREPODS_SHORT_MOTION_TRIAL
 #include "../fluoride_hooks.h"
 #endif
@@ -740,6 +742,168 @@ bool transaction(const Image& image,Hook* hooks,size_t count,RuntimeHook install
     if(!ok) poisoned.store(true);
     return ok;
 }
+// These offsets belong to the exact image checked by verified_mustang_image().
+constexpr uint64_t kPcmSourceState = 0xf3eb29;
+constexpr uint64_t kPcmActiveClient = 0xf50d88;
+constexpr size_t kPcmMutex = 0x8;
+constexpr size_t kPcmProvider = 0x30;
+constexpr size_t kPcmSessionStarted = 0x50;
+constexpr size_t kPcmQueue = 0x58;
+constexpr size_t kPcmStaging = 0x60;
+constexpr size_t kPcmStagingSize = 0x3c60;
+constexpr size_t kPcmStagingCapacity = kPcmStagingSize - kPcmStaging;
+constexpr size_t kPcmFrameBytes = 2 * (kPixel17PcmBits / 8);
+
+struct PcmFeed {
+    std::mutex lifetime;
+    unsigned changing = 0;
+    uint64_t generation = 1;
+    const uint8_t* source_state = nullptr;
+    void* const* client = nullptr;
+    ReadPcm source = nullptr;
+    void (*account)(void*, size_t) = nullptr;
+} pcm_feed;
+
+struct PcmTicket {
+    void* client = nullptr;
+    uint64_t generation = 0;
+};
+thread_local PcmTicket pcm_ticket;
+thread_local bool in_pcm_source = false;
+
+struct PcmFeedChange {
+    PcmFeedChange() {
+        std::lock_guard lock(pcm_feed.lifetime);
+        ++pcm_feed.changing;
+        ++pcm_feed.generation;
+    }
+    ~PcmFeedChange() {
+        std::lock_guard lock(pcm_feed.lifetime);
+        --pcm_feed.changing;
+    }
+};
+
+enum PcmHook { PcmSource, PcmClientRead, PcmInit, PcmCleanup, PcmSetup,
+    PcmStart, PcmEnd, PcmRenew, PcmSuspend, PcmFlush, PcmHookCount };
+void* pcm_original[PcmHookCount]{};
+template<PcmHook hook, typename Result, typename... Args>
+Result change_pcm_feed(Args... args) {
+    PcmFeedChange changing;
+    return reinterpret_cast<Result (*)(Args...)>(pcm_original[hook])(args...);
+}
+
+uint32_t observe_pcm_source(uint8_t* out, uint32_t bytes) {
+    pcm_ticket = {};
+    in_pcm_source = true;
+    const auto count = reinterpret_cast<ReadPcm>(pcm_original[PcmSource])(out, bytes);
+    in_pcm_source = false;
+    return count;
+}
+
+size_t observe_pcm_client(void* client, uint8_t* out, size_t bytes) {
+    if (in_pcm_source) {
+        std::unique_lock lock(pcm_feed.lifetime, std::try_to_lock);
+        if (lock && !pcm_feed.changing && client && client == *pcm_feed.client)
+            pcm_ticket = {client, pcm_feed.generation};
+    }
+    return reinterpret_cast<size_t (*)(void*, uint8_t*, size_t)>(pcm_original[PcmClientRead])(client, out, bytes);
+}
+
+uint32_t try_pixel_pcm(ReadPcm source, uint8_t* out, uint32_t bytes) {
+    if (source != pcm_feed.source || !out || bytes < kPcmFrameBytes || !pcm_ticket.client) return 0;
+    std::unique_lock owner(pcm_feed.lifetime, std::try_to_lock);
+    if (!owner || pcm_feed.changing || pcm_ticket.generation != pcm_feed.generation ||
+        pcm_ticket.client != *pcm_feed.client || __atomic_load_n(pcm_feed.source_state, __ATOMIC_RELAXED) != 1) return 0;
+    auto* client = static_cast<uint8_t*>(pcm_ticket.client);
+    auto& mutex = *reinterpret_cast<pthread_mutex_t*>(client + kPcmMutex);
+    if (pthread_mutex_trylock(&mutex) != 0) return 0;
+    // The verified libc++ mutex contains the bionic mutex at offset zero.
+    struct Unlock { pthread_mutex_t* mutex; ~Unlock() { pthread_mutex_unlock(mutex); } } native_lock{&mutex};
+    auto* queue = field<void*>(client, kPcmQueue);
+    auto* stream = field<void*>(client, 0x3c70);
+    if (!field<void*>(client, kPcmProvider) || field<uint8_t>(client, kPcmSessionStarted) != 1 ||
+        !stream || !queue) return 0;
+    const auto* descriptor = field<void*>(queue, 0);
+    const auto* buffer = field<const uint8_t*>(queue, 0x8);
+    auto* read_cursor = field<uint64_t*>(queue, 0x10);
+    const auto* write_cursor = field<const uint64_t*>(queue, 0x18);
+    if (!descriptor || !buffer || !read_cursor || !write_cursor || field<uint32_t>(descriptor, 0x20) != 1)
+        return 0;
+    const auto grantors = field<uintptr_t>(descriptor, 0);
+    const auto grantors_end = field<uintptr_t>(descriptor, 8);
+    if (!grantors || grantors_end < grantors || grantors_end - grantors < 3 * 24) return 0;
+    // The third grantor's extent is the byte capacity. Follow the shipped
+    // consumer's acquire of the writer index and release of the reader index.
+    const auto capacity = field<size_t>(reinterpret_cast<const void*>(grantors), 0x40);
+    const auto written = __atomic_load_n(write_cursor, __ATOMIC_ACQUIRE);
+    const auto consumed = __atomic_load_n(read_cursor, __ATOMIC_RELAXED);
+    if (!capacity || written < consumed || written - consumed > capacity) return 0;
+    size_t staged = field<size_t>(client, kPcmStagingSize);
+    if (staged > kPcmStagingCapacity) return 0;
+    const auto count = drain_pixel_pcm(out, bytes, kPcmFrameBytes, client + kPcmStaging,
+        staged, written - consumed, [&](uint8_t* output, size_t size) {
+            copy_pixel_pcm_ring(output, buffer, capacity, consumed, size);
+            __atomic_store_n(read_cursor, consumed + size, __ATOMIC_RELEASE);
+            return true;
+        });
+    if (!count) return 0;
+    std::memcpy(client + kPcmStagingSize, &staged, sizeof(staged));
+    pcm_feed.account(stream, count);
+    return static_cast<uint32_t>(count);
+}
+
+bool prepare_pcm_recovery(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
+    const Hook hooks[] = {
+        {"_ZL30btif_a2dp_source_read_callbackPhj", reinterpret_cast<void*>(observe_pcm_source), &pcm_original[PcmSource]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface13ReadAudioDataEPhm",
+            reinterpret_cast<void*>(observe_pcm_client), &pcm_original[PcmClientRead]},
+        {"_ZN9bluetooth5audio4aidl4a2dp4initEPNS_6common17MessageLoopThreadEPKNS0_4a2dp15StreamCallbacksEbbRKNSt3__16vectorI24btav_a2dp_codec_config_tNSA_9allocatorISC_EEEE",
+            reinterpret_cast<void*>(change_pcm_feed<PcmInit, bool, void*, const void*, bool, bool, const void*>), &pcm_original[PcmInit]},
+        {"_ZN9bluetooth5audio4aidl4a2dp7cleanupEv", reinterpret_cast<void*>(change_pcm_feed<PcmCleanup, void>), &pcm_original[PcmCleanup]},
+        {"_ZN9bluetooth5audio4aidl4a2dp11setup_codecERKNS0_4a2dp24ahal_codec_configurationE",
+            reinterpret_cast<void*>(change_pcm_feed<PcmSetup, bool, const void*>), &pcm_original[PcmSetup]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface12StartSessionEv",
+            reinterpret_cast<void*>(change_pcm_feed<PcmStart, int, void*>), &pcm_original[PcmStart]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface10EndSessionEv",
+            reinterpret_cast<void*>(change_pcm_feed<PcmEnd, int, void*>), &pcm_original[PcmEnd]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface28RenewAudioProviderAndSessionEv",
+            reinterpret_cast<void*>(change_pcm_feed<PcmRenew, void, void*>), &pcm_original[PcmRenew]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface15StreamSuspendedERKNS0_4a2dp6StatusE",
+            reinterpret_cast<void*>(change_pcm_feed<PcmSuspend, void, void*, const void*>), &pcm_original[PcmSuspend]},
+        {"_ZN9bluetooth5audio4aidl4a2dp29BluetoothAudioClientInterface14FlushAudioDataEv",
+            reinterpret_cast<void*>(change_pcm_feed<PcmFlush, void, void*>), &pcm_original[PcmFlush]},
+    };
+    static_assert(sizeof(hooks)/sizeof(hooks[0]) == PcmHookCount);
+    ResolvedHook resolved[PcmHookCount]{};
+    for (size_t i = 0; i < PcmHookCount; ++i) {
+        auto* fn = image.function(hooks[i].name);
+        if (!fn) {
+            __android_log_print(ANDROID_LOG_INFO, "LibrePodsELD", "Pixel17: PCM recovery context rejected: %s", hooks[i].name);
+            return false;
+        }
+        resolved[i] = {fn, hooks[i].replacement, hooks[i].original};
+    }
+    pcm_feed.source = reinterpret_cast<ReadPcm>(resolved[PcmSource].target);
+    pcm_feed.source_state = static_cast<const uint8_t*>(image.writable(kPcmSourceState, 1));
+    pcm_feed.client = static_cast<void* const*>(image.writable(kPcmActiveClient, sizeof(void*)));
+    const auto* checked_available = image.function(
+        "_ZNK7android16MessageQueueBaseINS_17BackendTypesStore24AidlMQDescriptorShimTypeEaLNS_8hardware8MQFlavorE1EE20availableToReadBytesEv");
+    const auto* checked_read = image.function(
+        "_ZN7android16MessageQueueBaseINS_17BackendTypesStore24AidlMQDescriptorShimTypeEaLNS_8hardware8MQFlavorE1EE4readEPam");
+    // The shipped A2DP method shares its presentation-counter helper with HearingAidTransport.
+    // This local helper name occurs twice. Use the call target at ReadAudioData + 0x17c.
+    pcm_feed.account = reinterpret_cast<decltype(pcm_feed.account)>(image.function(ImageSymbol{0x893ee0, 0x28}));
+    if (!pcm_feed.source_state || !pcm_feed.client || !checked_available || !checked_read || !pcm_feed.account) {
+        __android_log_print(ANDROID_LOG_INFO, "LibrePodsELD",
+            "Pixel17: PCM recovery image data state=%d client=%d available=%d read=%d counter=%d",
+            pcm_feed.source_state != nullptr, pcm_feed.client != nullptr, checked_available != nullptr,
+            checked_read != nullptr, pcm_feed.account != nullptr);
+        return false;
+    }
+    const bool installed = hook_transaction(resolved, PcmHookCount, install, remove);
+    if (!installed) log("PCM recovery hook transaction failed");
+    return installed;
+}
 #if LIBREPODS_SHORT_MOTION_TRIAL
 using SetDiRecord = uint16_t (*)(const tSDP_DI_RECORD*, uint32_t*);
 using AddSdpAttribute = bool (*)(uint32_t, uint16_t, uint8_t, uint32_t, uint8_t*);
@@ -892,10 +1056,19 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
            config.frame_samples!=480 || config.pcm_sample_bytes!=kPixel17PcmBits/8) { log("owned PCM/ELD contract rejected"); return false; }
         EncoderHost encoder{api,packet_allocate,packet_release,encoder_failed,actual_peer,pixel17_codec_info,peer_mtu,
             kPixel17CatchUpExperiment,boottime_us,pixel17_game_clock_opportunity,kPixel17PcmBits/8};
-        // Leave try_read_pcm unbound until the actual image's nonblocking FMQ,
-        // locking and session-lifetime contracts are verified. The native source
-        // callback may wait for PCM; it is not a safe fallback for this capability.
-        // See android/PCM-RECOVERY-HANDOFF.md before enabling isolated-stall recovery.
+        char pcm_recovery[PROP_VALUE_MAX]{};
+        if (__system_property_get("log.tag.LibrePodsPcmRecovery", pcm_recovery) == 2 &&
+            !std::strcmp(pcm_recovery, "on") && verified_mustang_image(image)) {
+            if (prepare_pcm_recovery(image, install, remove)) {
+                encoder.try_read_pcm = try_pixel_pcm;
+                log("nonblocking PCM recovery bound");
+            } else {
+                log("nonblocking PCM recovery binding rejected");
+                if (std::any_of(std::begin(pcm_original), std::end(pcm_original), [](const auto* original) {
+                    return original != nullptr;
+                })) return false;
+            }
+        }
         encoder.compact_silence_primer = true;
         encoder.wait_until_us = wait_until_boottime_us;
 #if LIBREPODS_PACKET_PAIR_TRIAL

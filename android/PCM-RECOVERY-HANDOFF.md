@@ -2,11 +2,10 @@
 
 ## Status
 
-This draft implements and tests an optional nonblocking recovery path in the
-portable AAC-ELD encoder. **The Pixel adapter does not bind that capability. Its
-production recovery behavior is unchanged.** Completing the phone-side binding
-and validating sustained playback are required before calling this a Pixel
-Game Mode fix.
+The portable AAC-ELD encoder supports optional nonblocking recovery. The Pixel
+adapter can bind it for a controlled comparison on the image below when
+`log.tag.LibrePodsPcmRecovery=on` at Bluetooth process startup. Sustained device
+validation is required before enabling it by default.
 
 The separate microphone terminology correction is complete: `DECODED_PCM_RATE`
 names the current 64 kHz decoded output cadence. The numeric rates, ASC,
@@ -67,7 +66,30 @@ its existing multi-shortage behavior. In particular, this draft does not claim
 that legacy catch-up reads are nonblocking. The header contract and a comment
 beside the Pixel `EncoderHost` construction make the missing binding explicit.
 
-## Next implementation task for the chat with the Pixel
+## Exact Pixel image and adapter boundary
+
+The examined image came from the affected Pixel 10 Pro XL
+(`google/mustang/mustang:17/CP4A.261105.040.A1/16581829:user/release-keys`).
+Bluetooth image build ID `5394dab3fd307db356e0df848ff535d6`, SHA-256
+`5d96a1d6d913265d5b918339aca2f213e0debe27ff526dab7990ed18487be754`.
+
+- `0x751964` dispatches through `0x88ac84` to the AIDL reader at
+  `0x88d05c`. It selects the client in the slot at `0xf50d88` and
+  tail-calls its polling reader at `0x8cc6cc`. The latter locks the
+  client at +0x08, retries its exact reader, and sleeps in between.
+- Its exact reader at `0x8cc314` combines the byte queue at +0x58 with
+  older PCM staged at +0x60 (byte count at +0x3c60). Start, end and flush
+  share the client mutex. The adapter tries that mutex once. It mirrors
+  the verified queue consumer's acquire of the writer index, wrap-aware
+  copy, and release of the reader index. Invalid cursor ranges return
+  directly, avoiding the native queue's error callback. Staged bytes
+  take priority and output contains complete interleaved stereo frames.
+- The source and client callbacks identify the feed actually used by the
+  ordinary read. Route creation, replacement, cleanup and native session
+  changes invalidate that ticket. The adapter checks both the exact image
+  hash and loaded function bytes before installing the opt-in hooks.
+
+## Integration checklist
 
 Use the exact `/apex/com.android.bt/lib64/libbluetooth_jni.so` from the affected
 build. Record its build ID/hash and the Android build fingerprint. The supplied
@@ -156,3 +178,24 @@ exhausted the receiver's reserve.
 This draft keeps receiver targets, report-derived clock policy, controller flush
 timeouts, RTP numbering and packet pairing unchanged. Those were separate
 unproven hypotheses in the review and need isolated measurements before changes.
+
+## Pixel validation on December 7
+
+The Bluetooth process confirmed that the optional binding loaded. Both
+five-minute runs used AAC-ELD stereo at 48 kHz and PCM32, with Game Mode
+active at a fixed 15 ms receiver target and automatic buffer adjustment off.
+The listener reported clean playback in both runs. The encoder sent 30,047
+packets with recovery disabled and 30,037 with it enabled. Neither interval
+had a new encoder underflow or host discard. The enabled run therefore
+did not exercise a live recovery read. The Bluetooth snoop retained less
+than a second of usable packet pairs per run. The counters cover the whole
+interval, but they do not establish end-to-end audio latency.
+
+After a separate five-second pause, Game Mode returned to active at 15 ms
+in the same Bluetooth process. The transition added four zero reads and
+two host discards, with no catch-up access units recorded.
+
+All 24 native tests passed with ASan and UBSan, and the standalone Android
+test runs passed 2,023 app tests and 405 core tests. The signed release
+built successfully. The full Android gate still reports Detekt findings
+and missing translations in unchanged code.
