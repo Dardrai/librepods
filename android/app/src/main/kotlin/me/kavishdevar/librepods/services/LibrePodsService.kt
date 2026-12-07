@@ -846,8 +846,11 @@ class LibrePodsService: Service() {
         }
         audioJobs[address] = serviceScope.launch {
             if (game != null) launch {
-                device.settings.map { it.nativeGameModeEnabled to it.nativeGameReceiverTargetMs }.distinctUntilChanged()
-                    .collect { (enabled, targetMs) -> game.setDesiredOn(enabled, targetMs) }
+                device.settings.map {
+                    Triple(it.nativeGameModeEnabled, it.nativeGameReceiverTargetMs, it.nativeGameAdaptiveBuffer)
+                }.distinctUntilChanged().collect { (enabled, targetMs, adaptive) ->
+                    game.setDesiredOn(enabled, targetMs, adaptive)
+                }
             }
             launch(Dispatchers.IO) {
                 for (suspended in suspensions) device.setSensorsSuspended(suspended)

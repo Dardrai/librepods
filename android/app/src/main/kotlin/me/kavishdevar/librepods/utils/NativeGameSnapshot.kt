@@ -63,6 +63,8 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val clockDriftMs get() = values[73].toInt()
     val keepFlushBaseline get() = values.getOrNull(86)?.let { it == 1L }
     val shortMotionPublished get() = values.getOrNull(87) == 1L
+    val senderGapEndUs get() = if (values.getOrNull(90) == 1L) values[88] else null
+    val senderGapUs get() = values.getOrElse(89) { 0L }
     val packetBaselineKnown get() = values.size >= 86 && values[79] == 1L
     val packetBaseline get() = if (values.size >= 86) values[80].toInt() else 0
     val packetCurrent get() = if (values.size >= 86) values[81].toInt() else 0
@@ -122,11 +124,15 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
                 1L -> 79
                 2L -> 86
                 3L -> 88
+                4L -> 90
+                5L -> 91
                 else -> return null
             }
             if (input.size != size || input[61] != 1L) return null
             if (size >= 86 && !validPacketPolicy(input)) return null
-            if (size == 88 && (input[86] !in 0L..1L || input[87] !in 0L..1L)) return null
+            if (size >= 88 && (input[86] !in 0L..1L || input[87] !in 0L..1L)) return null
+            if (size >= 90 && ((input[88] == 0L) != (input[89] == 0L) || input[89] in 1L..14_999L)) return null
+            if (size == 91 && (input[90] !in 0L..1L || (input[90] == 0L && input[88] != 0L))) return null
             if (input.indices.any { it != 47 && it != 76 && input[it] < 0 }) return null
             if (listOf(1, 2, 9, 11, 13, 14, 56, 57).any { input[it] !in 0L..1L } ||
                 input[3] !in 0L..11L || input[4] !in 1L..3L || input[7] !in 0L..7L ||

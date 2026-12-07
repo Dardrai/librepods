@@ -581,7 +581,7 @@ class AACPManager(private val device: AppleDevice,
                     hostClockEpoch = null
                     settingsStartup = null
                     device.updateState { it.copy(capabilities = emptySet(), hearingModes = hearingStateAfterRefresh(hearingRefresh), controlSession = requestEpoch + 1, accommodationsRequest = accommodationsStateAfterRefresh(hearingRefresh), budRoleRaw = emptyList(), caseInfo = null,
-                        hearingAidData = byteArrayOf(), transparencyData = byteArrayOf(),
+                        liveFirmwareMetadata = null, hearingAidData = byteArrayOf(), transparencyData = byteArrayOf(),
                         hearingAidReadStatus = SettingsReadStatus.WAITING, transparencyReadStatus = SettingsReadStatus.WAITING,
                         loudSoundReductionReadStatus = SettingsReadStatus.WAITING) }
                     motionSourceTiming = sourceTiming
@@ -947,11 +947,7 @@ class AACPManager(private val device: AppleDevice,
                 var clockEpoch: Long? = null
 
                 publishForTransport(this, sourceSocket, ::captureAudioSocket) {
-                    device.updateState {
-                        it.copy(
-                            aacpPackets = it.aacpPackets + informationPacket
-                        )
-                    }
+                    device.updateState { it.copy(liveFirmwareMetadata = informationPacket.metadata) }
                     device.updateMetadata { informationPacket.metadata }
                     if (informationPacket.metadata.model == AirPodsModel.AIRPODS_PRO_3) beginFirmwareSession()
                     val model = informationPacket.metadata.model
@@ -1486,7 +1482,8 @@ class AACPManager(private val device: AppleDevice,
                     quietListeningModeReport = null,
                     controlStates = if (preserveControlState)
                         it.cachedControlStates(device.settings.value, device.metadata.value.modelNumber) else emptyMap(),
-                    requestedControls = emptyMap(), liveControlReports = emptySet(), requestedCustomEq = null, aacpPackets = emptyList(),
+                    requestedControls = emptyMap(), liveControlReports = emptySet(), requestedCustomEq = null,
+                    aacpPackets = emptyList(), liveFirmwareMetadata = null,
                     hearingModes = hearingStateAfterRefresh(hearingRefresh), controlSession = 0, accommodationsRequest = accommodationsStateAfterRefresh(hearingRefresh), hearingAidData = byteArrayOf(), transparencyData = byteArrayOf(),
                     hearingAidReadStatus = SettingsReadStatus.WAITING, transparencyReadStatus = SettingsReadStatus.WAITING,
                     loudSoundReductionReadStatus = SettingsReadStatus.WAITING,

@@ -65,6 +65,10 @@ fun AudioSettings(
     spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
     gameModeTargetMs: Int? = null,
     onGameModeTargetChanged: (Int) -> Unit = {},
+    gameModeAdaptiveBuffer: Boolean? = null,
+    gameModeActiveTargetMs: Int? = null,
+    gameModeTargetFeedback: String = "",
+    onGameModeAdaptiveBufferChanged: (Boolean) -> Unit = {},
 ) {
     val anySettingShown = adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability ||
         gameModeVisible || spatialAudioContent != null
@@ -80,11 +84,23 @@ fun AudioSettings(
                     onCheckedChange = onGameModeChanged,
                 )
                 if (gameModeTargetMs != null) {
+                    if (gameModeAdaptiveBuffer != null) {
+                        styledToggle(
+                            label = stringResource(R.string.native_game_mode_adaptive_buffer),
+                            description = if (gameModeAdaptiveBuffer && gameModeActiveTargetMs != null) {
+                                stringResource(R.string.native_game_mode_adaptive_buffer_active, gameModeActiveTargetMs,
+                                    gameModeTargetFeedback)
+                            } else stringResource(R.string.native_game_mode_adaptive_buffer_description),
+                            checked = gameModeAdaptiveBuffer,
+                            onCheckedChange = onGameModeAdaptiveBufferChanged,
+                        )
+                    }
                     item { index, count ->
                         val range = NativeGameModePolicy.TARGET_RANGE_MS
                         var preview by remember(gameModeTargetMs) { mutableFloatStateOf(gameModeTargetMs.toFloat()) }
                         StyledSlider(
-                            label = stringResource(R.string.native_game_mode_target, preview.roundToInt()),
+                            label = stringResource(if (gameModeAdaptiveBuffer == true) R.string.native_game_mode_minimum_target
+                                else R.string.native_game_mode_target, preview.roundToInt()),
                             value = preview,
                             valueRange = range.first.toFloat()..range.last.toFloat(),
                             steps = range.last - range.first - 1,

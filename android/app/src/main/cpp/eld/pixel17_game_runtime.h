@@ -12,7 +12,7 @@ enum class Pixel17GamePhase : uint32_t {
     Restoring, VerifyingRestore, Complete, Failed, Quarantined, Holding
 };
 struct Pixel17GameStatus {
-    uint32_t version = 3;
+    uint32_t version = 5;
     Pixel17GamePhase phase = Pixel17GamePhase::Unsupported;
     Pixel17GameOperation operation = Pixel17GameOperation::Read;
     uint64_t serial = 0, lease_owner = 0;

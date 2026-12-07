@@ -482,6 +482,14 @@ fun AppleSettingsScreen(
                     spatialAudioContent = spatialAudioContent.takeUnless { dongle },
                     gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(settings.nativeGameReceiverTargetMs),
                     onGameModeTargetChanged = { targetMs -> updateSettings { it.copy(nativeGameReceiverTargetMs = targetMs) } },
+                    gameModeAdaptiveBuffer = settings.nativeGameAdaptiveBuffer.takeIf { gameMode.adaptiveBufferAvailable },
+                    gameModeActiveTargetMs = gameMode.requestedReceiverTargetMs.takeIf { gameMode.active && it > 0 },
+                    gameModeTargetFeedback = stringResource(when {
+                        gameMode.receiverTargetFeedbackPending -> R.string.native_game_mode_target_waiting_feedback
+                        gameMode.issue == NativeGameModeController.Issue.RETARGET_UNCONFIRMED -> R.string.native_game_mode_retarget_unconfirmed
+                        else -> R.string.native_game_mode_target_received_feedback
+                    }),
+                    onGameModeAdaptiveBufferChanged = { enabled -> updateSettings { it.copy(nativeGameAdaptiveBuffer = enabled) } },
                 )
             }
 
@@ -665,6 +673,7 @@ internal fun nativeGameModeDescription(state: NativeGameModeController.State, en
     else -> when (state.issue) {
         NativeGameModeController.Issue.WAITING_FOR_AUDIO -> R.string.native_game_mode_waiting
         NativeGameModeController.Issue.WAITING_FOR_TIMING -> R.string.native_game_mode_waiting_timing
+        NativeGameModeController.Issue.RETARGET_UNCONFIRMED -> R.string.native_game_mode_retarget_unconfirmed
         NativeGameModeController.Issue.REQUEST_FAILED,
         NativeGameModeController.Issue.REPORT_UNCONFIRMED,
         NativeGameModeController.Issue.CLOCK_UNCONFIRMED -> R.string.native_game_mode_description

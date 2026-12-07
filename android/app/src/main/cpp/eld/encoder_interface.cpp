@@ -20,6 +20,7 @@ namespace eld {
 namespace {
 constexpr size_t kHeadroom = 32; // Stock AAC reserves 23; RTP/L2CAP prepend into this space.
 constexpr uint64_t kPeriodUs = 10000;
+constexpr uint64_t kPcmRecoveryWindowUs = 6 * kPeriodUs;
 constexpr uint64_t kClockSafeguardUs = 10000000;
 constexpr unsigned kPrimerFrames = 10;
 constexpr unsigned kCatchUpFrames = 4;
@@ -41,6 +42,7 @@ struct State {
     AccessUnit staged{};
     uint64_t staged_at_us = 0;
     uint64_t due_us = 0;
+    uint64_t pcm_stall_due_us = 0;
     uint64_t last_send_us = 0;
     uint64_t clock_serial = 0;
     EncoderClockStatus clock{};
@@ -255,7 +257,7 @@ void retire_locked(bool failed) {
     state.enqueue = nullptr;
     state.filled = state.queued = 0;
     state.staged.size = 0;
-    state.due_us = 0;
+    state.due_us = state.pcm_stall_due_us = 0;
 }
 bool compact_primer() {
     return state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate;
@@ -264,7 +266,7 @@ void restart_clock_locked(bool new_transport = false) {
     stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::FeedingReset);
     state.filled = state.queued = 0;
     state.staged.size = 0;
-    state.due_us = 0;
+    state.due_us = state.pcm_stall_due_us = 0;
     state.last_send_us = 0;
     state.status.continuity = {};
 #if LIBREPODS_RTP_TRIAL
@@ -401,6 +403,11 @@ void send_frames(uint64_t now_us) {
         const bool pair = catch_up && !priming && !clock_pending() && state.host.pair_frames &&
             state.mtu >= 13 + 2 * (kAuHeaderSize + state.config.max_au_bytes) &&
             state.host.pair_frames(state.status.generation);
+        bool recover_pcm_stall = catch_up && !pair;
+#if LIBREPODS_RTP_TRIAL
+        // Keep the RTP experiment independent of PCM catch-up.
+        recover_pcm_stall = recover_pcm_stall && !trial.enabled && !trial.arm;
+#endif
         if (catch_up) {
             if (!state.due_us) state.due_us = now_us;
         } else if (state.due_us && now_us >= state.due_us && now_us - state.due_us < 2 * kPeriodUs) {
@@ -413,6 +420,7 @@ void send_frames(uint64_t now_us) {
         for (unsigned attempt = 0; attempt < budget; ++attempt) {
             if (attempt && state.due_us > now_us) break;
             if (queued >= 12) {
+                state.pcm_stall_due_us = 0;
 #if LIBREPODS_RTP_TRIAL
                 queue_blocked_rtp();
 #endif
@@ -453,10 +461,14 @@ void send_frames(uint64_t now_us) {
                     if (!count) ++state.status.pcm_zero_reads;
                     else if (count < remaining) ++state.status.pcm_short_reads;
                     state.filled += count;
+                    auto& continuity = state.status.continuity;
                     if (state.filled < kFrameSamples * kChannels * state.config.pcm_sample_bytes) {
                         opportunity_blocked = true;
                         ++state.status.underflows;
-                        auto& continuity = state.status.continuity;
+                        if (!attempt && !continuity.underflow_run && recover_pcm_stall && continuity.last_media_us &&
+                            !clock_pending() && !state.staged.size && now_us >= state.due_us &&
+                            now_us - state.due_us <= kPeriodUs)
+                            state.pcm_stall_due_us = state.due_us;
                         continuity.last_underflow_us = real_us();
                         continuity.last_underflow_read_us = read_started_us && continuity.last_underflow_us >= read_started_us
                             ? continuity.last_underflow_us - read_started_us : 0;
@@ -472,7 +484,13 @@ void send_frames(uint64_t now_us) {
                         drain_staged();
                         stop_after_packet = true;
                     } else {
-                        state.status.continuity.underflow_run = 0;
+                        // Keep retry timing while PCM is empty, then spend any recoverable debt with real audio.
+                        const auto missed_due = state.pcm_stall_due_us;
+                        state.pcm_stall_due_us = 0;
+                        if (missed_due && now_us >= missed_due && !clock_pending() && recover_pcm_stall &&
+                            continuity.underflow_run > 1 && now_us - missed_due <= kPcmRecoveryWindowUs)
+                            state.due_us = missed_due;
+                        continuity.underflow_run = 0;
                     }
                 }
             } else if (priming) {
@@ -643,6 +661,7 @@ void queue_length(size_t count) {
     std::lock_guard<std::mutex> lock(mutex);
     state.queued = count;
     if (count >= 12) {
+        state.pcm_stall_due_us = 0;
 #if LIBREPODS_RTP_TRIAL
         queue_blocked_rtp();
 #endif

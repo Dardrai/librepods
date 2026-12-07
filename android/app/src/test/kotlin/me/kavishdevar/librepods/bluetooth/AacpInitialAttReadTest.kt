@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
@@ -139,7 +140,7 @@ class AacpInitialAttReadTest {
         }
     }
 
-    @Test fun missingPeerReadinessTimesOutAndLateReplyAutomaticallyLoadsOnceAfterBusyAudioEnds() = runBlocking<Unit> {
+    @Test fun missingPeerReadinessTimesOutAndLateReplyAutomaticallyLoadsOnceAfterBusyAudioEnds() = runTest {
         for (response in listOf(readyResponse(), byteArrayOf(4, 0, 4, 0, 2, 0, 1, 0x11, 1))) fixture { device, script, socket ->
             val scope = CoroutineScope(coroutineContext + Job())
             val worker = async { startup(device.aacp, socket, scope, peerReady = false) }
@@ -164,7 +165,7 @@ class AacpInitialAttReadTest {
         }
     }
 
-    @Test fun cancelledReadinessWaitNeverStartsAnAutomaticReadAfterALateReply() = runBlocking<Unit> {
+    @Test fun cancelledReadinessWaitNeverStartsAnAutomaticReadAfterALateReply() = runTest {
         fixture { device, script, socket ->
             val scope = CoroutineScope(coroutineContext + Job())
             val worker = async { startup(device.aacp, socket, scope, peerReady = false) }

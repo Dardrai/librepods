@@ -17,12 +17,12 @@
 #include "pixel17_rtp_trial.h"
 #include "pixel17_rtp_packet.h"
 #include "rtp_overwait_ledger.h"
-#include <mutex>
 #endif
 #include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <new>
+#include <mutex>
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 #include "owned_fdk_encoder.h"
 #include <android/log.h>
@@ -433,6 +433,39 @@ uint64_t boottime_ns() noexcept {
     return uint64_t(now.tv_sec)*1000000000+uint64_t(now.tv_nsec);
 }
 uint64_t boottime_us() { return boottime_ns()/1000; }
+std::atomic<bool> media_timing_installed{false};
+std::mutex media_timing_mutex;
+Pixel17MediaTiming media_timing;
+void* original_send_acl = nullptr;
+// Pinned HciHalImpl::sendAclData takes a nontrivial, caller-owned vector by address on AArch64.
+void send_acl_observing_timing(void* hal, void* vector) {
+    const auto forward = reinterpret_cast<decltype(&send_acl_observing_timing)>(original_send_acl);
+    if (!forward) return;
+    if (vector && media_timing_installed.load(std::memory_order_acquire)) {
+        uintptr_t bounds[2];
+        std::memcpy(bounds, vector, sizeof(bounds));
+        const auto packet = bounds[0] && bounds[1] >= bounds[0]
+            ? Pixel17MediaPacket::parse(reinterpret_cast<const uint8_t*>(bounds[0]), bounds[1]-bounds[0])
+            : Pixel17MediaPacket{};
+        if (packet.cid) {
+            const auto route = pixel17_game_host_snapshot();
+            std::lock_guard<std::mutex> lock(media_timing_mutex);
+            media_timing.observe(route, packet, boottime_us());
+        }
+    }
+    forward(hal, vector);
+}
+bool prepare_media_timing(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
+    ImageSymbol symbol;
+    if (!image.symbols.resolve("_ZN9bluetooth3hal10HciHalImpl11sendAclDataENSt3__16vectorIhNS2_9allocatorIhEEEE",
+            true, &symbol) || symbol.address != 0xd4e604 || symbol.size != 0xc4) return false;
+    auto* entry = image.function(symbol);
+    if (!entry) return false;
+    const ResolvedHook hook{entry, reinterpret_cast<void*>(&send_acl_observing_timing), &original_send_acl};
+    if (!hook_transaction(&hook, 1, install, remove)) return false;
+    media_timing_installed.store(true, std::memory_order_release);
+    return true;
+}
 void wait_until_boottime_us(uint64_t deadline_us) {
     const timespec deadline{static_cast<time_t>(deadline_us / 1000000),
                             static_cast<long>(deadline_us % 1000000) * 1000};
@@ -750,6 +783,24 @@ bool pixel17_short_motion_published() {
     return false;
 #endif
 }
+bool pixel17_media_timing_available() {
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
+    return media_timing_installed.load(std::memory_order_acquire);
+#else
+    return false;
+#endif
+}
+Pixel17MediaGap pixel17_media_gap(const Pixel17GameHostState& route) {
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
+    if (pixel17_media_timing_available()) {
+        std::lock_guard<std::mutex> lock(media_timing_mutex);
+        return media_timing.peak(route, boottime_us());
+    }
+#else
+    (void)route;
+#endif
+    return {};
+}
 
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
 bool pixel17_rtp_ready() noexcept {
@@ -877,6 +928,9 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         catch(...) { pixel17_game_runtime_disable(); pixel17_game_host_disable(); }
         log(game ? "optional native Game observation/HCI boundary prepared" :
             "optional native Game boundary unavailable; ELD unchanged");
+        if (game && verified_profile)
+            log(prepare_media_timing(image, install, remove) ? "Game Mode ACL send timing prepared" :
+                "Game Mode ACL send timing unavailable");
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
         log(game && prepare_rtp(image, install, remove) ? "RTP sequence trial boundary prepared" :
             "RTP sequence trial boundary unavailable");

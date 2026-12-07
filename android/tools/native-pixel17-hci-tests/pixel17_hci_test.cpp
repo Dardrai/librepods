@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pixel17_hci.h"
+#include "pixel17_media_timing.h"
 #include <array>
 #include <cassert>
 #include <cstdlib>
@@ -259,5 +260,35 @@ void hci_tests() {
 }
 }
 #ifndef ELD_HCI_TEST_HELPERS_ONLY
-int main() { dispatcher_tests(); decoder_tests(); hci_tests(); }
+static void media_timing_tests() {
+    std::array<uint8_t,28> packet{};
+    packet[0] = 11; packet[1] = 0x20; packet[2] = 24; packet[4] = 20;
+    packet[6] = 0x07; packet[7] = 0x18; packet[8] = 0x80; packet[9] = 0x60; packet[20] = 0xb5; packet[22] = 0x10;
+    const auto parsed = Pixel17MediaPacket::parse(packet.data(), packet.size());
+    assert(parsed.acl == 11 && parsed.cid == 6151);
+    assert(!Pixel17MediaPacket::parse(packet.data(), packet.size()-1).cid);
+    packet[1] = 0x10;
+    assert(!Pixel17MediaPacket::parse(packet.data(), packet.size()).cid);
+    packet[1] = 0x20; packet[20] = 0x40;
+    assert(!Pixel17MediaPacket::parse(packet.data(), packet.size()).cid);
+
+    Pixel17GameHostState route;
+    route.streaming = route.encoder_ready = route.route_valid = true;
+    route.native_sco = false;
+    route.acl_handle = 11; route.media_cid = 70; route.started_ns = 1000000000;
+    Pixel17MediaTiming timing;
+    timing.observe(route,parsed,2000000);
+    timing.observe(route,{12,6151},2020000);
+    timing.observe(route,{11,6152},2030000);
+    timing.observe(route,parsed,2040000);
+    timing.observe(route,parsed,2056000);
+    assert(timing.peak(route,2060000).duration_us == 40000);
+    assert(timing.peak(route,2060000).duration_us == 40000);
+    assert(!timing.peak(route,3050000).duration_us);
+    route.started_ns = 2060000000;
+    assert(!timing.peak(route,2070000).duration_us);
+    timing.observe(route,parsed,2070000);
+    assert(!timing.peak(route,2080000).duration_us);
+}
+int main() { dispatcher_tests(); decoder_tests(); hci_tests(); media_timing_tests(); }
 #endif

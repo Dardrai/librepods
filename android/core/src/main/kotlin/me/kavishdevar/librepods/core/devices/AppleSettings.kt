@@ -17,6 +17,7 @@ data class AppleSettings(
     val hostAutoPause: Boolean = true,
     val nativeGameModeEnabled: Boolean = false,
     val nativeGameReceiverTargetMs: Int? = null,
+    val nativeGameAdaptiveBuffer: Boolean = false,
     val experimentalHearingCapability: Boolean = false,
     val experimentalMacSourceAnnouncement: Boolean = false,
     val callTakeoverEnabled: Boolean = false,

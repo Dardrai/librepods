@@ -16,7 +16,6 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareEndpointRecord
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateHistory
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdatePhase
-import me.kavishdevar.librepods.core.bluetooth.aacp.packet.InformationPacket
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
@@ -92,7 +91,7 @@ class FirmwareUpdateNotificationsTest {
         runCurrent()
         assertEquals(0, checks)
         shadowOf(manager).setNotificationsEnabled(false)
-        state.value = AppleState(aacpPackets = listOf(InformationPacket(metadata, byteArrayOf())))
+        state.value = AppleState(liveFirmwareMetadata = metadata)
         runCurrent()
         assertEquals(0, checks)
         shadowOf(manager).setNotificationsEnabled(true)

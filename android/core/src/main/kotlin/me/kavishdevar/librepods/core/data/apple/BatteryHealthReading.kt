@@ -10,4 +10,7 @@ data class BatteryHealthReading(
     val totalChargingSeconds: Long?,
     val wirelessChargingSeconds: Long?,
     val temperature: BatteryHealthTemperature? = null,
+    val wirelessChargingFraction: Double? = totalChargingSeconds?.takeIf { it > 0 }?.let { total ->
+        wirelessChargingSeconds?.takeIf { it in 0..total }?.toDouble()?.div(total)
+    },
 )

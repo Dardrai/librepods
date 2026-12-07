@@ -83,6 +83,24 @@ class NativeGameSnapshotTest {
         }
     }
 
+    @Test fun bufferTelemetryRequiresBothGapFieldsAndAcceptsOlderSnapshots() {
+        assertNull(NativeGameSnapshot.parse(snapshot())!!.senderGapEndUs)
+        val old = snapshot().copyOf(90).apply { this[0] = 4; this[88] = 500_000L; this[89] = 15_000L }
+        assertNull(NativeGameSnapshot.parse(old)!!.senderGapEndUs)
+        val source = snapshot().copyOf(91).apply { this[0] = 5 }
+        assertNull(NativeGameSnapshot.parse(source)!!.senderGapEndUs)
+        source[90] = 1L
+        assertEquals(0L, NativeGameSnapshot.parse(source)!!.senderGapEndUs)
+        source[88] = 500_000L
+        assertNull(NativeGameSnapshot.parse(source))
+        source[89] = 14_999L
+        assertNull(NativeGameSnapshot.parse(source))
+        source[89] = 15_000L
+        assertEquals(15_000L, NativeGameSnapshot.parse(source)!!.senderGapUs)
+        source[90] = 0L
+        assertNull(NativeGameSnapshot.parse(source))
+    }
+
     @Test fun negativeClockProgressIsPermittedAndInputIsCopied() {
         val source = snapshot().apply { this[47] = -480; this[76] = -480 }
         val parsed = NativeGameSnapshot.parse(source)!!

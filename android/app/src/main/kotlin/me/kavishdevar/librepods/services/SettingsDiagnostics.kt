@@ -45,6 +45,9 @@ internal fun dumpNativeSettings(writer: PrintWriter, index: Int, device: AppleDe
     }
     val modes = state.hearingModes
     dumpGameSettings(writer, index, settings.nativeGameModeEnabled, game)
+    writer.println("settings_game_automatic device_index=$index enabled=${flag(settings.nativeGameAdaptiveBuffer)} " +
+        "available=${flag(game?.adaptiveBufferAvailable)} minimum_ms=${settings.nativeGameReceiverTargetMs ?: "default"} " +
+        "requested_ms=${game?.requestedReceiverTargetMs ?: 0} waiting_for_feedback=${flag(game?.receiverTargetFeedbackPending)}")
     val report = modes.accommodationsReport(state.controlSession)
     writer.println("settings_hearing device_index=$index profile_read=${state.hearingAidReadStatus.name} transparency_read=${state.transparencyReadStatus.name} " +
         "loud_sound_read=${state.loudSoundReductionReadStatus.name} loud_sound_value=${flag(state.loudSoundReductionEnabled.takeIf { state.loudSoundReductionReadStatus == SettingsReadStatus.AVAILABLE })} " +

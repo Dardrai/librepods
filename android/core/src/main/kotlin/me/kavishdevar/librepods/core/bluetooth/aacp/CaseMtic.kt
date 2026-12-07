@@ -100,6 +100,8 @@ internal class CaseMtic private constructor(
                         capacityDeciMah = reading.capacityDeciMah ?: prior?.capacityDeciMah,
                         totalChargingSeconds = reading.totalChargingSeconds ?: prior?.totalChargingSeconds,
                         wirelessChargingSeconds = reading.wirelessChargingSeconds ?: prior?.wirelessChargingSeconds,
+                        wirelessChargingFraction = if (reading.totalChargingSeconds != null || reading.wirelessChargingSeconds != null)
+                            reading.wirelessChargingFraction else prior?.wirelessChargingFraction,
                         temperature = reading.temperature ?: prior?.temperature,
                     )
                 }

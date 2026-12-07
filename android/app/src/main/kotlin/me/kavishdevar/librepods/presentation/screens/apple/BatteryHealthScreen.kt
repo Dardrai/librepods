@@ -202,10 +202,10 @@ private fun BatteryHealthReportContent(report: BatteryHealthReport, showWireless
     if (showWireless) {
         val wireless = report.wirelessChargingSeconds
         val duration = wireless?.let(measures::chargingDuration) ?: notReported
-        val value = if (total != null && total > 0 && wireless != null && wireless in 0L..total) {
+        val value = report.wirelessChargingFraction?.let { share ->
             val percent = NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 1 }
-            stringResource(R.string.battery_health_charging_share, duration, percent.format(wireless.toDouble() / total))
-        } else duration
+            stringResource(R.string.battery_health_charging_share, duration, percent.format(share))
+        } ?: duration
         metrics += stringResource(R.string.battery_health_charging_wireless) to value
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {

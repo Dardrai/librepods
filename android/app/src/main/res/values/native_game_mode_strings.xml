@@ -4,8 +4,15 @@
     <string name="native_game_mode">Game Mode</string>
     <string name="native_game_mode_description">Reduces audio delay during games.</string>
     <string name="native_game_mode_target">Receiver target · %1$d ms</string>
+    <string name="native_game_mode_minimum_target">Minimum receiver target · %1$d ms</string>
+    <string name="native_game_mode_adaptive_buffer">Automatic buffer adjustment</string>
+    <string name="native_game_mode_adaptive_buffer_description">Allows up to 60 ms when the phone falls behind sending audio.</string>
+    <string name="native_game_mode_adaptive_buffer_active">Requested receiver target · %1$d ms\n%2$s</string>
+    <string name="native_game_mode_target_waiting_feedback">Waiting for AirPods timing feedback</string>
+    <string name="native_game_mode_target_received_feedback">AirPods timing feedback received</string>
     <string name="native_game_mode_waiting">Waiting for audio</string>
     <string name="native_game_mode_waiting_timing">Waiting for audio timing</string>
+    <string name="native_game_mode_retarget_unconfirmed">No AirPods timing feedback for the new target</string>
     <string name="native_game_mode_starting">Turning on…</string>
     <string name="native_game_mode_stopping">Turning off…</string>
     <string name="native_game_mode_unavailable">Game Mode is unavailable.</string>

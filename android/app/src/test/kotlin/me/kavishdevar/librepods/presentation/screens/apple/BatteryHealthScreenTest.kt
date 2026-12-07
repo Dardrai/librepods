@@ -64,6 +64,7 @@ class BatteryHealthScreenTest {
             capacityDeciMah = null,
             totalChargingSeconds = 232_920,
             wirelessChargingSeconds = 36_870,
+            wirelessChargingFraction = 36_870.0 / 232_920,
             temperature = BatteryHealthTemperature(12, 24, 39),
         )
         val health = mutableStateOf(BatteryHealth(left = left, right = right, case = case))

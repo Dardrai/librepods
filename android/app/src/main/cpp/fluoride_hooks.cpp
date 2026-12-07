@@ -233,11 +233,12 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderPeer(JNIEnv* env, 
 }
 
 namespace {
-// Version 3 appends the effective flush policy and local short-motion advertisement.
+// Version 5 replaces encoder gaps with ACL submission gaps and marks observer availability.
 jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
     const auto s = eld::pixel17_game_status();
     const auto c = eld::encoder_clock_status();
     const auto& h = s.host;
+    const auto gap = eld::pixel17_media_gap(h);
     jlong values[] = {
         s.version, s.supported, s.busy, static_cast<jlong>(s.phase), static_cast<jlong>(s.operation),
         static_cast<jlong>(s.serial), static_cast<jlong>(s.lease_owner), static_cast<jlong>(s.error),
@@ -266,13 +267,14 @@ jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
         s.clock.signed_progress_frames, static_cast<jlong>(s.clock.started_us), static_cast<jlong>(s.clock.deadline_us),
         s.packets.known,s.packets.baseline,s.packets.current,s.packets.pending,s.packets.dirty,
         s.packets.ready,static_cast<jlong>(s.packets.error),
-        s.keep_flush_baseline,eld::pixel17_short_motion_published()
+        s.keep_flush_baseline,eld::pixel17_short_motion_published(),
+        static_cast<jlong>(gap.end_us), static_cast<jlong>(gap.duration_us), eld::pixel17_media_timing_available()
     };
     for (size_t i = 0; i < 6; ++i) {
         values[18+i] = s.owner.peer[i]; values[36+i] = h.peer[i]; values[65+i] = s.clock.peer[i];
     }
     constexpr jsize count = sizeof(values)/sizeof(*values);
-    static_assert(count == 88);
+    static_assert(count == 91);
     auto out = env->NewLongArray(count);
     if (out) env->SetLongArrayRegion(out, 0, count, values);
     return out;

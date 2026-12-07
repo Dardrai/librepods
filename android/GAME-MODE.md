@@ -13,6 +13,15 @@ to 60 ms. A receiver target, an AVDTP delay report and acoustic end-to-end
 latency are distinct measurements. The app confirms the current route and
 a fresh post-request report before declaring Game Mode active.
 
+While Game Mode is active, changing the receiver target keeps the current
+Bluetooth connection, controller settings and sender clock. On supported
+Pixels, **Automatic buffer adjustment** uses the slider as a minimum. It may
+raise the target up to 60 ms after a measured gap submitting AAC-ELD packets
+to the Bluetooth controller and lower it by 5 ms after each minute of steady
+sending. The requested target and timing feedback are shown below the setting.
+The phone can measure packet submissions, while the AirPods' playback after a
+hitch still needs a listening check.
+
 On the supported Pixel 10 Pro XL, Game Mode also selects the Bluetooth
 controller's low-latency policy (`0xF3`) for the active AirPods connection.
 From Pixel189 the GitHub build uses the settings tested on Pixel188. The
@@ -49,8 +58,10 @@ long listening runs across pause/resume, calls and reconnects.
 
 LibrePods keeps pending receiver restoration by AirPods pair. The restore
 uses the original pair's verified route and accepts only a fresh timing report.
-After a replacement-route restore times out, turning Game Mode back on can
-retry that restore once on the verified route.
+If the same stream keeps playing after a missed restore confirmation, LibrePods
+retries once after restoring the local Bluetooth settings. After a restore
+on a replacement route times out, LibrePods can retry once on that verified
+stream without requiring a toggle.
 
 ## SDK37 Pixel validation stage
 

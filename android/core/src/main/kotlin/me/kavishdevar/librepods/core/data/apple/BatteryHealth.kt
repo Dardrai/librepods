@@ -17,6 +17,9 @@ data class BatteryHealth(
             wirelessChargingSeconds = reading.wirelessChargingSeconds ?: this?.wirelessChargingSeconds,
             receivedAtEpochMillis = receivedAtEpochMillis,
             temperature = reading.temperature ?: this?.temperature,
+            wirelessChargingFraction = if (reading.model != "A3122") null
+                else if (reading.totalChargingSeconds != null || reading.wirelessChargingSeconds != null)
+                    reading.wirelessChargingFraction else this?.wirelessChargingFraction,
         )
 
         return when (reading.model) {
@@ -40,6 +43,7 @@ data class BatteryHealthReport(
     val wirelessChargingSeconds: Long?,
     val receivedAtEpochMillis: Long,
     val temperature: BatteryHealthTemperature? = null,
+    val wirelessChargingFraction: Double? = null,
 )
 
 @Serializable

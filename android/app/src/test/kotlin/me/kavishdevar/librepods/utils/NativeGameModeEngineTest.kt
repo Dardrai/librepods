@@ -132,9 +132,10 @@ class NativeGameModeEngineTest {
                 clockEncoder = 9, clockPeer = peer, clockInterval = 10)
         }
         suspend fun step(desired: Boolean = true, blocked: Boolean = false,
-            eligible: Boolean = true, targetMs: Int = gameTargetMs): NativeGameModeController.State {
+            eligible: Boolean = true, targetMs: Int = gameTargetMs,
+            adaptive: Boolean = false): NativeGameModeController.State {
             now += 100
-            return engine.tick(desired, eligible, blocked, control, targetMs)
+            return engine.tick(desired, eligible, blocked, control, targetMs, adaptive)
         }
         suspend fun start(): NativeGameModeController.State {
             assertFalse(step().active)
@@ -209,28 +210,109 @@ class NativeGameModeEngineTest {
         assertNull(f.savedRestore)
     }
 
-    @Test fun changingTheTargetWhileActiveRestoresBeforeSendingTheLatestChoice() = runBlocking {
-        val f = Fixture(gameTargetMs = 25)
+    @Test fun liveTargetsKeepTheSameHoldAndSenderClock() = runBlocking {
+        val f = Fixture(gameTargetMs = 15)
         f.enableJournal()
         f.step()
         f.step()
-        f.report(250)
+        f.report(1500)
         assertTrue(f.step().active)
 
-        assertTrue(f.step(targetMs = 35).restoring)
-        assertEquals(listOf("target:25", "target:150"), f.effects.filter { it.startsWith("target:") })
-        assertTrue(f.step(targetMs = 45).remoteRestorePending)
+        var applied = 15
+        val targets = listOf(25, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 15)
+        for (target in targets) {
+            val waiting = f.step(targetMs = target)
+            assertTrue(waiting.active)
+            assertEquals(applied, waiting.receiverTargetMs)
+            f.report(1500)
+            val confirmed = f.step(targetMs = target)
+            assertTrue(confirmed.active)
+            assertEquals(target, confirmed.receiverTargetMs)
+            applied = target
+        }
+        assertEquals(listOf("prepare", "target:15") + targets.map { "target:$it" },
+            f.effects.filterNot { it.startsWith("heartbeat:") })
+        assertEquals(12L, f.savedRestore?.serial)
+    }
+
+    @Test fun unconfirmedLiveTargetLeavesTheHoldAndCanBeReplaced() = runBlocking {
+        val f = Fixture(gameTargetMs = 15).apply { enableJournal() }
+        f.step()
+        f.step()
         f.report(1500)
-        f.step(targetMs = 45)
-        assertFalse(f.step(targetMs = 45).remoteRestorePending)
-        assertFalse(f.step(targetMs = 45).active)
-        assertFalse(f.step(targetMs = 45).active)
-        assertEquals(listOf("target:25", "target:150", "target:45"),
-            f.effects.filter { it.startsWith("target:") })
-        f.report(450)
-        val active = f.step(targetMs = 45)
-        assertTrue(active.active)
-        assertEquals(45, active.receiverTargetMs)
+        assertTrue(f.step().active)
+        f.step(targetMs = 25)
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS
+        val unconfirmed = f.step(targetMs = 25)
+        assertTrue(unconfirmed.active)
+        assertEquals(15, unconfirmed.receiverTargetMs)
+        assertEquals(25, unconfirmed.requestedReceiverTargetMs)
+        assertEquals(NativeGameModeController.Issue.RETARGET_UNCONFIRMED, unconfirmed.issue)
+        f.step(targetMs = 25)
+        f.step(targetMs = 15)
+        f.report(1500)
+        assertEquals(NativeGameModeController.Issue.NONE, f.step(targetMs = 15).issue)
+        assertEquals(listOf("prepare", "target:15", "target:25", "target:15"),
+            f.effects.filterNot { it.startsWith("heartbeat:") })
+    }
+
+    @Test fun anAutomaticBoostRetriesOnceWhileTheSameHoldRemainsActive() = runBlocking {
+        val f = Fixture(gameTargetMs = 15).apply { enableJournal() }
+        f.step(adaptive = true)
+        f.step(adaptive = true)
+        f.report(1500)
+        assertTrue(f.step(adaptive = true).active)
+        f.value = f.value.copy(senderGapEndUs = f.now * 1_000, senderGapUs = 20_000)
+        val pending = f.step(adaptive = true)
+        assertTrue(pending.receiverTargetFeedbackPending)
+        assertEquals(25, pending.requestedReceiverTargetMs)
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS
+        assertEquals(NativeGameModeController.Issue.RETARGET_UNCONFIRMED, f.step(adaptive = true).issue)
+        f.step(adaptive = true)
+        assertEquals(1, f.effects.count { it == "target:25" })
+        f.now += 1_000
+        assertTrue(f.step(adaptive = true).receiverTargetFeedbackPending)
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS
+        f.step(adaptive = true)
+        repeat(30) {
+            f.now += 800
+            f.value = f.value.copy(senderGapEndUs = f.now * 1_000, senderGapUs = 20_000)
+            assertTrue(f.step(adaptive = true).active)
+        }
+        assertEquals(listOf("prepare", "target:15", "target:25", "target:25"),
+            f.effects.filterNot { it.startsWith("heartbeat:") })
+    }
+
+    @Test fun adaptiveBufferRaisesForFreshSenderGapsAndStepsBackToTheMinimum() = runBlocking {
+        val f = Fixture(gameTargetMs = 15).apply { enableJournal() }
+        f.step(adaptive = true)
+        f.step(adaptive = true)
+        f.report(1500)
+        assertTrue(f.step(adaptive = true).active)
+        f.now += 3_000
+        f.value = f.value.copy(senderGapEndUs = (f.now - 2_000) * 1_000, senderGapUs = 25_000)
+        assertEquals(15, f.step(adaptive = true).receiverTargetMs)
+        f.value = f.value.copy(senderGapEndUs = f.now * 1_000, senderGapUs = 15_000)
+        assertEquals(15, f.step(adaptive = true).receiverTargetMs)
+        f.report(250)
+        assertEquals(25, f.step(adaptive = true).receiverTargetMs)
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS
+        f.value = f.value.copy(senderGapEndUs = f.now * 1_000, senderGapUs = 70_000)
+        assertEquals(25, f.step(adaptive = true).receiverTargetMs)
+        f.report(600)
+        assertEquals(60, f.step(adaptive = true).receiverTargetMs)
+        f.now += 59_000
+        f.step(adaptive = true)
+        assertFalse(f.effects.contains("target:55"))
+        f.now += 1_000
+        f.step(adaptive = true)
+        f.report(550)
+        assertEquals(55, f.step(adaptive = true).receiverTargetMs)
+        f.step(adaptive = false)
+        f.report(150)
+        assertEquals(15, f.step(adaptive = false).receiverTargetMs)
+        assertEquals(listOf("prepare", "target:15", "target:25", "target:60", "target:55", "target:15"),
+            f.effects.filterNot { it.startsWith("heartbeat:") })
     }
 
     @Test fun hostSupportNeedsNativeProofAndSurvivesRouteLossButNotExplicitRevocation() = runBlocking {
@@ -693,6 +775,32 @@ class NativeGameModeEngineTest {
         assertTrue(finished.remoteRestorePending)
         assertFalse(finished.restoring)
         assertEquals(1, f.effects.count { it == "target:150" })
+    }
+
+    @Test fun anUnconfirmedRestoreRetriesOnceOnTheSamePlayingRoute() = runBlocking {
+        for (confirmRetry in listOf(false, true)) {
+            val f = Fixture().apply {
+                enableJournal()
+                value = value.copy(host = value.host.copy(startedMs = 300))
+            }
+            assertTrue(f.start().active)
+            assertTrue(f.step(desired = false).restoring)
+            f.now += NativeGameModePolicy.REPORT_WINDOW_MS + 1
+            f.step(desired = false)
+            assertEquals(1, f.effects.count { it == "target:150" })
+            f.now += 2501
+            assertTrue(f.step(desired = false).remoteRestorePending)
+            assertTrue(f.step(desired = false).remoteRestorePending)
+            assertEquals(2, f.effects.count { it == "target:150" })
+            if (confirmRetry) f.report(1500)
+            repeat(3) {
+                f.now += if (confirmRetry) 0 else 3000
+                assertEquals(!confirmRetry, f.step(desired = false).remoteRestorePending)
+            }
+            assertEquals(2, f.effects.count { it == "target:150" })
+            assertEquals(1, f.effects.count { it == "restore:12" })
+            assertEquals(!confirmRetry, f.savedRestore != null)
+        }
     }
 
     @Test fun anOnTimeRestoreReceiptSurvivesAMissedPollAndCleanupTimeout() = runBlocking {
@@ -1275,7 +1383,7 @@ class NativeGameModeEngineTest {
             val polled = f.step(desired = false)
             assertEquals(arrival > 2000, polled.remoteRestorePending)
             assertEquals(arrival > 2000, f.savedRestore != null)
-            assertEquals(listOf("replace:150"), f.effects)
+            assertEquals(if (arrival > 2000) listOf("replace:150", "replace:150") else listOf("replace:150"), f.effects)
         }
     }
 
@@ -1399,14 +1507,14 @@ class NativeGameModeEngineTest {
         assertNotNull(f.savedRestore)
     }
 
-    @Test fun explicitlyEnablingCanRetryOneUnconfirmedRestoreOnTheSameRoute() = runBlocking {
+    @Test fun replacementAutomaticallyRetriesOneUnconfirmedRestoreOnTheSameRoute() = runBlocking {
         val f = replacedFixture()
-        assertTrue(f.step(desired = false).restoring)
+        assertTrue(f.step().restoring)
+        f.report(0)
         f.now += 2_100
         assertTrue(f.step().restoring)
         assertEquals(listOf("replace:150", "replace:150"), f.effects)
         f.now += 2_100
-        f.step(desired = false)
         assertTrue(f.step().remoteRestorePending)
         assertEquals(listOf("replace:150", "replace:150"), f.effects)
     }

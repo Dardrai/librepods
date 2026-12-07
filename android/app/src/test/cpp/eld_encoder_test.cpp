@@ -874,6 +874,54 @@ void live_drain_timer_cases() {
     assert(encoder_clock_status().phase == EncoderClockPhase::Completed && wait_calls == prior_waits);
     encoder->cleanup();
 }
+void pcm_stall_recovery_cases() {
+    if (!finite_clock) return;
+    enum class Stall { Buffered, Expired, QueueFull };
+    for (const auto stall : {Stall::Buffered, Stall::Expired, Stall::QueueFull}) {
+        const unsigned missing_slots = stall == Stall::Expired ? 7 : 4;
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        const auto first = timestamps.size() - 1;
+        const auto base = encoder_status().packets;
+        pcm_available = 0;
+        for (unsigned i = 1; i <= missing_slots; ++i) tick(20 + i);
+        assert(encoder_status().packets == base);
+        if (stall == Stall::QueueFull) {
+            encoder->queue_length(12);
+            encoder->queue_length(0);
+        }
+
+        // The producer fills its FIFO before the next callback, including what was late.
+        pcm_available = (missing_slots + 1) * kTestPcmBytes;
+        tick(21 + missing_slots);
+        const bool catches_up = stall == Stall::Buffered;
+        assert(encoder_status().packets == base + (catches_up ? 4 : 1));
+        pcm_available += kTestPcmBytes;
+        tick(22 + missing_slots);
+        assert(encoder_status().packets == base + (catches_up ? 6 : 2));
+        if (catches_up) assert(enqueue_times.back() - enqueue_times[first] == 60000);
+        assert(encoder_status().burst_max <= 4);
+        for (size_t i = first + 1; i < timestamps.size(); ++i) {
+            assert(timestamps[i] == timestamps[i - 1] + 480);
+            const auto sequence = ((payloads[i][0] & 15) << 8) | payloads[i][1];
+            assert(sequence == static_cast<int>((i - first + 20) & 4095));
+        }
+    }
+
+    defaults(); start();
+    for (unsigned i = 0; i <= 20; ++i) tick(i);
+    const auto base = encoder_status().packets;
+    pcm_available = 0;
+    for (unsigned i = 21; i <= 24; ++i) tick(i);
+    for (unsigned i = 25; i <= 29; ++i) {
+        pcm_available = kTestPcmBytes; // This source can supply only one AU per tick.
+        tick(i);
+        assert(encoder_status().packets == base + i - 24);
+    }
+    assert(encoder_status().burst_max == 1 && encoder_status().underflows == 5);
+    defaults();
+}
+
 void clock_catch_up_cases() {
     if (!finite_clock) return;
     using Phase = EncoderClockPhase;
@@ -1195,6 +1243,7 @@ int main(int argc, char** argv) {
     eld::clock_cases();
     eld::live_drain_timer_cases();
     eld::clock_catch_up_cases();
+    eld::pcm_stall_recovery_cases();
     eld::timing_cases();
     eld::diagnostic_cases();
     eld::source_conservation_cases();

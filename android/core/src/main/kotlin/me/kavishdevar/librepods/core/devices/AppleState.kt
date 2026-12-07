@@ -66,6 +66,7 @@ data class AppleState(
 
     val hearingModes: HearingModes = HearingModes(),
     val controlSession: Long = 0,
+    val liveFirmwareMetadata: AppleMetadata? = null,
     val accommodationsRequest: AccommodationsRequestState = AccommodationsRequestState(),
     val accommodationsAudiogramSource: AccommodationsAudiogram? = null,
 

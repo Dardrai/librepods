@@ -21,7 +21,6 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareEndpointRecord
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdatePhase
 import me.kavishdevar.librepods.core.bluetooth.aacp.awaitsCaseVerification
 import me.kavishdevar.librepods.core.bluetooth.aacp.compareActiveBuild
-import me.kavishdevar.librepods.core.bluetooth.aacp.packet.InformationPacket
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.ConnectionState
@@ -49,15 +48,16 @@ internal class FirmwareUpdateNotifications(
         var checkedVersion: Pair<String, String?>? = null
         var nextCheck = 0L
         var matched: FirmwareCheck.Matched? = null
-        // Use the live information packet. Device metadata may have been restored from disk.
+        // The metadata must have arrived on this control connection.
         combine(device.connectionState, device.state) { connection, state ->
             if (connection == ConnectionState.CONNECTED)
-                state.aacpPackets.lastOrNull { it is InformationPacket }?.let { (it as InformationPacket).metadata }
+                state.liveFirmwareMetadata?.let { info -> device.aacp.captureAudioSocket()?.let { it to info } }
             else null
-        }.distinctUntilChangedBy { it?.let { info -> info.modelNumber to info.publicFirmware } }.collectLatest { metadata ->
-            if (metadata?.publicFirmware == null) return@collectLatest
+        }.distinctUntilChangedBy { it?.let { (socket, info) -> Triple(socket, info.modelNumber, info.publicFirmware) } }
+          .collectLatest { current ->
+            val (socket, metadata) = current ?: return@collectLatest
+            if (metadata.publicFirmware == null) return@collectLatest
             val version = metadata.catalogVersion()
-            val socket = device.aacp.captureAudioSocket() ?: return@collectLatest
             if (checkedVersion != version) {
                 checkedVersion = version
                 nextCheck = 0L
