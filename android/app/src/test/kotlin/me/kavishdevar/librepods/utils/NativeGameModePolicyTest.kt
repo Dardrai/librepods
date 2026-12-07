@@ -74,12 +74,19 @@ class NativeGameModePolicyTest {
         assertEquals(NativeGameModePolicy.Clock(9, 7), NativeGameModePolicy.clock(280, 45))
     }
     @Test fun onlyTheFifteenMillisecondTargetSkipsTheSenderDrain() {
-        for (delay in listOf(150, 160, 1210, 1360, 1480))
+        for (delay in listOf(150, 160, 1210, 1360, 1480, 5259, 5260, 65534))
             assertEquals(NativeGameModePolicy.Clock(10, 0), NativeGameModePolicy.clock(delay, 15))
         assertEquals(NativeGameModePolicy.Clock(9, 1), NativeGameModePolicy.clock(140, 15))
         assertEquals(NativeGameModePolicy.Clock(11, 113), NativeGameModePolicy.clock(1480, 25))
         assertEquals(NativeGameModePolicy.Clock(11, 125), NativeGameModePolicy.clock(2750, 150))
-        assertNull(NativeGameModePolicy.clock(5260, 15))
+        for (invalid in listOf(0, 65535, -1))
+            assertNull(NativeGameModePolicy.clock(invalid, 15))
+        // The 500 ms cap still bounds finite work at every other target and on restore.
+        assertEquals(NativeGameModePolicy.Clock(11, 500), NativeGameModePolicy.clock(5700, 60))
+        assertNull(NativeGameModePolicy.clock(5710, 60))
+        assertEquals(NativeGameModePolicy.Clock(11, 500), NativeGameModePolicy.clock(6500, 150))
+        assertNull(NativeGameModePolicy.clock(6510, 150))
+        assertNull(NativeGameModePolicy.clock(65534, 25))
     }
     @Test fun anOldLowReportCanReenterButCannotConfirmTheNewReceiverTarget() {
         val low = host.copy(delayTenths = 150, delayReceivedMs = 1500, delayReceivedNs = 1_500_000_000L)

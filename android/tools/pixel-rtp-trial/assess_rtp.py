@@ -38,6 +38,33 @@ def read_wire(path):
         return [{k: int(v) if v else None for k, v in row.items()} for row in csv.DictReader(src, delimiter="\t")]
 
 
+def single_au_layout(row):
+    """Keep old/filtered captures unknown; reject observed non-single or malformed layouts."""
+    for prefix in ("previous_", ""):
+        if row.get(prefix + "au_valid") == 0 or row.get(prefix + "au_single") == 0:
+            return False
+        count = row.get(prefix + "au_count")
+        if count is not None and count != 1:
+            return False
+    if row.get("au_internal_gaps", 0):
+        return False
+    if all(row.get(prefix + "au_valid") == 1 and row.get(prefix + "au_count") == 1
+           for prefix in ("previous_", "")):
+        return True
+    return None
+
+
+def single_au_progression(row):
+    checks = ((row.get("au_step"), 1), (row.get("timestamp_step"), 480))
+    if any(value is not None and value != expected for value, expected in checks):
+        return False
+    return True if all(value is not None for value, _ in checks) else None
+
+
+def edge_identity(row):
+    return tuple(row[key] for key in ("utc_us", "acl", "cid", "previous_seq", "sequence"))
+
+
 def follow_on(hit, wire):
     start = hit["utc_us"]
     end = start + 1000000
@@ -46,9 +73,12 @@ def follow_on(hit, wire):
     longest = None
     status, reason = "inconclusive", "Capture ended before a full second"
     stream = sorted((r for r in wire if r["acl"] == hit["acl"] and r["cid"] == hit["cid"]
-                     and r["utc_us"] > start), key=lambda r: r["utc_us"])
-    for r in stream:
+                     and r["utc_us"] > start), key=edge_identity)
+    for index, r in enumerate(stream):
         t = r["utc_us"]
+        if index + 1 < len(stream) and edge_identity(r) == edge_identity(stream[index + 1]):
+            reason = "Capture has conflicting observations of the same packet pair"
+            break
         if (r["snoop_drops"] != 0 or t - r["gap_us"] != previous["utc_us"]
                 or r["previous_seq"] != previous["sequence"]):
             reason = "Capture lost records or does not join the preceding packet"
@@ -66,6 +96,15 @@ def follow_on(hit, wire):
             else:
                 reason = "Sequence discontinuity on the packet spanning the end of the observation"
             break
+        if single_au_layout(r) is False:
+            reason = "Capture shows a malformed or non-single-AU packet in the trial window"
+            break
+        if single_au_progression(r) is False:
+            if t <= end:
+                status, reason = "interrupted", "AU or sample-tick progression broke within the following second"
+            else:
+                reason = "AU or timestamp discontinuity on the packet spanning the end of the observation"
+            break
         if t <= end:
             count += 1
             longest = max(longest or 0, r["gap_us"])
@@ -82,6 +121,7 @@ def passed(result):
     return (result.get("wire_sequence_matches") is True and result.get("follow_on_status") == "verified"
             and result.get("wire_gap_in_window") is not False
             and result.get("inner_and_timestamp_verified_on_wire") is not False
+            and result.get("single_au_layout_verified_on_wire") is not False
             and result.get("native_boundary_matches") is not False)
 
 
@@ -132,13 +172,14 @@ def assess(before, after, wire):
     if len(candidates) != 1:
         raise ValueError(f"Found {len(candidates)} matching HCI gaps; refusing ambiguous or missing wire evidence")
     hit = candidates[0]
+    if sum(edge_identity(r) == edge_identity(hit) for r in wire) > 1:
+        raise ValueError("Conflicting capture observations of the matching HCI packet pair")
     return {"pid": before["pid"], "generation": e1["generation"], "bitrate": e1["bitrate"],
             "native": t1, "wire": hit, "wire_sequence_matches": hit["skipped"] == t1["requested"]
             and hit["snoop_drops"] == 0, "wire_gap_in_window":
             abs(hit["gap_us"] - nominal) <= 3000 if "nominal_gap_us" in t1 else None,
-            "inner_and_timestamp_verified_on_wire":
-            None if hit["au_step"] is None or hit["timestamp_step"] is None
-            else hit["au_step"] == 1 and hit["timestamp_step"] == 480,
+            "inner_and_timestamp_verified_on_wire": single_au_progression(hit),
+            "single_au_layout_verified_on_wire": single_au_layout(hit),
             "native_boundary_matches": boundary_match(after, t1, hit),
             **follow_on(hit, wire),
             "new_underflows": e1["underflows"] - e0["underflows"],

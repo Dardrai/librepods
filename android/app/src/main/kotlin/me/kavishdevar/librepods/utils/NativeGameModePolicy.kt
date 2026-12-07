@@ -61,11 +61,13 @@ internal object NativeGameModePolicy {
     fun clock(reportTenths: Int, targetMs: Int): Clock? {
         if (reportTenths !in 1..65534 || (targetMs !in TARGET_RANGE_MS && targetMs != RESTORE_TARGET_MS)) return null
         val report = reportTenths / 10
+        // This profile deliberately keeps sender cadence unchanged while the buds
+        // settle. A valid high report is not a request for finite source-clock work.
+        if (targetMs == 15 && report > targetMs) return Clock(10, 0)
         var difference = kotlin.math.abs(report - targetMs)
         if (difference > 10 && targetMs != RESTORE_TARGET_MS) difference -= 10
+        // Bound actual clock work, not the hypothetical drift on the no-work path.
         if (difference > 500) return null
-        // A fresh report can still reflect the previous buffer while the buds adjust their playout clock.
-        if (targetMs == 15 && report > targetMs) return Clock(10, 0)
         return Clock(if (report > targetMs) 11 else if (report < targetMs) 9 else 10, difference)
     }
 }

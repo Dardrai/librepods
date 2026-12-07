@@ -7,6 +7,7 @@ get_filename_component(NATIVE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/ma
 get_filename_component(TEST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/test/cpp" ABSOLUTE)
 add_executable(eld_wire_test "${TEST_ROOT}/eld_wire_test.cpp" "${NATIVE_ROOT}/eld/wire.cpp")
 add_executable(eld_rtp_overwait_test "${TEST_ROOT}/eld_rtp_overwait_test.cpp")
+add_executable(eld_encoder_events_test "${TEST_ROOT}/eld_encoder_events_test.cpp")
 add_executable(eld_encoder_test "${TEST_ROOT}/eld_encoder_test.cpp"
     "${NATIVE_ROOT}/eld/wire.cpp" "${NATIVE_ROOT}/eld/encoder_interface.cpp")
 add_executable(eld_encoder_q31_test "${TEST_ROOT}/eld_encoder_test.cpp"
@@ -39,7 +40,7 @@ target_link_libraries(pixel17_pcm_recovery_counters_test PRIVATE Threads::Thread
 add_subdirectory("${NATIVE_ROOT}/eld/tests" adapter)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native-runtime-test" runtime)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native-fdk-probe" fdk)
-foreach(target eld_wire_test eld_rtp_overwait_test eld_encoder_test eld_encoder_q31_test eld_encoder_health_test eld_encoder_health_q31_test eld_encoder_catch_up_reads_test eld_encoder_catch_up_reads_q31_test identity_hook_policy_test pixel17_pcm_queue_test pixel17_pcm_recovery_counters_test runtime_test fdk_encoder_test)
+foreach(target eld_wire_test eld_rtp_overwait_test eld_encoder_events_test eld_encoder_test eld_encoder_q31_test eld_encoder_health_test eld_encoder_health_q31_test eld_encoder_catch_up_reads_test eld_encoder_catch_up_reads_q31_test identity_hook_policy_test pixel17_pcm_queue_test pixel17_pcm_recovery_counters_test runtime_test fdk_encoder_test)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX /UNDEBUG)
         target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)

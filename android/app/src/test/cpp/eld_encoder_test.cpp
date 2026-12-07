@@ -307,8 +307,9 @@ void rtp_trial_cases() {
     for (unsigned t = 44; t < 51; ++t) sends(t, {});
     sends(51, {0});
 
-    // A real late callback retains its debt: 90 ms => nine skipped numbers on the first AU only.
-    sends(60, {9, 0, 0, 0});
+    // A late callback with queued PCM catches up without advancing the receiver
+    // a second time. No ordinary incomplete read established producer shortage.
+    sends(60, {0, 0, 0, 0});
     sends(61, {0, 0, 0, 0});
     sends(62, {0, 0, 0});
     sends(63, {0});
@@ -325,7 +326,7 @@ void rtp_trial_cases() {
     sends(70, {0, 0});
     // Even if only the local enqueue count reaches twelve during catch-up, a deferral clears the anchor.
     encoder->queue_length(10);
-    sends(75, {5, 0});
+    sends(75, {0, 0});
     encoder->queue_length(0);
     sends(79, {0, 0, 0, 0});
     sends(80, {0, 0, 0, 0});
@@ -345,7 +346,96 @@ void rtp_trial_cases() {
     encoder->reset();
     for (unsigned t = 87; t <= 99; ++t) sends(t, {0});
     assert(!encoder_rtp_can_adjust(generation));
-    sends(108, {9, 0, 0, 0});
+    sends(108, {0, 0, 0, 0});
+    encoder->cleanup();
+
+    defaults(); start();
+    for (unsigned i = 0; i <= 20; ++i) tick(i);
+    // Completing old partial PCM must not acquire an artificial receiver gap.
+    read_limit = kTestPcmBytes / 2;
+    sends(21, {});
+    pcm_available = 0;
+    sends(22, {}); sends(23, {});
+    read_limit = kTestPcmBytes; pcm_available = SIZE_MAX;
+    sends(24, {0});
+    sends(25, {0});
+    // A subsequent zero-read shortage on the ordinary phase remains eligible.
+    pcm_available = 0;
+    sends(26, {}); sends(27, {}); sends(28, {});
+    pcm_available = SIZE_MAX;
+    sends(29, {4});
+    // Prior shortage does not license a later callback to combine backlog and
+    // a skip. The retained timer debt is serviced without changing its headers.
+    pcm_available = 0;
+    sends(30, {}); sends(31, {});
+    pcm_available = SIZE_MAX;
+    sends(35, {0, 0, 0, 0});
+    sends(36, {0});
+    // A complete slow read is ambiguous: producer wait and lock contention
+    // have the same result here, without a prior observed PCM shortage.
+    pcm_read_delay_us = 40000;
+    sends(37, {0});
+    encoder->cleanup();
+
+    auto warm = [&] {
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        stamped_skips.clear();
+    };
+    // Prior shortage cannot license current blocking work and then source
+    // catch-up for the same elapsed time. Exercise both sources of work delay.
+    for (bool slow_encode : {false, true}) {
+        warm();
+        const auto previous_timestamp = timestamps.back();
+        pcm_available = 0; sends(21, {});
+        pcm_available = SIZE_MAX;
+        (slow_encode ? encode_delay_us : pcm_read_delay_us) = 40000;
+        sends(22, {0});
+        assert(monotonic_now == 1260000 && timestamps.back() == previous_timestamp + 480);
+        pcm_read_delay_us = encode_delay_us = 0;
+        sends(27, {0, 0, 0, 0}); // Keep normal catch-up when correction is refused.
+        assert(timestamps.back() == previous_timestamp + 5 * 480);
+        encoder->cleanup();
+    }
+    for (unsigned fault = 0; fault != 4; ++fault) {
+        warm();
+        pcm_available = 0;
+        sends(21, {}); sends(22, {}); sends(23, {});
+        pcm_available = SIZE_MAX;
+        if (fault == 0) read_clock_fault = 2; // The ready sample goes backwards.
+        if (fault == 1) { // A zero entry sample cannot become valid by a later read.
+            monotonic_now = 0; pcm_read_delay_us = 1240000;
+        } else monotonic_now = fault == 2 ? 1239999 : fault == 3 ? 1280000 : 1240000;
+        stamped_skips.clear();
+        encoder->send_frames(1240000);
+        // Entry must not precede the supplied tick or conceal a delayed callback.
+        assert(stamped_skips == std::vector<uint16_t>{0});
+        encoder->cleanup();
+    }
+    // An invalid controlled sample resumes under the persistent policy. Retained
+    // PCM is ineligible even when that policy is enabled; OFF never inherits B/C.
+    for (bool enabled : {false, true}) {
+        test_set_property(policy, enabled ? "on" : "off");
+        warm();
+        arm(enabled ? 'C' : 'B', 1600);
+        for (unsigned t = 21; t < 29; ++t) sends(t, {});
+        pcm_available = kTestPcmBytes / 2;
+        sends(29, {});
+        pcm_available = SIZE_MAX;
+        sends(30, {0}); // 100 ms: outside the controlled 87-93 ms window.
+        sends(31, {0});
+        encoder->cleanup();
+    }
+    test_set_property(policy, "off");
+    warm(); arm('B', 1600);
+    for (unsigned t = 21; t < 29; ++t) sends(t, {});
+    pcm_read_delay_us = 40000;
+    sends(29, {0}); // Entry is in the window, packet readiness is not.
+    encoder->cleanup();
+
+    warm(); arm('B', 1600);
+    for (unsigned t = 21; t < 29; ++t) sends(t, {});
+    sends(30, {0, 0, 0, 0}); // A late release retires the hold before normal scheduling.
     encoder->cleanup();
 }
 #endif
@@ -1312,6 +1402,12 @@ int main(int argc, char** argv) {
     assert(eld::encoder_prepare(host) && eld::encoder_ready());
     if (test_pcm_recovery) {
         eld::nonblocking_pcm_recovery_cases();
+#if LIBREPODS_RTP_TRIAL
+        // The shipping Pixel adapter binds this optional reader. Repeat the
+        // trial classifications with its independent ordinary-read fence.
+        eld::rtp_trial_cases();
+        assert(allocations.empty());
+#endif
         return 0;
     }
     if (test_pair) {

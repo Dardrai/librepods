@@ -12,6 +12,13 @@ removes the encoder lock from route-health observation, and adds native recovery
 diagnostics. See [the Apple and Android source review](AAC-ELD-SOURCE-REVIEW.md)
 for the public format and feeding contracts, their limits, and device checks.
 
+The subsequent [recovery follow-up](AAC-ELD-RECOVERY-FOLLOWUP.md) fixes native
+DelayReport receipt timing and retains recent callback anomalies across feeding
+resets. It also narrows natural correction in the optional RTP trial and adds
+multi-AU capture analysis. Pixel219 includes that work and the subsequent
+Ponytail audit fixes. Android CI validates the signed release; long-session
+device acceptance remains pending.
+
 The separate microphone terminology correction is complete: `DECODED_PCM_RATE`
 names the current 64 kHz decoded output cadence. The numeric rates, ASC,
 timestamps and resampling behavior are unchanged. See
@@ -110,6 +117,16 @@ path runs and persist across sessions. They use independent relaxed atomic
 stores and loads: a live dump may cross observations, so the three values are
 not one atomic occupancy sample. They establish the observed queue's capacity,
 not continuous headroom or the current route's state after a later transition.
+
+`Recent callback anomalies` adds a coherent, bounded history of 32 anomalous
+callback spans. It records boot-clock times, encoder generation, AU/sample
+positions, read counts and byte totals, retained PCM, callback-entry host queue,
+and elapsed work. Consecutive callbacks with the same flags and clock mode can
+coalesce; an ordinary callback or a generation change separates them. History
+survives init, reset and cleanup. Overwritten spans are counted. There is no
+audio, address, allocation, logging, new clock read or additional lock in the
+recording path. Dump formatting happens after copying under the encoder mutex.
+The history still observes the host, not receiver acceptance or acoustic output.
 
 `catch_up_aus` counts second-or-later accepted packets in one callback; it is not
 a count of native recovery calls. Use the new completed-call/outcome counters

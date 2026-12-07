@@ -6,6 +6,15 @@
 
 namespace {
 const uint8_t target_peer[]{1, 2, 3, 4, 5, 6};
+bool empty_recovery_encode = false;
+uint32_t read_with_empty_recovery(eld::ReadPcm source, uint8_t* out, uint32_t capacity) {
+    const auto count = try_read_pcm(source, out, capacity);
+    if (empty_recovery_encode) {
+        empty_encodes = 1;
+        empty_recovery_encode = false;
+    }
+    return count;
+}
 
 void begin_case(ProducerModel* source = nullptr) {
     encoder->cleanup();
@@ -279,6 +288,124 @@ void pair_and_clock_cases() {
     // the capability supplied; their ordinary --clock mode has no try reader.
     eld::live_drain_timer_cases();
 }
+
+eld::EncoderEvent newest_event() {
+    const auto history = eld::encoder_events();
+    assert(history.count && history.events[history.count - 1].generation == eld::encoder_status().generation);
+    return history.events[history.count - 1];
+}
+bool flagged(const eld::EncoderEvent& event, eld::EncoderEventFlag flag) {
+    return (event.flags & eld::encoder_event_bit(flag)) != 0;
+}
+
+void diagnostic_event_cases() {
+    using Flag = eld::EncoderEventFlag;
+    // Empty-output streaks can reset and return to the same value inside one
+    // callback. Record the actual occurrence, not the net change in that streak.
+    begin_case(); empty_encodes = 1; tick(21);
+    assert(flagged(newest_event(), Flag::EmptyOutput));
+    const auto before_empty = eld::encoder_status().packets;
+    empty_recovery_encode = true; tick(24);
+    const auto recovered_empty = newest_event();
+    assert(!empty_recovery_encode && !empty_encodes);
+    assert(eld::encoder_status().packets == before_empty + 1);
+    assert(recovered_empty.first_us == 1240000 && recovered_empty.ordinary_reads == 1 &&
+           recovered_empty.recovery_reads == 1 && recovered_empty.returned_bytes == 2 * kTestPcmBytes);
+    assert(flagged(recovered_empty, Flag::EmptyOutput));
+
+    // A slow but complete ordinary read is audible-event evidence even though
+    // neither the return count nor the encoder's underflow counter reports loss.
+    begin_case();
+    pcm_read_delay_us = 15000;
+    const auto packets = eld::encoder_status().packets;
+    tick(21);
+    auto event = newest_event();
+    assert(eld::encoder_status().underflows == 0);
+    assert(flagged(event, Flag::SlowRead) && flagged(event, Flag::LongCallback));
+    assert(!flagged(event, Flag::Underflow) && !flagged(event, Flag::InvalidClock));
+    assert(event.first_us == 1210000 && event.last_us == 1225000);
+    assert(event.read_max_us == 15000 && event.work_max_us == 15000); // Timer dies before trace.
+    assert(event.ordinary_reads == 1 && event.recovery_reads == 0);
+    assert(event.requested_bytes == kTestPcmBytes && event.returned_bytes == kTestPcmBytes);
+    assert(event.packet_begin == packets && event.packet_end == packets + 1);
+    assert(event.timestamp_end - event.timestamp_begin == 480 && event.au_end - event.au_begin == 1);
+    assert(event.partial_begin == 0 && event.partial_end == 0);
+
+    // The existing source clock can fail without another anomaly. Preserve that
+    // distinction instead of silently reporting a healthy zero-duration read.
+    for (unsigned fault = 1; fault <= 2; ++fault) {
+        begin_case(); read_clock_fault = fault; tick(21);
+        event = newest_event();
+        assert(event.flags == eld::encoder_event_bit(Flag::InvalidClock));
+        assert(eld::encoder_status().underflows == 0 && event.packet_end == event.packet_begin + 1);
+        assert(event.first_us == 1210000 && event.last_us == (fault == 1 ? 0 : 1209999));
+    }
+    begin_case(); monotonic_now = 0; encoder->send_frames(1210000);
+    event = newest_event();
+    assert(flagged(event, Flag::InvalidClock) && event.first_us == 0 && event.last_us == 0);
+
+    // Ordinary partial reads and optional recovery deferrals have different
+    // meanings; the record must retain both the bytes and the reader selected.
+    begin_case(); pcm_available = kTestPcmBytes / 2; tick(21);
+    event = newest_event();
+    assert(flagged(event, Flag::Underflow) && !flagged(event, Flag::RecoveryDeferred));
+    assert(event.ordinary_reads == 1 && event.recovery_reads == 0);
+    assert(event.requested_bytes == kTestPcmBytes && event.returned_bytes == kTestPcmBytes / 2);
+    assert(event.partial_begin == 0 && event.partial_end == kTestPcmBytes / 2);
+    assert(event.packet_begin == event.packet_end && event.au_begin == event.au_end);
+
+    encoder->queue_length(12); tick(22);
+    event = newest_event();
+    assert(flagged(event, Flag::QueueFull) && event.host_queue == 12);
+    assert(event.ordinary_reads == 0 && event.recovery_reads == 0 && event.returned_bytes == 0);
+    assert(event.partial_begin == kTestPcmBytes / 2 && event.partial_end == kTestPcmBytes / 2);
+
+    for (size_t partial : {size_t(0), kTestPcmBytes / 2}) {
+        begin_case(); pcm_available = kTestPcmBytes + partial; tick(23);
+        event = newest_event();
+        assert(flagged(event, Flag::RecoveryDeferred) && !flagged(event, Flag::Underflow));
+        assert(event.ordinary_reads == 1 && event.recovery_reads == 1);
+        assert(event.requested_bytes == 2 * kTestPcmBytes && event.returned_bytes == kTestPcmBytes + partial);
+        assert(event.partial_begin == 0 && event.partial_end == partial);
+        assert(event.packet_end == event.packet_begin + 1 && eld::encoder_status().underflows == 0);
+        tick(23); // Same ordinary slot: only the optional reader may run again.
+        event = newest_event();
+        assert(event.ordinary_reads == 0 && event.recovery_reads == 1);
+        assert(event.requested_bytes == kTestPcmBytes - partial && event.returned_bytes == 0);
+        assert(event.partial_begin == partial && event.partial_end == partial);
+    }
+
+    // Debt expiry is kept separately from repeated shortages, including the
+    // source's resumed ordinary progress on the expiry callback itself.
+    begin_case();
+    for (unsigned i = 0; i <= 7; ++i) {
+        pcm_available = kTestPcmBytes;
+        send_at(1300000 + uint64_t(i) * 10000);
+    }
+    event = newest_event();
+    assert(flagged(event, Flag::CatchUpExpired) && !flagged(event, Flag::Underflow));
+    assert(event.first_us == 1370000 && event.callbacks == 1);
+    assert(event.ordinary_reads == 1 && event.recovery_reads == 0);
+    assert(event.packet_end == event.packet_begin + 1 && eld::encoder_status().pcm_catch_up_expirations == 1);
+
+    // Feeding reset, cleanup and another init do not erase the old generation's
+    // evidence. Their healthy primer callbacks add no anomalous entries.
+    const auto retained = eld::encoder_events();
+    const auto old_generation = event.generation;
+    encoder->reset();
+    assert(eld::encoder_events().anomalous_callbacks == retained.anomalous_callbacks);
+    encoder->cleanup();
+    assert(eld::encoder_events().anomalous_callbacks == retained.anomalous_callbacks);
+    begin_case();
+    auto history = eld::encoder_events();
+    assert(history.count == retained.count && history.anomalous_callbacks == retained.anomalous_callbacks);
+    assert(history.events[history.count - 1].generation == old_generation);
+    pcm_available = 0; tick(21);
+    history = eld::encoder_events();
+    assert(history.anomalous_callbacks == retained.anomalous_callbacks + 1);
+    assert(history.events[history.count - 2].generation == old_generation);
+    assert(history.events[history.count - 1].generation != old_generation);
+}
 }
 
 int main() {
@@ -292,13 +419,14 @@ int main() {
     host.catch_up_after_stall = true; host.monotonic_us = clock_us;
     host.clock_opportunity = clock_opportunity; host.wait_until_us = wait_until;
     host.pair_frames = [](uint64_t) { return pair_packets; };
-    host.try_read_pcm = try_read_pcm;
+    host.try_read_pcm = read_with_empty_recovery;
     assert(eld::encoder_prepare(host));
     generic_backlog_cases();
     ordered_partial_cases();
     elapsed_budget_cases();
     retirement_and_starvation_cases();
     pair_and_clock_cases();
+    diagnostic_event_cases();
     encoder->cleanup(); defaults();
     assert(allocations.empty());
 }

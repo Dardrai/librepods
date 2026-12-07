@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "fdk_encoder.h"
+#include "encoder_events.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -175,6 +176,9 @@ bool encoder_prepare(const EncoderHost& host);
 bool encoder_ready();
 const EncoderInterface* encoder_interface();
 EncoderStatus encoder_status();
+// Bounded, coherent history of recent anomalous callbacks. Copies under the
+// encoder mutex; callers must format/output the returned snapshot after release.
+EncoderEventSnapshot encoder_events();
 // Coherent lifecycle snapshot, using only a separate short-copy mutex. Event
 // observers never wait behind PCM reads, encoding, enqueue or codec teardown.
 // Transitions publish inactive before touching the codec; commands must still

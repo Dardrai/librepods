@@ -188,6 +188,32 @@ class NativeGameModeEngineTest {
         assertTrue(f.clocks.isEmpty())
     }
 
+    @Test fun freshHighReportAtFifteenDoesNotInventClockWorkOrForceRestore() = runBlocking {
+        for (delay in listOf(5260, 65534)) {
+            val f = Fixture(gameTargetMs = 15).apply { enableJournal(); report(delay) }
+            f.step()
+            f.step()
+            assertFalse(f.step().active) // The cached high report still predates this write.
+            f.report(delay)
+            val active = f.step()
+            assertTrue(active.active)
+            assertEquals(delay, active.receiverReportTenths)
+            assertEquals(NativeGameModeController.Issue.NONE, active.issue)
+            assertTrue(f.clocks.isEmpty())
+            assertEquals(listOf("target:15"), f.effects.filter { it.startsWith("target:") })
+
+            repeat(30) { assertTrue(f.step().active) }
+            assertFalse(f.effects.any { it.startsWith("restore:") || it.startsWith("cancel:") })
+            // An explicit Off still owns the ordinary receiver and controller cleanup.
+            f.step(desired = false)
+            f.report(1500)
+            f.step(desired = false)
+            assertFalse(f.step(desired = false).remoteRestorePending)
+            assertEquals(listOf("target:15", "target:150"), f.effects.filter { it.startsWith("target:") })
+            assertTrue(f.clocks.isEmpty())
+        }
+    }
+
     @Test fun fortyFiveMillisecondTargetRequiresAReportAfterItsOwnWriteAndRestoresNormally() = runBlocking {
         val f = Fixture(gameTargetMs = 45)
         f.enableJournal()

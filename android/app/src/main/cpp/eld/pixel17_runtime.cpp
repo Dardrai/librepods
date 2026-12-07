@@ -720,6 +720,32 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(pcm_recovery.queue_capacity_bytes),
         static_cast<unsigned long long>(pcm_recovery.queue_available_bytes),
         static_cast<unsigned long long>(pcm_recovery.staged_bytes));
+    // Copy first; formatting and fd writes must never hold the encoder mutex.
+    const auto events = encoder_events();
+    dprintf(fd,"  Recent callback anomalies: callbacks=%llu spans=%zu overwritten_spans=%llu (CLOCK_BOOTTIME us; oldest first)\n"
+        "    flags(hex): 1=underflow 2=recovery_deferred 4=work_budget 8=catch_up_expired 10=queue_full 20=host_discard "
+        "40=read_ge_10ms 80=work_ge_10ms 100=late 200=deadline_rebased 400=encoder_failed 800=empty_output 1000=invalid_clock\n",
+        static_cast<unsigned long long>(events.anomalous_callbacks),events.count,
+        static_cast<unsigned long long>(events.overwritten_spans));
+    for(size_t i=0;i<events.count;++i) {
+        const auto& event = events.events[i];
+        dprintf(fd,"    first_us=%llu last_us=%llu generation=%llu callbacks=%llu flags=0x%x packets=%llu..%llu "
+            "max_gap_us=%llu max_due_lag_us=%llu read_max_us=%llu work_max_us=%llu\n",
+            static_cast<unsigned long long>(event.first_us),static_cast<unsigned long long>(event.last_us),
+            static_cast<unsigned long long>(event.generation),static_cast<unsigned long long>(event.callbacks),event.flags,
+            static_cast<unsigned long long>(event.packet_begin),static_cast<unsigned long long>(event.packet_end),
+            static_cast<unsigned long long>(event.callback_gap_us),static_cast<unsigned long long>(event.due_lag_us),
+            static_cast<unsigned long long>(event.read_max_us),static_cast<unsigned long long>(event.work_max_us));
+        dprintf(fd,"      reads_ordinary=%llu reads_recovery=%llu requested_bytes=%llu returned_bytes=%llu "
+            "max_host_queue_entry=%llu partial_bytes=%u..%u staged_au_bytes=%u..%u au=%u..%u sample_timestamp=%u..%u "
+            "primer=%u..%u clock_phase=%u interval_tenths=%u\n",
+            static_cast<unsigned long long>(event.ordinary_reads),static_cast<unsigned long long>(event.recovery_reads),
+            static_cast<unsigned long long>(event.requested_bytes),static_cast<unsigned long long>(event.returned_bytes),
+            static_cast<unsigned long long>(event.host_queue),event.partial_begin,event.partial_end,
+            event.staged_begin,event.staged_end,static_cast<unsigned>(event.au_begin),static_cast<unsigned>(event.au_end),
+            event.timestamp_begin,event.timestamp_end,static_cast<unsigned>(event.primer_begin),
+            static_cast<unsigned>(event.primer_end),event.clock_phase,event.interval_tenths);
+    }
     const auto& continuity = status.continuity;
     dprintf(fd,"  Feeding continuity (us): last_media=%llu max_gap=%llu max_gap_end=%llu last_underflow=%llu "
         "underflow_read=%llu underflow_due_lag=%llu underflow_next_due=%llu underflow_run=%llu max_underflow_run=%llu\n",
