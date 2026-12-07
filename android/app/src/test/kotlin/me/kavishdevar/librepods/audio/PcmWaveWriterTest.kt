@@ -11,7 +11,7 @@ class PcmWaveWriterTest {
         val file = File.createTempFile("microphone-64k-test-", ".wav")
         try {
             val pcm = ByteArray(128_000) { it.toByte() }
-            PcmWaveWriter(file, PcmFormat(AirPodsMicrophoneClock.PHYSICAL_RATE, 1)).use { it.write(pcm) }
+            PcmWaveWriter(file, PcmFormat(AirPodsMicrophoneClock.DECODED_PCM_RATE, 1)).use { it.write(pcm) }
             val bytes = file.readBytes()
             val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             assertEquals(64_000, header.getInt(24))

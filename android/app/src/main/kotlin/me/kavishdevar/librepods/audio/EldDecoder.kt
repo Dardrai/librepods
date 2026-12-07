@@ -33,7 +33,8 @@ internal class EldDecoder(
             input.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectELD)
             input.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             input.setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0xf8.toByte(), 0xe6.toByte(), 0x30, 0)))
-            // The ASC describes coding at 48 kHz; the physical uplink runs at 64 kHz.
+            // This decoder configuration yields 480 samples per 7.5 ms AU. Its effective
+            // 64 kHz PCM output rate does not establish the microphone's physical rate.
             codec.configure(input, null, null, 0)
             codec.start()
         } catch (e: Exception) {
@@ -74,7 +75,7 @@ internal class EldDecoder(
                     check(output.getInteger(MediaFormat.KEY_SAMPLE_RATE) == AirPodsMicrophoneClock.CODING_RATE) {
                         "Unexpected AAC-ELD coding rate"
                     }
-                    val next = PcmFormat(AirPodsMicrophoneClock.PHYSICAL_RATE, output.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                    val next = PcmFormat(AirPodsMicrophoneClock.DECODED_PCM_RATE, output.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
                     check(next.channels == 1) { "Microphone decoder did not produce mono" }
                     check(format == null || format == next) { "Microphone format changed during capture" }
                     format = next

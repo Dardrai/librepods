@@ -295,7 +295,7 @@ public final class RootMicrophoneProbe implements AutoCloseable {
         require(actual.getUsage() == constant(AudioAttributes.class, "USAGE_VIRTUAL_SOURCE")
                 && ((Set<String>) get(actual, "getTags")).contains("addr=" + address), "Track not bound to own mix");
         require(track.setPlaybackRate(SOURCE_RATE) == AudioTrack.SUCCESS && track.getPlaybackRate() == SOURCE_RATE,
-                "64 kHz physical microphone clock not accepted");
+                "64 kHz decoded microphone PCM rate not accepted");
         trackBufferFrames = track.getBufferSizeInFrames();
         trackCapacityFrames = track.getBufferCapacityInFrames();
     }
@@ -365,7 +365,7 @@ public final class RootMicrophoneProbe implements AutoCloseable {
                         silenceFrames += accepted;
                         return null;
                     });
-                    nextSilenceUs = nowUs + 7500; // 480 physical samples at 64 kHz.
+                    nextSilenceUs = nowUs + 7500; // 480 decoded PCM samples at 64 kHz.
                 }
                 if (recordStarted) lease.mutate(() -> {
                     require(recordRouteMatches(), "Virtual input changed before read");

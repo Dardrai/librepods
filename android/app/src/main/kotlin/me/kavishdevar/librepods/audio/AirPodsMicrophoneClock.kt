@@ -1,18 +1,22 @@
 /* Copyright (C) 2026 LibrePods contributors; GPL-3.0-or-later. */
 package me.kavishdevar.librepods.audio
 
-/** ASC coding rate differs from the source clock: Pro 3 produces 480 samples every 7.5 ms. */
+/** Timing of the current decoder's PCM output, not the microphone's physical sampling rate.
+ * Pro 3 yields 480 decoded samples per 7.5 ms AU. Firmware describes the requested
+ * uplink as 24 kHz/180 samples; the decoder's spectral interpretation still needs validation.
+ */
 object AirPodsMicrophoneClock {
+    // Sample rate in the ASC supplied to Android's decoder.
     const val CODING_RATE = 48_000
-    const val PHYSICAL_RATE = 64_000
+    const val DECODED_PCM_RATE = 64_000
     const val SAMPLES_PER_UNIT = 480
-    fun presentationTimeUs(frames: Long): Long = frames * 1_000_000 / PHYSICAL_RATE
+    fun presentationTimeUs(frames: Long): Long = frames * 1_000_000 / DECODED_PCM_RATE
 }
 
 /** Aggregate timing only. Device-counter units remain unverified and never alter decoded samples. */
 internal class MicrophoneClockStats(private val captureStartedNs: Long) {
     data class Snapshot(val firstPacketMs: Long, val warmupMs: Long, val steadyMs: Long,
-        val accessUnits: Long, val decodedFrames: Long, val sourceHz: Long,
+        val accessUnits: Long, val decodedFrames: Long, val decodedOutputHz: Long,
         val timestampTicks: Long, val timestampIntervals: Long, val repeats: Long, val backwards: Long)
 
     private var firstPacketNs: Long? = null

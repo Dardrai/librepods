@@ -50,8 +50,10 @@ This is a source-level expectation, not a measurement of any particular device o
 vendor component. Public `KEY_MAX_INPUT_SIZE` would not select a granule length.
 The private FDK port explicitly sets480 and validates its actual ASC; these are
 different encoder paths. The normal app's existing ELD decoder is mono AACP
-microphone input (`f8e63000`) with a separate64k physical clock; it is not a stereo
-A2DP encoder and is not reused as one.
+microphone input (`f8e63000`) whose reconstructed PCM is delivered at 64 kHz;
+this is an effective output rate, not a verified physical microphone rate.
+See the [microphone format evidence](../../HQ-COMMUNICATION.md#microphone-clock-and-format).
+It is not a stereo A2DP encoder and is not reused as one.
 
 ## Offline build and checks (PowerShell, no Gradle)
 

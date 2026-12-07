@@ -130,7 +130,7 @@ class AirPodsMicrophone internal constructor(
         return true
     }
 
-    /** Exclusive physical-frame boundary, including validated audio still waiting for the decoder. */
+    /** Exclusive decoded-frame boundary, including validated audio still waiting for the decoder. */
     internal fun receivedFrameFloor(consumer: LivePcmConsumer): Long? {
         val active = session ?: return null
         val frames = active.receivedFrames.get()
@@ -283,7 +283,7 @@ class AirPodsMicrophone internal constructor(
         } finally {
             captureEnded = nowMs()
             if (Log.isLoggable("AirPodsMicrophone", Log.DEBUG)) clock.snapshot()?.let { stats ->
-                Log.d("AirPodsMicrophone", "Session ${active.generation}: clock first_packet_ms=${stats.firstPacketMs} warmup_ms=${stats.warmupMs} steady_ms=${stats.steadyMs} aus=${stats.accessUnits} decoded_frames=${stats.decodedFrames} source_hz=${stats.sourceHz} physical_hz=${AirPodsMicrophoneClock.PHYSICAL_RATE} timestamp_ticks=${stats.timestampTicks} intervals=${stats.timestampIntervals} repeats=${stats.repeats} backwards=${stats.backwards}")
+                Log.d("AirPodsMicrophone", "Session ${active.generation}: clock first_packet_ms=${stats.firstPacketMs} warmup_ms=${stats.warmupMs} steady_ms=${stats.steadyMs} aus=${stats.accessUnits} decoded_frames=${stats.decodedFrames} decoded_output_hz=${stats.decodedOutputHz} presentation_hz=${AirPodsMicrophoneClock.DECODED_PCM_RATE} timestamp_ticks=${stats.timestampTicks} intervals=${stats.timestampIntervals} repeats=${stats.repeats} backwards=${stats.backwards}")
             }
             active.accepting = false
             active.stop.set(true)

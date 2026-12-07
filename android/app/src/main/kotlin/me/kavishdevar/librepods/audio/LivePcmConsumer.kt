@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Session-owned, gain-neutral PCM16 LE at the AirPods' physical 64 kHz mono clock.
+/** Session-owned, gain-neutral PCM16 LE at the decoder's effective 64 kHz mono output rate.
  * Callbacks run serially off the decoder thread and must respond to interruption.
  * A successful start transfers ownership; close is called exactly once, including on failure.
  */
@@ -92,7 +92,7 @@ internal class BoundedPcmDelivery(
     }
 
     companion object {
-        val FORMAT = PcmFormat(AirPodsMicrophoneClock.PHYSICAL_RATE, 1)
+        val FORMAT = PcmFormat(AirPodsMicrophoneClock.DECODED_PCM_RATE, 1)
         // 16 access units, at most 120 ms queued, with one buffer being consumed.
         private const val MAX_BYTES = 16 * AirPodsMicrophoneClock.SAMPLES_PER_UNIT * 2
     }

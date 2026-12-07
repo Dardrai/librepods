@@ -565,8 +565,8 @@ choices. The earlier app-input and cellular-call relays were retired. Standard
 calls use Android's Bluetooth route. Supported rooted Android 17 setups can
 opt in to the separate [High-Quality Calls preview](HQ-COMMUNICATION.md).
 
-Recorder retains the physical PCM clock (64 kHz), bounded microphone decoder and
-session recovery. Recording is explicit, has Stop/Play/Share and a foreground
+Recorder retains the decoded PCM presentation rate (64 kHz), bounded microphone
+decoder and session recovery. Recording is explicit, has Stop/Play/Share and a foreground
 indicator, and fails closed if microphone access is revoked. Short diagnostic
 recordings remain private and are excluded from backups. The database and
 retained legacy preferences are also excluded because they contain keys.

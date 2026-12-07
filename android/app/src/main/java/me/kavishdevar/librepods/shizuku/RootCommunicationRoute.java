@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @SuppressLint({"MissingPermission", "SoonBlockedPrivateApi"})
 public final class RootCommunicationRoute implements AutoCloseable {
     public static final int CELLULAR = 1, VOIP = 2;
-    private static final int RATE = 48000, PHYSICAL_RATE = 64000;
+    private static final int RATE = 48000, DECODED_PCM_RATE = 64000;
     static final int OUTPUT_KEEPALIVE_SAMPLES = 360 * 2; // 7.5 ms of 48 kHz stereo.
     private static final long SETUP_MS = 5000, PCM_GAP_MS = 250, EPOCH_MS = 2000;
     private static final long CLEANUP_MS = 6500, INPUT_QUIET_MS = 12000;
@@ -325,8 +325,8 @@ public final class RootCommunicationRoute implements AutoCloseable {
                     downlink.getSampleRate() == RATE && downlink.getChannelCount() == 2 && downlink.getAudioFormat() == AudioFormat.ENCODING_PCM_16BIT,
                     "Unexpected call stream format");
             uplinkBufferFrames = uplink.getBufferSizeInFrames(); downlinkBufferFrames = downlink.getBufferSizeInFrames();
-            require(uplink.setPlaybackRate(PHYSICAL_RATE) == AudioTrack.SUCCESS && uplink.getPlaybackRate() == PHYSICAL_RATE,
-                    "Physical microphone clock was not accepted");
+            require(uplink.setPlaybackRate(DECODED_PCM_RATE) == AudioTrack.SUCCESS && uplink.getPlaybackRate() == DECODED_PCM_RATE,
+                    "Decoded microphone PCM rate was not accepted");
             require(uplink.setVolume(0) == AudioTrack.SUCCESS, "Microphone mute gate failed");
             createOutput();
             mutate(() -> { upStarted = true; uplink.play(); outStarted = true; output.play(); return null; });
@@ -894,7 +894,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
             result.putBoolean("mediaActive", mediaActive);
             result.putString("mediaReason", mediaReason);
             result.putInt("kind", kind); result.putInt("uid", uid); result.putInt("session", session);
-            result.putInt("sourceRate", PHYSICAL_RATE); result.putInt("mixRate", RATE);
+            result.putInt("sourceRate", DECODED_PCM_RATE); result.putInt("mixRate", RATE);
             result.putInt("inputChannels", 1); result.putInt("outputChannels", 2);
             result.putBoolean("inputVerified", inputVerified); result.putBoolean("outputVerified", outputVerified);
             result.putBoolean("downlinkVerified", downlinkVerified);

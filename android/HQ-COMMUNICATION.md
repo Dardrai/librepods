@@ -67,7 +67,7 @@ working duplex audio. Existing [AAC-ELD](AAC-ELD-XPOSED.md),
 | Integrated private root microphone probe regression checks | 60 focused tests passed across nine suites; debug APK assembly and Android lint passed. Covers UID-0 root/Shizuku admission, bounded connection wait, exact route admission, ordered teardown, bounded/partial socket writes and EAGAIN retries, retained AudioTrack short-write suffixes, clean retries, stale owner cleanup, unauthorized descriptor disposal, privacy admission and root connection death | Host/Robolectric checks; a 120 ms current-buffer write deadline is not an end-to-end latency bound |
 | Private call-path integration checks | 98 tests in 15 suites, debug assembly and lint passed at the recorded call-build snapshot. The diagnostic update separately passed 27 checks: five controller and 22 media-lease checks, including the three subsequent focus-isolation races; assembly and lint passed again | Host checks only. The subsequent HFP handover and two-phase teardown are a separate implementation requiring their own checks. The optional media path remains dormant. No Phone/Kettu call pass or live interruption-free stop is implied |
 | Selected HFP handover and two-phase teardown checks | 127 checks passed in two focused runs: 100 microphone, transport and HFP-lease checks plus 27 call-controller, framing, UI and service-ownership checks. Assembly and lint passed. Includes changed/forbidden preferences, competing connecting headsets, uncertain replies, exact quiet/no-Start receipts and stale owners | Current private handover preview; actual Phone/Kettu audibility, native stem call controls and post-call restoration still require live acceptance |
-| Live AirPods microphone to owned virtual recipient, Pixel 10 Pro XL | A roughly 19.5-second run accepted 1,248,704 source frames at the physical 64 kHz clock and received 932,400 frames at 48 kHz after warmup/tail exclusions. No clipped samples or audio files. 143 pipe EAGAIN waits completed, maximum write delay 24.87 ms; AudioTrack short writes retained their suffix. Cleanup, AACP Stop and playback recovery passed; final microphone state Idle, mode Normal and no owned policy ports remained. User confirmed clean music/pause-resume and working stems afterward | Music was paused during capture. Frame counts are consistent with conversion; live RMS/peak statistics do not prove pitch, frequency response, gain neutrality, acoustic latency or call quality. Duplex music and actual calls still need separate checks |
+| Live AirPods microphone to owned virtual recipient, Pixel 10 Pro XL | A roughly 19.5-second run accepted 1,248,704 decoded PCM frames at the effective 64 kHz output rate and received 932,400 frames at 48 kHz after warmup/tail exclusions. No clipped samples or audio files. 143 pipe EAGAIN waits completed, maximum write delay 24.87 ms; AudioTrack short writes retained their suffix. Cleanup, AACP Stop and playback recovery passed; final microphone state Idle, mode Normal and no owned policy ports remained. User confirmed clean music/pause-resume and working stems afterward | Music was paused during capture. Frame counts are consistent with conversion; live RMS/peak statistics do not prove pitch, frequency response, gain neutrality, acoustic latency or call quality. Duplex music and actual calls still need separate checks |
 | Live microphone with AAC-ELD music, Pixel 10 Pro XL | A second roughly 19.5-second run accepted 1,251,941 source frames and received 932,880 frames after exclusions. No clipped samples; bounded pipe waits completed in at most 11.42 ms. User confirmed clean music throughout capture. Explicit cleanup, Idle/Normal state and policy removal passed | The existing Recorder recovery cycled A2DP afterward (encoder generation 128 to 132), pausing the player at the end. User could resume cleanly. This is not an interruption-free stop or an actual call-route pass |
 | Current own-session policy probe, Pixel 10 Pro XL | Exact UID/session/source policy routed synthetic PCM to its own `REMOTE_SUBMIX` input, verified before recording. 48,000 samples received; 8,192 aligned samples matched exactly (correlation and gain 1, mean absolute error 0). Policy ports disappeared and explicit cleanup passed | Synthetic local input only; no physical microphone, call, external playback or audio file. Does not prove Kettu, cellular routing or process death with an active receiver |
 | Owned policy process-death check, Pixel 10 Pro XL | A verified virtual source wrote only zeros to keep its own policy ports alive. The exact helper PID/start-time identity was checked before termination; afterward the process, current policy ports and current player were absent, and audio mode remained Normal | No AudioRecord was created, no samples were read and no audio file was written. Confirms policy/virtual-player Binder-death cleanup, not an active microphone or call session |
@@ -139,7 +139,7 @@ The implemented boundaries are:
    ordinary live API does not bypass call guards.
 2. Carry PCM to the root helper through one bounded, owned Unix stream socket,
    with no Binder transaction for every audio unit. Call frames carry the mute
-   epoch and physical sample position; the standalone microphone probe keeps
+   epoch and decoded PCM sample position; the standalone microphone probe keeps
    its raw PCM transport.
    The Bluetooth receive path does not block on the consumer. Partial writes
    retain only their unwritten suffix; the existing delivery worker waits within
@@ -164,10 +164,26 @@ production acceptance.
 
 ### Microphone clock and format
 
-Pro 3's current decoder describes 48 kHz AAC-ELD coding but produces 480 samples
-per 7.5 ms of physical microphone time: 64 kHz mono PCM. Do not reinterpret those
-samples as 48 kHz; that changes speech pitch and accumulates delay. Preserve the
-existing clock interpretation unless new model-specific evidence contradicts it.
+Pro 3's current Android decoder uses the 48 kHz mono AAC-ELD configuration
+`f8 e6 30 00` and emits 480 samples per 7.5 ms access unit. The app delivers that
+reconstruction as 64 kHz mono PCM, named `DECODED_PCM_RATE` in code. This is the
+effective decoded output rate; it does not establish the microphone's physical
+sampling rate or ADC bandwidth.
+
+In the inspected Pro 3 9B47 firmware, the requested uplink codec `0x82` maps to
+internal codec 5, whose descriptor specifies 24 kHz and 180 samples per frame
+(also 7.5 ms). In `rkof.bin` (SHA-256
+`576004812545fab41dfe354e5fa24f9196e2bd751102c84ccb2b0d8e595d77dd`),
+the mapping is at `0x10f7d8`–`0x10f822`; the descriptor builder at `0x10c060`
+loads the rate constant at `0x10c074` and frame count at `0x10c07e`. Those firmware
+values and the generic decoder's output still need to be reconciled by recording
+tones with known frequencies through the AirPods microphone. The synthetic
+500 Hz and 6 kHz injection tests above start after decoding and do not validate
+its spectral interpretation.
+
+Keep the current 64 kHz PCM presentation and conversion until that check is
+complete. Reinterpreting the same decoded samples at 24 or 48 kHz would change
+their duration and pitch; the firmware descriptor alone does not justify it.
 
 The previously tested platform conversion uses a 48 kHz policy/track format and
 `AudioTrack.setPlaybackRate(64000)`. Check the accepted playback rate and the
@@ -313,7 +329,7 @@ call termination. Do not transmit buffered speech after unmuting. Permission or
 privacy loss stops AACP capture; any retained route must remain silent.
 
 The implemented call transport carries versioned, bounded frames containing a
-mute epoch and physical 64 kHz sample position. At each mute edge, the root
+mute epoch and decoded 64 kHz PCM sample position. At each mute edge, the root
 uplink is gated to zero immediately, pending speech is erased, and old epochs
 are discarded. On unmute, the app obtains the exclusive received-frame floor
 before the decoder queue and trims samples older than that floor. The root

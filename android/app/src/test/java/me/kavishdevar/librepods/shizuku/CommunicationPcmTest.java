@@ -61,7 +61,7 @@ public class CommunicationPcmTest {
         }
         assertThrows(IllegalStateException.class, () -> feed(new CommunicationPcm(false, 0), frame(2, 0, (short) 1), 32));
     }
-    @Test public void overlappingPhysicalSamplesAreRejected() {
+    @Test public void overlappingDecodedSamplesAreRejected() {
         CommunicationPcm pcm = new CommunicationPcm(false, 0);
         feed(pcm, frame(1, 100, (short) 1, (short) 2), 32); pcm.accepted(2);
         assertThrows(IllegalStateException.class, () -> feed(pcm, frame(1, 101, (short) 3), 32));

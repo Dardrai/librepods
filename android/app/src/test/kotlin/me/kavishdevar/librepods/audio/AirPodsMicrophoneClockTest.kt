@@ -4,12 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AirPodsMicrophoneClockTest {
-    @Test fun physicalClockHasSevenAndAHalfMillisecondUnits() {
+    @Test fun decodedOutputClockHasSevenAndAHalfMillisecondUnits() {
         assertEquals(48_000, AirPodsMicrophoneClock.CODING_RATE)
         assertEquals(7_500L, AirPodsMicrophoneClock.presentationTimeUs(480))
         assertEquals(30_000L, AirPodsMicrophoneClock.presentationTimeUs(4 * 480L))
         assertEquals(1_000_000L, AirPodsMicrophoneClock.presentationTimeUs(64_000))
-        assertEquals(1_000L, PcmFormat(AirPodsMicrophoneClock.PHYSICAL_RATE, 1).durationMs(128_000))
+        assertEquals(1_000L, PcmFormat(AirPodsMicrophoneClock.DECODED_PCM_RATE, 1).durationMs(128_000))
     }
 
     @Test fun measuresDecodedRateAfterWarmupUsingPacketArrivalInsteadOfWorkerTime() {
@@ -24,7 +24,7 @@ class AirPodsMicrophoneClockTest {
         assertEquals(4_980L, stats.steadyMs)
         assertEquals(664L, stats.accessUnits)
         assertEquals(318_720L, stats.decodedFrames)
-        assertEquals(64_000L, stats.sourceHz)
+        assertEquals(64_000L, stats.decodedOutputHz)
         assertEquals(119_520L, stats.timestampTicks)
         assertEquals(664L, stats.timestampIntervals)
     }
