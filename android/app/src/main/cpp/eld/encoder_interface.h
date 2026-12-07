@@ -60,7 +60,7 @@ struct EncoderHost {
     // this reads the same active feed source would read, never a cached or replaced
     // session's FMQ. Return only available, ordered, stereo-frame-aligned bytes, at
     // most bytes; zero means unavailable. Partial reads are retained.
-    // No production Pixel binding is supplied until its native FMQ ABI is verified.
+    // The Pixel adapter binds this only on a verified native FMQ ABI.
     uint32_t (*try_read_pcm)(ReadPcm source, uint8_t* out, uint32_t bytes) = nullptr;
 };
 inline constexpr size_t kEncoderCodecStorage = 45;

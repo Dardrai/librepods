@@ -1007,11 +1007,11 @@ callback was, and the next music deadline to verify actual occurrences.
 A separate isolated-shortage regression found that one incomplete callback
 can leave one 10 ms source slot unrecovered after PCM returns. The optional
 `EncoderHost.try_read_pcm` path can repay that debt using available PCM while
-retaining partial samples and the bounded burst limit. The current Pixel
-adapter does not bind this capability, so its recovery behavior is unchanged.
-See [the PCM recovery handoff](PCM-RECOVERY-HANDOFF.md) for the implementation,
-host tests, and exact phone-side integration still required. This is not a
-completed Pixel fix or a measured stable-15-ms result.
+retaining partial samples and the bounded burst limit. The Pixel adapter
+enables this path on the verified Pixel 10 Pro XL Bluetooth image. The
+five-minute comparison at a fixed 15 ms receiver target stayed clean in
+both configurations. A controlled live stall and acoustic latency
+measurement remain pending. See [the PCM recovery handoff](PCM-RECOVERY-HANDOFF.md).
 
 The silence primer now keeps that same timer phase after a late callback.
 A regression wakes the 1010 ms primer at 1026 ms. The callback at

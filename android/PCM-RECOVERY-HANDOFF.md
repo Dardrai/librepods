@@ -3,9 +3,9 @@
 ## Status
 
 The portable AAC-ELD encoder supports optional nonblocking recovery. The Pixel
-adapter can bind it for a controlled comparison on the image below when
-`log.tag.LibrePodsPcmRecovery=on` at Bluetooth process startup. Sustained device
-validation is required before enabling it by default.
+adapter binds it by default on the verified device and image below. Set
+`log.tag.LibrePodsPcmRecovery=off` before restarting Bluetooth to run the same
+build with the binding disabled.
 
 The separate microphone terminology correction is complete: `DECODED_PCM_RATE`
 names the current 64 kHz decoded output cadence. The numeric rates, ASC,
@@ -87,7 +87,7 @@ Bluetooth image build ID `5394dab3fd307db356e0df848ff535d6`, SHA-256
 - The source and client callbacks identify the feed actually used by the
   ordinary read. Route creation, replacement, cleanup and native session
   changes invalidate that ticket. The adapter checks both the exact image
-  hash and loaded function bytes before installing the opt-in hooks.
+  hash and loaded function bytes before installing the recovery hooks.
 
 ## Integration checklist
 

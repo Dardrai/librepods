@@ -1056,9 +1056,12 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
            config.frame_samples!=480 || config.pcm_sample_bytes!=kPixel17PcmBits/8) { log("owned PCM/ELD contract rejected"); return false; }
         EncoderHost encoder{api,packet_allocate,packet_release,encoder_failed,actual_peer,pixel17_codec_info,peer_mtu,
             kPixel17CatchUpExperiment,boottime_us,pixel17_game_clock_opportunity,kPixel17PcmBits/8};
+        char device[PROP_VALUE_MAX]{};
+        const bool verified_profile=__system_property_get("ro.product.device",device)>0 &&
+            !std::strcmp(device,"mustang") && verified_mustang_image(image);
         char pcm_recovery[PROP_VALUE_MAX]{};
-        if (__system_property_get("log.tag.LibrePodsPcmRecovery", pcm_recovery) == 2 &&
-            !std::strcmp(pcm_recovery, "on") && verified_mustang_image(image)) {
+        __system_property_get("log.tag.LibrePodsPcmRecovery", pcm_recovery);
+        if (verified_profile && std::strcmp(pcm_recovery, "off") != 0) {
             if (prepare_pcm_recovery(image, install, remove)) {
                 encoder.try_read_pcm = try_pixel_pcm;
                 log("nonblocking PCM recovery bound");
@@ -1095,9 +1098,6 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         }
         if(!pixel17_wire_ready()) { pixel17_runtime_quarantine("wire hooks unavailable"); return false; }
         prepared.store(true,std::memory_order_release);
-        char device[PROP_VALUE_MAX]{};
-        const bool verified_profile=__system_property_get("ro.product.device",device)>0 &&
-            !std::strcmp(device,"mustang") && verified_mustang_image(image);
 #if LIBREPODS_SHORT_MOTION_TRIAL
         if (verified_profile) prepare_short_motion(image, install, remove);
 #endif
