@@ -36,7 +36,8 @@ bool make_configuration(uint8_t* out, size_t size, uint32_t value) {
     if (!out || size < kCodecInfoSize || !valid_bitrate(value)) return false;
     uint8_t target[kCodecInfoSize];
     std::memcpy(target, kConfiguration, sizeof(target));
-    // The tested Apple CIE keeps this flag even with a CBR encoder.
+    // Apple ADG 52.4.1.1: vendor CIE byte 11 bit 7 is VBR. Preserve the
+    // negotiated flag; the owned encoder's bounded CBR policy is separate.
     target[14] = 0x80 | static_cast<uint8_t>(value >> 16);
     target[15] = static_cast<uint8_t>(value >> 8);
     target[16] = static_cast<uint8_t>(value);

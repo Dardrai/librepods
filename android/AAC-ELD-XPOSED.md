@@ -826,8 +826,11 @@ ELD negotiation, real-time deadlines or Game Mode.
 The saved Note8 GetAllCapabilities response, snapshot `31395c09` frame 29216,
 advertises Apple `004C/8001`. Frames 29217/29219 select ordinary AAC-LC. The
 Apple-specific media configuration for the tested Windows 256 kbps path is
-`4c0000000180008000840083e800`. Preserve its explicit high rate flag; it does
-not by itself instruct the encoder to use VBR. The dongle's separate CBR
+`4c0000000180008000840083e800`. Bit 7 of vendor CIE byte 11 is the VBR flag,
+as documented in Apple's [Accessory Design Guidelines, section 52.4.1.1,
+page 315](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=315)
+(2026-10-30 edition). Preserve that flag; negotiation does not by itself
+configure FDK's encoder rate-control mode. The dongle's separate CBR
 selector clears that flag and is not a byte-identical replacement.
 
 The initial Android implementation should retain one AU per packet, a 48 kHz

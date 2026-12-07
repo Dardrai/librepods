@@ -26,6 +26,7 @@
 #include <mutex>
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 #include "owned_fdk_encoder.h"
+#include "pixel17_pcm_recovery_counters.h"
 #include <android/log.h>
 #include <cerrno>
 #include <dlfcn.h>
@@ -57,6 +58,7 @@ std::atomic<bool> prepared{false}, enabled{false}, poisoned{false}, published{fa
 std::atomic<bool> initial_slot_free{false};
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 constexpr bool kPixel17CatchUpExperiment = true;
+PixelPcmRecoveryCounters pcm_recovery_counters;
 void log(const char* text) { __android_log_print(ANDROID_LOG_INFO,"LibrePodsELD","Pixel17: %s",text); }
 #if LIBREPODS_PACKET_PAIR_TRIAL
 bool pair_frames(uint64_t generation) {
@@ -481,7 +483,7 @@ bool game_copy(const void* source,size_t bytes,void* out) noexcept {
 bool game_peer(uint8_t* out,size_t size) noexcept { return actual_peer(out,size); }
 bool game_encoder(Pixel17GameEncoder* out) noexcept {
     if(!out) return false;
-    const auto status=encoder_status();
+    const auto status=encoder_health();
     out->generation=status.generation; out->active=status.active; out->failed=status.failed;
     std::memcpy(out->peer,status.peer,6); return true;
 }
@@ -688,17 +690,36 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(clock.stop_media_age_us),clock.stop_host_queue_length,
         static_cast<long long>(clock.signed_progress_frames));
     dprintf(fd,"  Feeding: resets_since_init=%llu primer_aus_since_init=%llu primer_remaining=%u read_calls_since_reset=%llu pcm_bytes_since_reset=%llu\n"
-        "  PCM read results since init: zero=%llu short_nonzero=%llu recovery_deferrals=%llu\n"
+        "  PCM read results since init: zero=%llu short_nonzero=%llu recovery_deferrals=%llu budget_deferrals=%llu catch_up_expirations=%llu\n"
         "  PCM read duration counts since init (us <100,<500,<1000,<5000,<10000,<20000,>=20000; valid clocks only): %llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
         static_cast<unsigned long long>(status.feeding_resets),static_cast<unsigned long long>(status.primer_aus),
         status.primer_remaining,static_cast<unsigned long long>(status.feeding_read_calls),
         static_cast<unsigned long long>(status.feeding_read_bytes),static_cast<unsigned long long>(status.pcm_zero_reads),
         static_cast<unsigned long long>(status.pcm_short_reads),
         static_cast<unsigned long long>(status.pcm_recovery_deferrals),
+        static_cast<unsigned long long>(status.pcm_budget_deferrals),
+        static_cast<unsigned long long>(status.pcm_catch_up_expirations),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[0]),static_cast<unsigned long long>(status.pcm_read_duration_counts[1]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[2]),static_cast<unsigned long long>(status.pcm_read_duration_counts[3]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[4]),static_cast<unsigned long long>(status.pcm_read_duration_counts[5]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[6]));
+    const auto pcm_recovery = pcm_recovery_counters.snapshot();
+    dprintf(fd,"  Native PCM recovery since Bluetooth process start: bound=%d completed_calls=%llu bytes=%llu full=%llu partial=%llu data_empty=%llu\n"
+        "    Rejects: argument_or_ticket=%llu lifetime_busy=%llu lifecycle_or_feed=%llu native_mutex_busy=%llu native_mutex_error=%llu inactive_session=%llu invalid_queue=%llu\n"
+        "    last_valid_queue: capacity_bytes=%llu available_bytes=%llu staged_bytes=%llu (before read; zero until observed)\n",
+        pcm_recovery.bound,static_cast<unsigned long long>(pcm_recovery.completed_calls),
+        static_cast<unsigned long long>(pcm_recovery.returned_bytes),static_cast<unsigned long long>(pcm_recovery.full),
+        static_cast<unsigned long long>(pcm_recovery.partial),static_cast<unsigned long long>(pcm_recovery.data_empty),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::ArgumentOrTicket)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::LifetimeBusy)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::LifecycleOrFeed)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::NativeMutexBusy)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::NativeMutexError)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::InactiveSession)]),
+        static_cast<unsigned long long>(pcm_recovery.rejected[static_cast<size_t>(PixelPcmRecoveryReject::InvalidQueue)]),
+        static_cast<unsigned long long>(pcm_recovery.queue_capacity_bytes),
+        static_cast<unsigned long long>(pcm_recovery.queue_available_bytes),
+        static_cast<unsigned long long>(pcm_recovery.staged_bytes));
     const auto& continuity = status.continuity;
     dprintf(fd,"  Feeding continuity (us): last_media=%llu max_gap=%llu max_gap_end=%llu last_underflow=%llu "
         "underflow_read=%llu underflow_due_lag=%llu underflow_next_due=%llu underflow_run=%llu max_underflow_run=%llu\n",
@@ -810,46 +831,57 @@ size_t observe_pcm_client(void* client, uint8_t* out, size_t bytes) {
 }
 
 uint32_t try_pixel_pcm(ReadPcm source, uint8_t* out, uint32_t bytes) {
-    if (source != pcm_feed.source || !out || bytes < kPcmFrameBytes || !pcm_ticket.client) return 0;
+    if (source != pcm_feed.source || !out || bytes < kPcmFrameBytes || !pcm_ticket.client)
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::ArgumentOrTicket);
     std::unique_lock owner(pcm_feed.lifetime, std::try_to_lock);
-    if (!owner || pcm_feed.changing || pcm_ticket.generation != pcm_feed.generation ||
-        pcm_ticket.client != *pcm_feed.client || __atomic_load_n(pcm_feed.source_state, __ATOMIC_RELAXED) != 1) return 0;
+    if (!owner) return pcm_recovery_counters.reject(PixelPcmRecoveryReject::LifetimeBusy);
+    if (pcm_feed.changing || pcm_ticket.generation != pcm_feed.generation ||
+        pcm_ticket.client != *pcm_feed.client || __atomic_load_n(pcm_feed.source_state, __ATOMIC_RELAXED) != 1)
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::LifecycleOrFeed);
     auto* client = static_cast<uint8_t*>(pcm_ticket.client);
     auto& mutex = *reinterpret_cast<pthread_mutex_t*>(client + kPcmMutex);
-    if (pthread_mutex_trylock(&mutex) != 0) return 0;
+    const auto locked = pthread_mutex_trylock(&mutex);
+    if (locked != 0)
+        return pcm_recovery_counters.reject(locked == EBUSY ? PixelPcmRecoveryReject::NativeMutexBusy :
+            PixelPcmRecoveryReject::NativeMutexError);
     // The verified libc++ mutex contains the bionic mutex at offset zero.
     struct Unlock { pthread_mutex_t* mutex; ~Unlock() { pthread_mutex_unlock(mutex); } } native_lock{&mutex};
     auto* queue = field<void*>(client, kPcmQueue);
     auto* stream = field<void*>(client, 0x3c70);
     if (!field<void*>(client, kPcmProvider) || field<uint8_t>(client, kPcmSessionStarted) != 1 ||
-        !stream || !queue) return 0;
+        !stream) return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InactiveSession);
+    if (!queue) return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InvalidQueue);
     const auto* descriptor = field<void*>(queue, 0);
     const auto* buffer = field<const uint8_t*>(queue, 0x8);
     auto* read_cursor = field<uint64_t*>(queue, 0x10);
     const auto* write_cursor = field<const uint64_t*>(queue, 0x18);
     if (!descriptor || !buffer || !read_cursor || !write_cursor || field<uint32_t>(descriptor, 0x20) != 1)
-        return 0;
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InvalidQueue);
     const auto grantors = field<uintptr_t>(descriptor, 0);
     const auto grantors_end = field<uintptr_t>(descriptor, 8);
-    if (!grantors || grantors_end < grantors || grantors_end - grantors < 3 * 24) return 0;
+    if (!grantors || grantors_end < grantors || grantors_end - grantors < 3 * 24)
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InvalidQueue);
     // The third grantor's extent is the byte capacity. Follow the shipped
     // consumer's acquire of the writer index and release of the reader index.
     const auto capacity = field<size_t>(reinterpret_cast<const void*>(grantors), 0x40);
     const auto written = __atomic_load_n(write_cursor, __ATOMIC_ACQUIRE);
     const auto consumed = __atomic_load_n(read_cursor, __ATOMIC_RELAXED);
-    if (!capacity || written < consumed || written - consumed > capacity) return 0;
+    if (!capacity || written < consumed || written - consumed > capacity)
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InvalidQueue);
     size_t staged = field<size_t>(client, kPcmStagingSize);
-    if (staged > kPcmStagingCapacity) return 0;
+    if (staged > kPcmStagingCapacity || written - consumed > SIZE_MAX - staged)
+        return pcm_recovery_counters.reject(PixelPcmRecoveryReject::InvalidQueue);
+    pcm_recovery_counters.observe_queue(capacity, written - consumed, staged);
     const auto count = drain_pixel_pcm(out, bytes, kPcmFrameBytes, client + kPcmStaging,
         staged, written - consumed, [&](uint8_t* output, size_t size) {
             copy_pixel_pcm_ring(output, buffer, capacity, consumed, size);
             __atomic_store_n(read_cursor, consumed + size, __ATOMIC_RELEASE);
             return true;
         });
-    if (!count) return 0;
+    if (!count) return pcm_recovery_counters.read(0, bytes);
     std::memcpy(client + kPcmStagingSize, &staged, sizeof(staged));
     pcm_feed.account(stream, count);
-    return static_cast<uint32_t>(count);
+    return pcm_recovery_counters.read(static_cast<uint32_t>(count), bytes);
 }
 
 bool prepare_pcm_recovery(const Image& image, RuntimeHook install, RuntimeUnhook remove) {
@@ -1078,6 +1110,7 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         encoder.pair_frames = pair_frames;
 #endif
         if(!encoder_prepare(encoder) || !pixel17_wire_prepare({wire_active,quarantined,selected_encoder,5})) return false;
+        if (encoder.try_read_pcm) pcm_recovery_counters.set_bound();
         registries={allocate,release,lock,unlock,balance,readable,provider,contract.config_size==80?11:7};
         // Actual trampoline addresses are populated transactionally before any Bluetooth init executes.
         // Cohort callbacks dereference the stable pointer slots, never a replacement entry point.
