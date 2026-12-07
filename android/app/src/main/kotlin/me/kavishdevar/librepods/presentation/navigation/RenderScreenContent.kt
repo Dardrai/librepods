@@ -3,8 +3,8 @@ package me.kavishdevar.librepods.presentation.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -12,12 +12,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation3.runtime.NavBackStack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
-import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.nativeSpatialVersion
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
+import me.kavishdevar.librepods.core.devices.ConnectionState
+import me.kavishdevar.librepods.core.devices.effectiveControl
 import me.kavishdevar.librepods.data.updates.updates
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.Device
@@ -31,6 +32,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.DongleTransparencyScr
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AppleSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.BatteryHealthScreen
+import me.kavishdevar.librepods.presentation.screens.apple.ChargingSettings
 import me.kavishdevar.librepods.presentation.screens.apple.CallControlScreen
 import me.kavishdevar.librepods.presentation.screens.apple.DebugRoute
 import me.kavishdevar.librepods.presentation.screens.apple.EqualizerRoute
@@ -478,8 +480,21 @@ fun RenderScreenContent(
 
         is Screen.BatteryHealth -> {
             val device = devices[screen.macAddress] as? AppleDevice ?: return
-            val state = device.state.collectAsState().value
-            BatteryHealthScreen(health = state.batteryHealth, battery = state.battery, onBack = navigateBack)
+            val state by device.state.collectAsState()
+            val settings by device.settings.collectAsState()
+            val connection by device.connectionState.collectAsState()
+            val chargeLimit = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
+            BatteryHealthScreen(health = state.batteryHealth, battery = state.battery, onBack = navigateBack) {
+                ChargingSettings(
+                    optimizedCharge = state.effectiveControl(chargeLimit, settings)?.firstOrNull() == 1.toByte(),
+                    optimizedChargeEnabled = connection == ConnectionState.CONNECTED,
+                    onOptimizedChargeChanged = { device.setControlCommand(chargeLimit, it) },
+                    cacheDisconnectedBattery = settings.cacheDisconnectedComponentBattery,
+                    onCacheDisconnectedBatteryChanged = { enabled ->
+                        device.updateSettings { it.copy(cacheDisconnectedComponentBattery = enabled) }
+                    },
+                )
+            }
         }
 
         is Screen.HeartRate -> {

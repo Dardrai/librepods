@@ -36,7 +36,7 @@ class SettingsDiagnosticsTest {
     @Before fun setup() {
         service = Robolectric.buildService(LibrePodsService::class.java).get()
         ReflectionHelpers.setField(service, "mApplication", LibrePodsApplication())
-        ReflectionHelpers.setField(service, "companionBridge\$delegate", lazyOf(bridge))
+        ReflectionHelpers.setField(service, "audioBridge\$delegate", lazyOf(bridge))
         `when`(bridge.state).thenReturn(bridgeState)
         val awareness = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
         val volume = ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG

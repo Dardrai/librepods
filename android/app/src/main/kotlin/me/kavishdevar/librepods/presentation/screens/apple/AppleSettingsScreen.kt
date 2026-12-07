@@ -73,6 +73,7 @@ import me.kavishdevar.librepods.presentation.components.apple.AudioSettings
 import me.kavishdevar.librepods.presentation.components.apple.BatteryView
 import me.kavishdevar.librepods.presentation.components.apple.CallControlSettings
 import me.kavishdevar.librepods.presentation.components.apple.ConnectionSettings
+import me.kavishdevar.librepods.presentation.components.apple.ConversationPlaybackSettings
 import me.kavishdevar.librepods.presentation.components.apple.HearingHealthSettings
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.apple.PressAndHoldSettings
@@ -81,6 +82,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
+import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
@@ -225,6 +227,7 @@ fun AppleSettingsScreen(
     val spec = AirPodsSpecs.getSpec(metadata.model)
 
     val baseCapabilities = spec.baseCapabilities
+    val openBatteryHealth = navigateToBatteryHealth.takeIf { !dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 }
 
     val debugMode = LocalDebugMode.current
 
@@ -247,46 +250,19 @@ fun AppleSettingsScreen(
                 )
             }
 
-            if (!dongle) {
-                item(key = "spacer_name") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "name") {
-                    val showFirmwareUpdate = metadata.model != AirPodsModel.UNKNOWN
-                    StyledList(key = showFirmwareUpdate) {
-                        styledListItem(
-                            contentText = stringResource(R.string.name),
-                            supportingText = metadata.name,
-                            onClick = navigateToRename,
-                        )
-                        if (showFirmwareUpdate) {
-                            styledListItem(
-                                contentText = stringResource(R.string.firmware_update_status),
-                                onClick = navigateToVersion,
-                            )
-                        }
-                    }
+            if (openBatteryHealth != null) {
+                item(key = "battery_health") {
+                    StyledListItem(
+                        contentText = stringResource(R.string.battery_health_title),
+                        onClick = openBatteryHealth,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             }
 
             navigateToDongleSettings?.let { open ->
                 item(key = "dongle_settings") {
                     StyledListItem(contentText = stringResource(R.string.dongle_title), onClick = open)
-                }
-            }
-
-            val hasHearingAidCapability = baseCapabilities.contains(BaseCapability.HEARING_AID)
-            val hasPPECapability = !dongle && baseCapabilities.contains(BaseCapability.PPE)
-
-            if (hasHearingAidCapability || hasPPECapability) {
-                item(key = "spacer_hearing_health") {
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-                item(key = "hearing_health") {
-                    HearingHealthSettings(
-                        hasPPECapability = hasPPECapability,
-                        hasHearingAidCapability = hasHearingAidCapability,
-                        navigateToHearingProtection = navigateToHearingProtection,
-                        navigateToHearingAid = navigateToHearingAid
-                    )
                 }
             }
 
@@ -361,77 +337,6 @@ fun AppleSettingsScreen(
                 }
             }
 
-            val recorderVisible = metadata.firmwareMajor?.let { it >= 8 }
-                ?: (metadata.modelNumber in ExperimentalAudioController.MICROPHONE_MODELS)
-            if (!dongle && recorderVisible) {
-                item(key = "spacer_recording") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "recording") {
-                    StyledListItem(
-                        contentText = stringResource(R.string.recorder),
-                        supportingText = stringResource(R.string.recorder_description),
-                        onClick = navigateToRecordingScreen,
-                        orientation = StyledListItemOrientation.Vertical
-                    )
-                }
-            }
-
-            if (!dongle && baseCapabilities.contains(BaseCapability.HRM)) {
-                val showAlertDisabledMessage = state.hrmState != BuddyState.ACTIVE && settings.hrmAlertEnabled
-                item(key = "spacer_heart_rate") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "heart_rate") {
-                    StyledListItem(
-                        contentText = stringResource(R.string.heart_rate),
-                        onClick = navigateToHeartRateScreen,
-                        supportingText = if (showAlertDisabledMessage) stringResource(R.string.heart_rate_alerts_disabled_warning) else state.currentHeartRate?.let { "${it.bpm} bpm" },
-                        orientation = if (showAlertDisabledMessage) StyledListItemOrientation.Vertical else StyledListItemOrientation.Horizontal
-                    )
-                }
-            }
-
-            if (baseCapabilities.contains(BaseCapability.STEM_CONFIG)) {
-                item(key = "spacer_press_hold") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "press_hold") {
-                    PressAndHoldSettings(
-                        leftAction = settings.leftLongPressAction,
-                        rightAction = settings.rightLongPressAction,
-                        navigateToLeftLongPress = navigateToLeftLongPress,
-                        navigateToRightLongPress = navigateToRightLongPress
-                    )
-                }
-            }
-
-            if (uiState.metadata.supportsCallControls()) {
-                item(key = "spacer_call") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "call_control") {
-                    CallControlSettings(
-                        endCallSinglePress = state.legacyEndCallSinglePress(),
-                        navigateToCallControlScreen = navigateToCallControlScreen
-                    )
-                }
-            }
-
-//                if (baseCapabilities.contains(BaseCapability.RAW_GESTURES_CONFIG)) {
-//                    item(key = "spacer_camera") { Spacer(modifier = Modifier.height(16.dp)) }
-//                    item(key = "camera_control") {
-//                        StyledListItem(
-//                            to = "camera_control",
-//                            contentText = stringResource(R.string.camera_remote),
-//                            descriptionRes = stringResource(R.string.camera_control_description),
-//                            titleRes = stringResource(R.string.camera_control),
-//                            navController = navController
-//                        )
-//                    }
-//                }
-
-
             item(key = "spacer_audio") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "audio") {
                 val adaptiveVolumeCapability = baseCapabilities.contains(BaseCapability.ADAPTIVE_VOLUME)
@@ -479,6 +384,9 @@ fun AppleSettingsScreen(
                     onGameModeChanged = { enabled -> updateSettings { it.copy(nativeGameModeEnabled = enabled) } },
                     adaptiveVolumeEnabled = canWriteControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG),
                     conversationAwarenessEnabled = canWriteControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG),
+                    conversationPlaybackContent = if (dongle) null else ({
+                        ConversationPlaybackSettings(settings, updateSettings)
+                    }),
                     spatialAudioContent = spatialAudioContent.takeUnless { dongle },
                     gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(settings.nativeGameReceiverTargetMs),
                     onGameModeTargetChanged = { targetMs -> updateSettings { it.copy(nativeGameReceiverTargetMs = targetMs) } },
@@ -493,6 +401,94 @@ fun AppleSettingsScreen(
                 )
             }
 
+            val hasHearingAidCapability = baseCapabilities.contains(BaseCapability.HEARING_AID)
+            val hasPPECapability = !dongle && baseCapabilities.contains(BaseCapability.PPE)
+
+            if (hasHearingAidCapability || hasPPECapability) {
+                item(key = "spacer_hearing_health") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "hearing_health") {
+                    HearingHealthSettings(
+                        hasPPECapability = hasPPECapability,
+                        hasHearingAidCapability = hasHearingAidCapability,
+                        navigateToHearingProtection = navigateToHearingProtection,
+                        navigateToHearingAid = navigateToHearingAid
+                    )
+                }
+            }
+
+            if (!dongle && baseCapabilities.contains(BaseCapability.HRM)) {
+                val showAlertDisabledMessage = state.hrmState != BuddyState.ACTIVE && settings.hrmAlertEnabled
+                item(key = "spacer_heart_rate") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "heart_rate") {
+                    StyledListItem(
+                        contentText = stringResource(R.string.heart_rate),
+                        onClick = navigateToHeartRateScreen,
+                        supportingText = if (showAlertDisabledMessage) stringResource(R.string.heart_rate_alerts_disabled_warning) else state.currentHeartRate?.let { "${it.bpm} bpm" },
+                        orientation = if (showAlertDisabledMessage) StyledListItemOrientation.Vertical else StyledListItemOrientation.Horizontal
+                    )
+                }
+            }
+
+            if (baseCapabilities.contains(BaseCapability.STEM_CONFIG)) {
+                item(key = "spacer_press_hold") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "press_hold") {
+                    PressAndHoldSettings(
+                        leftAction = settings.leftLongPressAction,
+                        rightAction = settings.rightLongPressAction,
+                        navigateToLeftLongPress = navigateToLeftLongPress,
+                        navigateToRightLongPress = navigateToRightLongPress
+                    )
+                }
+            }
+
+            if (uiState.metadata.supportsCallControls()) {
+                item(key = "spacer_call") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "call_control") {
+                    CallControlSettings(
+                        endCallSinglePress = state.legacyEndCallSinglePress(),
+                        navigateToCallControlScreen = navigateToCallControlScreen
+                    )
+                }
+            }
+
+            item(key = "spacer_microphone") { Spacer(modifier = Modifier.height(16.dp)) }
+            val recorderVisible = !dongle && (metadata.firmwareMajor?.let { it >= 8 }
+                ?: (metadata.modelNumber in ExperimentalAudioController.MICROPHONE_MODELS))
+            item(key = "microphoneState") {
+                val id = ControlCommandIdentifier.MIC_MODE
+                val selectedModeText = when (state.effectiveControl(id, settings)?.firstOrNull()
+                    ?: if (dongle) null else 0x00.toByte()) {
+                    null -> stringResource(R.string.dongle_unknown)
+                    0x01.toByte() -> stringResource(R.string.microphone_always_right)
+                    0x02.toByte() -> stringResource(R.string.microphone_always_left)
+                    else -> stringResource(R.string.microphone_automatic)
+                }
+                StyledList(title = stringResource(R.string.microphone)) {
+                    styledListItem(
+                        contentText = stringResource(R.string.microphone_mode),
+                        supportingText = selectedModeText,
+                        onClick = navigateToMicrophoneSettings,
+                        enabled = !dongle || canWriteControl(id),
+                    )
+                    if (recorderVisible) {
+                        styledListItem(
+                            contentText = stringResource(R.string.recorder),
+                            supportingText = stringResource(R.string.recorder_description),
+                            onClick = navigateToRecordingScreen,
+                            orientation = StyledListItemOrientation.Vertical,
+                        )
+                    }
+                }
+            }
+
             item(key = "spacer_connection") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "connection") {
                 ConnectionSettings(
@@ -502,99 +498,60 @@ fun AppleSettingsScreen(
                     earDetectionDescription = if (dongle && state.effectiveControl(ControlCommandIdentifier.EAR_DETECTION_CONFIG, settings) == null)
                         stringResource(R.string.dongle_unknown) else null,
                     automaticEarDetectionEnabled = state.effectiveEarDetection(settings),
-                    onAutomaticEarDetectionChanged = { enabled -> setControlCommandBoolean(ControlCommandIdentifier.EAR_DETECTION_CONFIG, enabled); updateSettings { it.copy(earDetectionEnabled = enabled, hostAutoPause = enabled) } },
+                    onAutomaticEarDetectionChanged = { enabled -> setControlCommandBoolean(ControlCommandIdentifier.EAR_DETECTION_CONFIG, enabled); updateSettings { it.copy(earDetectionEnabled = enabled) } },
                     automaticConnectionEnabled = state.effectiveControl(ControlCommandIdentifier.SMART_ROUTING_MODE, settings)?.getOrNull(0) == 0x01.toByte(),
                     onAutomaticConnectionChanged = { setControlCommandBoolean(ControlCommandIdentifier.SMART_ROUTING_MODE, it) },
-                    takeoverWhenDisconnected = settings.takeoverWhenDisconnected,
-                    onTakeoverWhenDisconnectedChanged = { enabled -> updateSettings { it.copy(takeoverWhenDisconnected = enabled) } },
-                    takeoverWhenIdle = settings.takeoverWhenIdle,
-                    onTakeoverWhenIdleChanged = { enabled -> updateSettings { it.copy(takeoverWhenIdle = enabled) } },
-                    takeoverWhenMusic = settings.takeoverWhenMusic,
-                    onTakeoverWhenMusicChanged = { enabled -> updateSettings { it.copy(takeoverWhenMusic = enabled) } },
-                    takeoverWhenCall = settings.takeoverWhenCall,
-                    onTakeoverWhenCallChanged = { enabled -> updateSettings { it.copy(takeoverWhenCall = enabled) } },
-
-                    takeoverWhenRingingCall = settings.takeoverWhenRingingCall,
-                    onTakeoverWhenRingingCallChanged = { enabled -> updateSettings { it.copy(takeoverWhenRingingCall = enabled) } },
-                    takeoverWhenMediaStart = settings.takeoverWhenMediaStart,
-                    onTakeoverWhenMediaStartChanged = { enabled -> updateSettings { it.copy(takeoverWhenMediaStart = enabled) } },
-                )
-            }
-
-            item(key = "spacer_microphone") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "microphoneState") {
-                val id = ControlCommandIdentifier.MIC_MODE
-
-                val selectedModeText =
-                    when (state.effectiveControl(id, settings)?.getOrNull(0) ?: if (dongle) null else 0x00.toByte()) {
-                        null -> stringResource(R.string.dongle_unknown)
-                        0x00.toByte() -> stringResource(R.string.microphone_automatic)
-                        0x01.toByte() -> stringResource(R.string.microphone_always_right)
-                        0x02.toByte() -> stringResource(R.string.microphone_always_left)
-                        else -> stringResource(R.string.microphone_automatic)
+                    pauseWhenRemoved = settings.hostAutoPause.takeUnless { dongle },
+                    onPauseWhenRemovedChanged = { enabled -> updateSettings { it.copy(hostAutoPause = enabled) } },
+                ) {
+                    if (!dongle) {
+                        styledToggle(
+                            label = stringResource(R.string.show_island_popup),
+                            description = stringResource(R.string.show_island_popup_description),
+                            checked = settings.showIslandPopup,
+                            onCheckedChange = { enabled -> updateSettings { it.copy(showIslandPopup = enabled) } },
+                        )
                     }
-
-                StyledListItem(
-                    contentText = stringResource(R.string.microphone_mode),
-                    supportingText = selectedModeText,
-                    onClick = navigateToMicrophoneSettings,
-                    enabled = !dongle || canWriteControl(id),
-                )
-            }
-
-            if (baseCapabilities.contains(BaseCapability.SLEEP_DETECTION)) {
-                item(key = "spacer_sleep") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "sleep_detection") {
-                    val id = ControlCommandIdentifier.SLEEP_DETECTION_CONFIG
-                    StyledToggle(
-                        label = stringResource(R.string.sleep_detection),
-                        checked = state.effectiveControl(id, settings)?.getOrNull(0) == 0x01.toByte(),
-                        enabled = canWriteControl(id),
-                        onCheckedChange = { setControlCommandBoolean(id, it) },
-                    )
-                }
-            }
-
-            if (!dongle && baseCapabilities.contains(BaseCapability.HEAD_GESTURES)) {
-                item(key = "spacer_head_tracking") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "head_tracking") {
-                    StyledListItem(
-                        contentText = stringResource(R.string.head_gestures),
-                        supportingText = if (settings.headGesturesEnabled) stringResource(R.string.on) else stringResource(R.string.off),
-                        onClick = navigateToHeadTracking
-                    )
-                }
-            }
-
-            if (!dongle || ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE in state.controlStates) {
-            item(key = "spacer_dynamic_end_of_charge") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "dynamic_end_of_charge") {
-                StyledToggle(
-                    label = stringResource(R.string.optimized_charging),
-                    description = stringResource(R.string.optimized_charging_description),
-                    enabled = canWriteControl(ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE),
-                    checked = state.effectiveControl(ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE, settings)?.getOrNull(0) == 0x01.toByte(),
-                    onCheckedChange = { setControlCommandBoolean(ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE, it) }
-                )
-            }
-
-            }
-
-            if (!dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 && navigateToBatteryHealth != null) {
-                item(key = "spacer_battery_health") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "battery_health") {
-                    StyledListItem(
-                        contentText = stringResource(R.string.battery_health_title),
-                        onClick = navigateToBatteryHealth,
-                    )
+                    if (BaseCapability.SLEEP_DETECTION in baseCapabilities) {
+                        val id = ControlCommandIdentifier.SLEEP_DETECTION_CONFIG
+                        styledToggle(
+                            label = stringResource(R.string.sleep_detection),
+                            checked = state.effectiveControl(id, settings)?.firstOrNull() == 1.toByte(),
+                            enabled = canWriteControl(id),
+                            onCheckedChange = { setControlCommandBoolean(id, it) },
+                        )
+                    }
                 }
             }
 
             item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "accessibility") {
-                StyledListItem(
-                    contentText = stringResource(R.string.accessibility), onClick = navigateToAccessibility
-                )
+                StyledList {
+                    if (!dongle && BaseCapability.HEAD_GESTURES in baseCapabilities) {
+                        styledListItem(
+                            contentText = stringResource(R.string.head_gestures),
+                            supportingText = stringResource(if (settings.headGesturesEnabled) R.string.on else R.string.off),
+                            onClick = navigateToHeadTracking,
+                        )
+                    }
+                    styledListItem(contentText = stringResource(R.string.accessibility), onClick = navigateToAccessibility)
+                }
+            }
+
+            val chargeLimit = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
+            if (openBatteryHealth == null && (!dongle || chargeLimit in state.controlStates)) {
+                item(key = "spacer_dynamic_end_of_charge") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "dynamic_end_of_charge") {
+                    ChargingSettings(
+                        optimizedCharge = state.effectiveControl(chargeLimit, settings)?.firstOrNull() == 1.toByte(),
+                        optimizedChargeEnabled = canWriteControl(chargeLimit),
+                        onOptimizedChargeChanged = { setControlCommandBoolean(chargeLimit, it) },
+                        cacheDisconnectedBattery = settings.cacheDisconnectedComponentBattery.takeUnless { dongle },
+                        onCacheDisconnectedBatteryChanged = { enabled ->
+                            updateSettings { it.copy(cacheDisconnectedComponentBattery = enabled) }
+                        },
+                    )
+                }
             }
 
             item(key = "spacer_about") { Spacer(modifier = Modifier.height(32.dp)) }
@@ -604,7 +561,10 @@ fun AppleSettingsScreen(
                     actualModel = metadata.modelNumber,
                     serialNumbers = listOf(metadata.serialNumber, metadata.leftSerialNumber, metadata.rightSerialNumber),
                     version = metadata.publicFirmware,
-                    navigateToVersion = navigateToVersion
+                    navigateToVersion = navigateToVersion,
+                    firmwareUpdates = !dongle && metadata.model != AirPodsModel.UNKNOWN,
+                    deviceName = metadata.name,
+                    navigateToRename = navigateToRename.takeUnless { dongle },
                 )
             }
 
@@ -631,15 +591,6 @@ fun AppleSettingsScreen(
             item(key = "spacer_debug") { Spacer(modifier = Modifier.height(16.dp)) }
 
             if (debugMode) {
-                item(key = "show_cached_battery") {
-                    StyledToggle(
-                        label = "show cached battery",
-                        checked = settings.cacheDisconnectedComponentBattery,
-                        onCheckedChange = { enabled ->
-                            updateSettings { it.copy(cacheDisconnectedComponentBattery = enabled) }
-                        }
-                    )
-                }
                 item(key = "debug_button") {
                     StyledListItem(
                         contentText = "debug",

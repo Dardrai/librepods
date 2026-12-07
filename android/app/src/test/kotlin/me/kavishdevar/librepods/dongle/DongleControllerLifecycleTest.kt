@@ -967,7 +967,7 @@ class DongleControllerLifecycleTest {
     private fun attachService(): LibrePodsService = Robolectric.buildService(LibrePodsService::class.java).get().also {
         service = it
         serviceField("dongleControls\$delegate").set(it, lazyOf(controller))
-        serviceField("companionBridge\$delegate").set(it, lazyOf(mock(ShizukuAudioClient::class.java)))
+        serviceField("audioBridge\$delegate").set(it, lazyOf(mock(ShizukuAudioClient::class.java)))
     }
 
     private fun observedRoute(service: LibrePodsService) {

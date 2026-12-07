@@ -2,6 +2,7 @@
 <resources>
     <string name="battery_health_title">Battery Health</string>
     <string name="battery_health_charge_level">Charge level</string>
+    <string name="battery_charging_settings">Charging settings</string>
     <string name="battery_health_charge_last_seen">Last seen</string>
     <string name="battery_health_charge_charging">Charging</string>
     <string name="battery_health_charge_optimized">Optimized charging</string>

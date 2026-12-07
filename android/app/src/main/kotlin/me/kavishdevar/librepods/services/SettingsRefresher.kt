@@ -34,7 +34,6 @@ internal class SettingsRefresher(
     private val callActive: () -> Boolean,
     /** Microphone ownership or a blocked BLE capture. */
     private val captureBusy: () -> Boolean,
-    private val companionBusy: () -> Boolean,
 ) {
     private class SettingsRefresh(val device: AppleDevice, val controller: ExperimentalAudioController) {
         val failure = AtomicReference<DeviceSettingsRefreshResult?>()
@@ -49,7 +48,6 @@ internal class SettingsRefresher(
     fun readiness(device: AppleDevice): DeviceSettingsRefreshResult? {
         if (destroying()) return DeviceSettingsRefreshResult.UNAVAILABLE
         if (settingsRefreshes.containsKey(device.macAddress)) return DeviceSettingsRefreshResult.ALREADY_RUNNING
-        if (companionBusy()) return DeviceSettingsRefreshResult.ALREADY_RUNNING
         if (!deviceIsCurrent(device) || device.aacp.captureAudioSocket() == null)
             return DeviceSettingsRefreshResult.NOT_CONNECTED
         if (callActive()) return DeviceSettingsRefreshResult.CALL_ACTIVE

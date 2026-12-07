@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
+import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -33,26 +34,16 @@ fun ConnectionSettings(
     onAutomaticEarDetectionChanged: (Boolean) -> Unit,
     automaticConnectionEnabled: Boolean,
     onAutomaticConnectionChanged: (Boolean) -> Unit,
-    takeoverWhenDisconnected: Boolean,
-    onTakeoverWhenDisconnectedChanged: (Boolean) -> Unit,
-    takeoverWhenIdle: Boolean,
-    onTakeoverWhenIdleChanged: (Boolean) -> Unit,
-    takeoverWhenMusic: Boolean,
-    onTakeoverWhenMusicChanged: (Boolean) -> Unit,
-    takeoverWhenCall: Boolean,
-    onTakeoverWhenCallChanged: (Boolean) -> Unit,
-
-    takeoverWhenRingingCall: Boolean,
-    onTakeoverWhenRingingCallChanged: (Boolean) -> Unit,
-    takeoverWhenMediaStart: Boolean,
-    onTakeoverWhenMediaStartChanged: (Boolean) -> Unit,
+    pauseWhenRemoved: Boolean? = null,
+    onPauseWhenRemovedChanged: (Boolean) -> Unit = {},
     earDetectionEnabled: Boolean = true,
     showAutomaticConnection: Boolean = true,
     automaticConnectionWritable: Boolean = true,
     earDetectionDescription: String? = null,
+    additionalControls: @Composable StyledListScope.() -> Unit = {},
 
 ) {
-    StyledList {
+    StyledList(title = stringResource(R.string.airpods_connection_settings)) {
         styledToggle(
             label = stringResource(R.string.ear_detection),
             checked = automaticEarDetectionEnabled,
@@ -60,6 +51,17 @@ fun ConnectionSettings(
             description = earDetectionDescription,
             onCheckedChange = onAutomaticEarDetectionChanged
         )
+
+        if (pauseWhenRemoved != null) {
+            styledToggle(
+                label = stringResource(R.string.pause_when_removed),
+                description = stringResource(if (automaticEarDetectionEnabled) R.string.pause_when_removed_description
+                    else R.string.pause_when_removed_ear_detection_required),
+                checked = pauseWhenRemoved,
+                enabled = automaticEarDetectionEnabled,
+                onCheckedChange = onPauseWhenRemovedChanged,
+            )
+        }
 
         if (showAutomaticConnection) styledToggle(
             label = stringResource(R.string.automatically_connect),
@@ -69,48 +71,6 @@ fun ConnectionSettings(
             onCheckedChange = onAutomaticConnectionChanged
         )
 
+        additionalControls()
     }
-
-//    StyledList(title = stringResource(R.string.takeover_airpods_state)) {
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_disconnected),
-//            description = stringResource(R.string.takeover_disconnected_desc),
-//            checked = takeoverWhenDisconnected,
-//            onCheckedChange = onTakeoverWhenDisconnectedChanged,
-//        )
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_idle),
-//            description = stringResource(R.string.takeover_idle_desc),
-//            checked = takeoverWhenIdle,
-//            onCheckedChange = onTakeoverWhenIdleChanged,
-//        )
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_music),
-//            description = stringResource(R.string.takeover_music_desc),
-//            checked = takeoverWhenMusic,
-//            onCheckedChange = onTakeoverWhenMusicChanged,
-//        )
-//
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_call),
-//            description = stringResource(R.string.takeover_call_desc),
-//            checked = takeoverWhenCall,
-//            onCheckedChange = onTakeoverWhenCallChanged,
-//        )
-//    }
-//
-//    StyledList(title = stringResource(R.string.takeover_phone_state)) {
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_ringing_call),
-//            description = stringResource(R.string.takeover_ringing_call_desc),
-//            checked = takeoverWhenRingingCall,
-//            onCheckedChange = onTakeoverWhenRingingCallChanged,
-//        )
-//        StyledToggle(
-//            label = stringResource(R.string.takeover_media_start),
-//            description = stringResource(R.string.takeover_media_start_desc),
-//            checked = takeoverWhenMediaStart,
-//            onCheckedChange = onTakeoverWhenMediaStartChanged,
-//        )
-//    }
 }

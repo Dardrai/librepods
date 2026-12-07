@@ -42,7 +42,10 @@ fun AboutCard(
     actualModel: String,
     serialNumbers: List<String>,
     version: String?,
-    navigateToVersion: () -> Unit
+    navigateToVersion: () -> Unit,
+    firmwareUpdates: Boolean = false,
+    deviceName: String? = null,
+    navigateToRename: (() -> Unit)? = null,
 ) {
     val serialNumbers = listOf(
         richText(serialNumbers[0]),
@@ -53,6 +56,11 @@ fun AboutCard(
     val serialNumber = remember { mutableIntStateOf(0) }
 
     StyledList(title = stringResource(R.string.about)) {
+        if (navigateToRename != null) {
+            styledListItem(contentText = stringResource(R.string.name), supportingText = deviceName,
+                onClick = navigateToRename)
+        }
+
         styledListItem(
             contentText = stringResource(R.string.model_name),
             supportingText = modelName
@@ -76,18 +84,11 @@ fun AboutCard(
             onClick = { serialNumber.intValue = (serialNumber.intValue + 1) % serialNumbers.size }
         )
 
-        if (version != null) {
-            styledListItem(
-                contentText = stringResource(R.string.version),
-                supportingText = version,
-                onClick = navigateToVersion,
-            )
-        } else {
-            styledListItem(
-                contentText = stringResource(R.string.version),
-                onClick = navigateToVersion,
-            )
-        }
+        styledListItem(
+            contentText = stringResource(if (firmwareUpdates) R.string.firmware_update_status else R.string.version),
+            supportingText = version,
+            onClick = navigateToVersion,
+        )
     }
 }
 

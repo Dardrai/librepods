@@ -23,11 +23,13 @@ import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
+import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 
 @Composable
 fun AppInfoCard(
     navigateToReleaseNotesScreen: (() -> Unit)? = null,
+    openFirmwareNotificationSettings: (() -> Unit)? = null,
 ) {
     StyledList(title = stringResource(R.string.about)) {
         styledListItem(
@@ -45,5 +47,14 @@ fun AppInfoCard(
             contentText = stringResource(R.string.build_type),
             supportingText = BuildConfig.BUILD_TYPE,
         )
+
+        if (openFirmwareNotificationSettings != null) {
+            styledListItem(
+                contentText = stringResource(R.string.firmware_notification_settings),
+                supportingText = stringResource(R.string.firmware_notification_settings_description),
+                orientation = StyledListItemOrientation.Vertical,
+                onClick = openFirmwareNotificationSettings,
+            )
+        }
     }
 }

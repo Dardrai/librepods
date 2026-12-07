@@ -20,10 +20,6 @@ data class AppleSettings(
     val nativeGameAdaptiveBuffer: Boolean = false,
     val experimentalHearingCapability: Boolean = false,
     val experimentalMacSourceAnnouncement: Boolean = false,
-    val callTakeoverEnabled: Boolean = false,
-    val callReturnEnabled: Boolean = true,
-    // Permission and consent are local; a synced desired policy cannot enable call monitoring.
-    val callTakeoverConsent: Boolean = false,
     val savedUnconfirmedChoices: Map<String, String> = emptyMap(),
 
     val cacheDisconnectedComponentBattery: Boolean = true,

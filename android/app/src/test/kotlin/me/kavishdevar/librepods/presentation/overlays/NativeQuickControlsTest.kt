@@ -11,7 +11,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +24,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.bluetooth.HearingModeSocketShadow
-import me.kavishdevar.librepods.companion.PosixAtomicFileShadow
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.ControlCommandPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
@@ -47,7 +45,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class, shadows = [HearingModeSocketShadow::class, PosixAtomicFileShadow::class])
+@Config(sdk = [35], application = Application::class, shadows = [HearingModeSocketShadow::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class NativeQuickControlsTest {
     private val awareness = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
@@ -201,7 +199,7 @@ class NativeQuickControlsTest {
             assertTrue(f.device.settings.value.earDetectionEnabled)
             f.release.countDown()
             f.await { !f.device.settings.value.earDetectionEnabled }
-            assertFalse(f.device.settings.value.hostAutoPause)
+            assertTrue(f.device.settings.value.hostAutoPause)
             assertEquals("off", f.device.settings.value.savedUnconfirmedChoices["desired_ear_detection"])
             assertTrue(f.controls.edit(ear, 2))
             f.await { f.device.settings.value.earDetectionEnabled }
@@ -294,7 +292,6 @@ class NativeQuickControlsTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         lateinit var controls: NativeQuickControls
         val failures = CopyOnWriteArrayList<ControlCommandIdentifier>()
-        val preferenceFailures = AtomicInteger()
         val admitted = AtomicBoolean(true)
         val socket = Shadow.newInstanceOf(BluetoothSocket::class.java).apply { connect() }
         val sockets = mutableListOf(socket)
@@ -304,7 +301,6 @@ class NativeQuickControlsTest {
         val state = ReflectionHelpers.getField<MutableStateFlow<AppleState>>(device, "_state")
         val connection = ReflectionHelpers.getField<MutableStateFlow<Int>>(device, "_connectionNumber")
         init {
-            device.onSettingsSaveFailed = { preferenceFailures.incrementAndGet() }
             ReflectionHelpers.setField(device.aacp, "socket", socket)
             val reports = mapOf(ControlCommandIdentifier.LISTENING_MODE to byteArrayOf(3),
                 ControlCommandIdentifier.AUTO_ANC_STRENGTH to byteArrayOf(50),
@@ -343,7 +339,7 @@ class NativeQuickControlsTest {
                 withTimeout(2_000) { while (!condition()) { controls.observe(); shadowOf(Looper.getMainLooper()).idle(); delay(5) } }
             } catch (timeout: TimeoutCancellationException) {
                 throw AssertionError("Synthetic writes=${writes()}, ear=${device.settings.value.earDetectionEnabled}, " +
-                    "host=${device.settings.value.hostAutoPause}, failures=$failures, preferenceFailures=${preferenceFailures.get()}", timeout)
+                    "host=${device.settings.value.hostAutoPause}, failures=$failures", timeout)
             }
         }
         suspend fun awaitSettled() {

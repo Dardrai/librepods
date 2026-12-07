@@ -1,5 +1,7 @@
 # NTPods and LibrePods companion protocol v2
 
+> Historical reference. LibrePods for Android no longer supports direct PC Bluetooth linking.
+
 This contract covers app-directed transfer and selected local-preference sync between an
 already paired Windows PC and Android phone. Each host keeps its configured
 Bluetooth identity. Android's Apple-identity route additionally requires a live
@@ -92,7 +94,7 @@ Reject duplicate or unknown keys, wrong directions, other message types, nonzero
 device; the Android client checks both. An unapproved socket peer is rejected
 before provisioning. Failure responses expose neither the entered code nor a
 persistent key. The ordinary companion validator rejects all three setup types.
-The shared synthetic cases live in `companion-pairing-v2.json` in the Windows
+The shared synthetic cases were published in `companion-pairing-v2.json` in the Windows
 backend fixtures and Android test resources.
 
 After checking the code, the PC generates an independent cryptographically random
@@ -769,7 +771,7 @@ client proof = 2a6ab41f49a296aae9cf74fb70c56c9998912c7e0c022b24ce2209f1c347fca4
 
 The full v2 schema/auth fixtures are identical in
 `ntpods/windows/daemon/tests/fixtures/companion-v2.json` and
-`librepods-rewrite/android/app/src/test/resources/companion-v2.json`.
+`the former Android test fixtures`.
 
 Required software checks cover preference conflicts, durable-write failures,
 no echo, reconnect reconciliation, stale call origin, call end before and after

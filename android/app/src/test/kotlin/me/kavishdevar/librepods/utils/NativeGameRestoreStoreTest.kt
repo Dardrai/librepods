@@ -3,7 +3,6 @@ package me.kavishdevar.librepods.utils
 
 import android.app.Application
 import java.io.File
-import me.kavishdevar.librepods.companion.PosixAtomicFileShadow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test

@@ -49,7 +49,7 @@ class SettingsRefresherTest {
     private val request = mock(AACPManager.ControlSessionRefresh::class.java)
     @Volatile private var current = true
     private val refresher = SettingsRefresher(scope, { false }, { controller.takeIf { _ -> it == address } },
-        { current }, { false }, { false }, { false })
+        { current }, { false }, { false })
 
     init {
         Dispatchers.setMain(UnconfinedTestDispatcher())

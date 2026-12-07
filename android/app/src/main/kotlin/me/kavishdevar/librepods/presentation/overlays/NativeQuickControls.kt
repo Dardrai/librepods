@@ -54,7 +54,7 @@ internal class NativeQuickControls(private val device: AppleDevice, private val 
                             if (written && owns(owner)) {
                                 if (id in ordinary) accepted[id] = Choice(value, owner.connection)
                                 if (id == ControlCommandIdentifier.EAR_DETECTION_CONFIG)
-                                    device.updateSettings { it.copy(earDetectionEnabled = value == 2L, hostAutoPause = value == 2L) }
+                                    device.updateSettings { it.copy(earDetectionEnabled = value == 2L) }
                             }
                             written
                         }

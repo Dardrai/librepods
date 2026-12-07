@@ -30,7 +30,7 @@ class BackgroundAudioAccessLifecycleTest {
         `when`(bridge.isRoot).thenReturn(true)
         `when`(bridge.ensureOwnBackgroundAudio()).thenAnswer { allowed.value = true; true }
         field("backgroundAudioAccess\$delegate").set(service, lazyOf(access))
-        field("companionBridge\$delegate").set(service, lazyOf(bridge))
+        field("audioBridge\$delegate").set(service, lazyOf(bridge))
         field("startedWithPermissions").set(service, true)
         mockStatic(Shizuku::class.java).use { shizuku ->
             try {

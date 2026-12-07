@@ -23,7 +23,6 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.util.AtomicFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -35,15 +34,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.LibrePodsApplication
-import me.kavishdevar.librepods.companion.CompanionHoldStore
-import me.kavishdevar.librepods.companion.CompanionHandoffController
-import me.kavishdevar.librepods.companion.PosixAtomicFileShadow
 import me.kavishdevar.librepods.audio.ExperimentalAudioController
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
@@ -64,10 +57,8 @@ import me.kavishdevar.librepods.shizuku.A2dpRecoveryGuard
 import me.kavishdevar.librepods.shizuku.BluetoothVolumeSync
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import org.junit.After
-import org.junit.Rule
 import org.junit.Assert.*
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.*
@@ -82,8 +73,6 @@ import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
-import java.io.File
-import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -95,11 +84,8 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [37], application = Application::class, shadows = [PosixAtomicFileShadow::class])
+@Config(sdk = [37], application = Application::class)
 class NearbyDeviceConnectionTest {
-    @get:Rule val holdFiles = TemporaryFolder()
-    private val heldFile by lazy { AtomicFile(File(holdFiles.root, "holds")) }
-    private val holdStore by lazy { CompanionHoldStore(heldFile) }
     private val service = Robolectric.buildService(LibrePodsService::class.java).get()
     private val app = LibrePodsApplication()
     private val address = MacAddress("00:11:22:33:44:55")
@@ -124,8 +110,6 @@ class NearbyDeviceConnectionTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
             Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         ReflectionHelpers.setField(service, "mApplication", app)
-        holdsField("ready").set(companionHolds(), true)
-        field("companionHoldStore\$delegate").set(service, lazy { holdStore })
         ReflectionHelpers.setField(app, "islandWindow", mock(IslandWindow::class.java))
         `when`(bluetooth.address).thenReturn(address.value)
         `when`(bluetooth.bondState).thenReturn(BluetoothDevice.BOND_BONDED)
@@ -243,71 +227,6 @@ class NearbyDeviceConnectionTest {
         verifyNoInteractions(bridge)
     }
 
-    @Test fun aPassiveCallbackAdmittedBeforeHandoffCannotConnectAfterItsMainDispatch() = runBlocking<Unit> {
-        val main = StandardTestDispatcher()
-        Dispatchers.setMain(main)
-        try {
-            connectionState.value = ConnectionState.AVAILABLE
-            publishOutput()
-            @Suppress("UNCHECKED_CAST")
-            val held = holdsField("released").get(companionHolds()) as MutableSet<MacAddress>
-            @Suppress("UNCHECKED_CAST")
-            val operations = handoffField("operations").get(handoffHost()) as MutableMap<MacAddress, Any>
-            for (releaseStarted in listOf(true, false)) {
-                val callback = launch(start = CoroutineStart.UNDISPATCHED) { attachNativeAudio() }
-                assertTrue("The admitted callback must wait for its Main dispatch", callback.isActive)
-                if (releaseStarted) held += address else operations[address] = Any()
-                main.scheduler.runCurrent()
-                callback.join()
-                verify(device, never()).connect(anyCurrent())
-                verifyNoInteractions(bridge)
-                held.clear(); operations.clear()
-            }
-        } finally { Dispatchers.resetMain() }
-    }
-
-    @Test fun aRestoredHoldAllowsExistingRouteControlButOnlyAnExplicitConnectClearsThatPair() = runBlocking<Unit> {
-        val other = "00:11:22:33:44:66"
-        holdStore.save(setOf(address.value, other))
-        companionHolds().restore()
-        connectionState.value = ConnectionState.AVAILABLE
-        publishOutput()
-        attachNativeAudio()
-        verify(device).connect(anyCurrent())
-        assertEquals(setOf(address.value, other), CompanionHoldStore(heldFile).load())
-        verifyNoInteractions(bridge)
-        `when`(device.connect(anyCurrent(), anyPending())).thenAnswer { connectionState.value = ConnectionState.CONNECTED; true }
-        assertTrue(service.connectNearbyDevice(device))
-        assertEquals(setOf(other), CompanionHoldStore(heldFile).load())
-        verify(device).connect(anyCurrent(), anyPending())
-        verifyNoInteractions(bridge)
-    }
-
-    @Test fun theSavedPhoneActionReconnectsControlWithoutAnOnlineCompanionOrNativeProfileMutation() = runBlocking<Unit> {
-        val companion = mock(CompanionHandoffController::class.java)
-        `when`(companion.linkedDevice()).thenReturn(address.value)
-        field("companion").set(service, companion)
-        val bluetoothManager = mock(BluetoothManager::class.java)
-        val adapter = mock(BluetoothAdapter::class.java)
-        `when`(bluetoothManager.adapter).thenReturn(adapter)
-        `when`(adapter.isEnabled).thenReturn(true)
-        Shadow.extract<ShadowContextImpl>(service.baseContext).setSystemService(Context.BLUETOOTH_SERVICE, bluetoothManager)
-        holdStore.save(setOf(address.value))
-        companionHolds().restore()
-        connectionState.value = ConnectionState.AVAILABLE
-        publishOutput()
-        `when`(device.connect(anyCurrent(), anyPending())).thenAnswer { invocation ->
-            assertTrue(invocation.getArgument<() -> Boolean>(0).invoke())
-            assertTrue("The explicit phone choice must be durable before control can reconnect", holdStore.load().isEmpty())
-            connectionState.value = ConnectionState.CONNECTED
-            true
-        }
-        assertTrue(service.connectCompanionPhone())
-        verify(companion).beginLocalIntent()
-        verify(device).connect(anyCurrent(), anyPending())
-        verifyNoInteractions(bridge)
-    }
-
     @Test fun aFailedControlAttachmentCannotReportSuccessJustBecausePhoneAudioAlreadyWorks() = runBlocking<Unit> {
         connectionState.value = ConnectionState.AVAILABLE
         publishOutput()
@@ -368,14 +287,6 @@ class NearbyDeviceConnectionTest {
     }
 
     @Test fun aNewerDisconnectRetiresTheAlreadyLocalControlWorkerWithoutChangingNativeAudio() = runBlocking<Unit> {
-        val companion = mock(CompanionHandoffController::class.java)
-        val intent = AtomicInteger()
-        doAnswer { intent.incrementAndGet(); null }.`when`(companion).invalidate()
-        `when`(companion.beginLocalIntent()).thenAnswer {
-            val captured = intent.incrementAndGet()
-            return@thenAnswer { intent.get() == captured }
-        }
-        field("companion").set(service, companion)
         connectionState.value = ConnectionState.AVAILABLE
         publishOutput()
         val pending = mock(BluetoothSocket::class.java)
@@ -398,7 +309,7 @@ class NearbyDeviceConnectionTest {
             var result: Boolean? = null
             val request = launch(start = CoroutineStart.UNDISPATCHED) { result = service.connectNearbyDevice(device) }
             assertTrue(entered.await(1, TimeUnit.SECONDS))
-            companion.invalidate()
+            (field("nearbyConnector").get(service) as NearbyConnector).retireIntent()
             withTimeout(1_000) { request.join(); while (!completed.get()) delay(10) }
             assertEquals(false, result)
             verify(aacp, atLeastOnce()).cancelPendingConnect(same(pending) ?: pending)
@@ -421,30 +332,6 @@ class NearbyDeviceConnectionTest {
         }
         assertFalse(service.connectNearbyDevice(device))
         verify(aacp, atLeastOnce()).cancelPendingConnect(same(pending) ?: pending)
-        verifyNoInteractions(bridge)
-    }
-
-    @Test fun unreadableHoldStorageBlocksPassiveAndExplicitConnections() = runBlocking<Unit> {
-        heldFile.baseFile.writeText("not valid")
-        companionHolds().restore()
-        connectionState.value = ConnectionState.AVAILABLE
-        publishOutput()
-        attachNativeAudio()
-        assertFalse(service.connectNearbyDevice(device))
-        verify(device, never()).connect(anyCurrent())
-        verifyNoInteractions(bridge)
-    }
-
-    @Test fun aFailedDurableClearCannotAcquireOrEraseTheRuntimeHold() = runBlocking<Unit> {
-        holdStore.save(setOf(address.value))
-        companionHolds().restore()
-        val failing = spy(heldFile)
-        doThrow(IOException("Write unavailable")).`when`(failing).startWrite()
-        field("companionHoldStore\$delegate").set(service, lazyOf(CompanionHoldStore(failing)))
-        publishOutput()
-        assertFalse(service.connectNearbyDevice(device))
-        assertTrue((holdsField("released").get(companionHolds()) as Set<*>).contains(address))
-        assertEquals(setOf(address.value), CompanionHoldStore(heldFile).load())
         verifyNoInteractions(bridge)
     }
 
@@ -1090,9 +977,5 @@ class NearbyDeviceConnectionTest {
     private fun anyPending(): (BluetoothSocket) -> Unit = any<(BluetoothSocket) -> Unit>() ?: {}
     private fun anySocket(): BluetoothSocket = any<BluetoothSocket>() ?: socketMatcherFallback
     private fun selectedAddress(): String = eq(address.value) ?: address.value
-    private fun companionHolds() = field("companionHolds").get(service) as CompanionHolds
-    private fun holdsField(name: String) = CompanionHolds::class.java.getDeclaredField(name).apply { isAccessible = true }
-    private fun handoffHost() = field("handoffHost").get(service) as CompanionHandoffHost
-    private fun handoffField(name: String) = CompanionHandoffHost::class.java.getDeclaredField(name).apply { isAccessible = true }
     private fun field(name: String) = LibrePodsService::class.java.getDeclaredField(name).apply { isAccessible = true }
 }

@@ -47,13 +47,20 @@ import me.kavishdevar.librepods.core.data.apple.BatteryHealthReport
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatteryStatus
+import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
+import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import java.text.NumberFormat
 import java.util.Date
 
 @Composable
-internal fun BatteryHealthScreen(health: BatteryHealth, battery: Set<Battery>, onBack: (() -> Unit)?) {
+internal fun BatteryHealthScreen(
+    health: BatteryHealth,
+    battery: Set<Battery>,
+    onBack: (() -> Unit)?,
+    charging: (@Composable () -> Unit)? = null,
+) {
     StyledScaffold(
         title = stringResource(R.string.battery_health_title),
         navigateBack = onBack,
@@ -68,6 +75,7 @@ internal fun BatteryHealthScreen(health: BatteryHealth, battery: Set<Battery>, o
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 ChargeOverview(battery)
+                charging?.invoke()
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SectionTitle(stringResource(R.string.battery_health_reports))
                     BatteryHealthSection(stringResource(R.string.battery_health_left), health.left)
@@ -77,6 +85,33 @@ internal fun BatteryHealthScreen(health: BatteryHealth, battery: Set<Battery>, o
                     BatteryHealthSection(stringResource(R.string.battery_health_case), health.case, showWireless = true)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ChargingSettings(
+    optimizedCharge: Boolean,
+    optimizedChargeEnabled: Boolean,
+    onOptimizedChargeChanged: (Boolean) -> Unit,
+    cacheDisconnectedBattery: Boolean? = null,
+    onCacheDisconnectedBatteryChanged: (Boolean) -> Unit = {},
+) {
+    StyledList(title = stringResource(R.string.battery_charging_settings)) {
+        styledToggle(
+            label = stringResource(R.string.optimized_charging),
+            description = stringResource(R.string.optimized_charging_description),
+            checked = optimizedCharge,
+            enabled = optimizedChargeEnabled,
+            onCheckedChange = onOptimizedChargeChanged,
+        )
+        if (cacheDisconnectedBattery != null) {
+            styledToggle(
+                label = stringResource(R.string.keep_disconnected_battery),
+                description = stringResource(R.string.keep_disconnected_battery_description),
+                checked = cacheDisconnectedBattery,
+                onCheckedChange = onCacheDisconnectedBatteryChanged,
+            )
         }
     }
 }

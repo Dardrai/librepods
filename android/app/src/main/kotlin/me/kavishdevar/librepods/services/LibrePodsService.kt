@@ -1,8 +1,6 @@
 package me.kavishdevar.librepods.services
 
 
-import me.kavishdevar.librepods.core.data.recording.Recording
-import me.kavishdevar.librepods.core.utils.redactMac
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -124,14 +122,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaInstant
 import rikka.shizuku.Shizuku
-import me.kavishdevar.librepods.companion.CompanionHandoffController
-import me.kavishdevar.librepods.companion.CompanionHoldStore
-import me.kavishdevar.librepods.companion.CompanionPreferences
-import me.kavishdevar.librepods.companion.CompanionPreferenceAdapter
-import me.kavishdevar.librepods.companion.CompanionCallMonitor
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import me.kavishdevar.librepods.utils.BluetoothIdentitySettings
-import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import java.io.FileDescriptor
 import java.io.PrintWriter
 
@@ -141,7 +133,6 @@ private const val STEM_ACTIONS_TAG = "StemActions"
 private const val STOP_MICROPHONE = "me.kavishdevar.librepods.STOP_MICROPHONE"
 private const val STOP_COMMUNICATION = "me.kavishdevar.librepods.STOP_COMMUNICATION"
 private const val A2DP_ACTIVE_DEVICE_CHANGED = "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
-private const val HEADSET_ACTIVE_DEVICE_CHANGED = "android.bluetooth.headset.profile.action.ACTIVE_DEVICE_CHANGED"
 
 /** Notification listening-mode buttons paired with the ANC_MODE value the service expects (1 off, 2 ANC, 3 transparency, 4 adaptive). */
 private val NOTIFICATION_LISTENING_MODE_BUTTONS = listOf(
@@ -167,13 +158,9 @@ class LibrePodsService: Service() {
             writer.println("settings devices=${activeDevices.size}")
             activeDevices.forEachIndexed { index, device ->
                 dumpNativeSettings(writer, index, device, gameControllers[device.macAddress]?.state?.value)
-                writer.println("settings_route device_index=$index bridge_connected=${companionBridge.state.value.connected} " +
+                writer.println("settings_route device_index=$index bridge_connected=${audioBridge.state.value.connected} " +
                     "route_matches=${MediaController.isMediaRoute(device.macAddress.value)}")
             }
-            return
-        }
-        if (args?.contains("--companion-media") == true) {
-            handoffHost.dumpMedia(writer)
             return
         }
         if (args?.contains("--dongle-volume") != true) return
@@ -198,30 +185,7 @@ class LibrePodsService: Service() {
     private val audioDevices = ConcurrentHashMap<MacAddress, AppleDevice>()
     private val audioJobs = ConcurrentHashMap<MacAddress, Job>()
     private val sensorSuspensions = ConcurrentHashMap<MacAddress, Channel<Boolean>>()
-    private val companionHoldStore by lazy { CompanionHoldStore(this) }
-    private val companionHolds: CompanionHolds = CompanionHolds { companionHoldStore }
-    private var companion: CompanionHandoffController? = null
-    val companionHandoff get() = companion
-    val companionAudioAvailability get() = companionBridge.state
-    fun companionMediaAvailable(): Boolean = companionBridge.state.value.connected
-    private val companionBridge by lazy { ShizukuAudioClient(this) }
-    private val companionPreferenceAdapter by lazy {
-        CompanionPreferenceAdapter(appDataRepository, appleRepository,
-            { address -> devices.value[MacAddress(address)] as? AppleDevice }, { companion?.invalidate(); companionBridge.cancelOwnedMedia() },
-            { device, value ->
-                companionSettingsWriters.getOrPut(device.macAddress) { Mutex() }.withLock {
-                    if (device.settings.value != value) false else {
-                        appleRepository.saveSettings(device.macAddress, value)
-                        device.settings.value == value
-                    }
-                }
-            })
-    }
-    private val companionPreferences by lazy { CompanionPreferences(this, companionPreferenceAdapter::read, companionPreferenceAdapter::apply,
-        companionPreferenceAdapter::supports, { device, key -> me.kavishdevar.librepods.core.devices.LocalPreferenceEdits.token(this, device, key) }) }
-    private val companionCalls by lazy { CompanionCallMonitor(this, serviceScope) { state, fresh -> companion?.onCallState(state, fresh) } }
-    private var companionCallMonitorJob: Job? = null
-    private val companionSettingsWriters = ConcurrentHashMap<MacAddress, Mutex>()
+    private val audioBridge by lazy { ShizukuAudioClient(this) }
     private var microphonePermissionMonitor: Job? = null
     private val audioControllers get() = (application as LibrePodsApplication).experimentalAudioControllers
     private val communicationControllers get() = (application as LibrePodsApplication).communicationAudioControllers
@@ -232,10 +196,9 @@ class LibrePodsService: Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val firmwareNotifications by lazy { FirmwareUpdateNotifications(this) }
     private val settingsRefresher: SettingsRefresher = SettingsRefresher(serviceScope, { destroying }, { audioControllers[it] },
-        ::refreshDeviceIsCurrent, ::callBlocksSettingsRefresh, { microphoneOwners.isNotEmpty() || bleCaptureBlocked },
-        { handoffHost.anyOperation() })
-    private val wearMedia: WearMediaController = WearMediaController(serviceScope, { destroying }, devices, { companionBridge },
-        ::callBlocksSettingsRefresh, { companionHolds.isHeld(it) || handoffHost.operationActive(it) },
+        ::refreshDeviceIsCurrent, ::callBlocksSettingsRefresh, { microphoneOwners.isNotEmpty() || bleCaptureBlocked })
+    private val wearMedia: WearMediaController = WearMediaController(serviceScope, { destroying }, devices, { audioBridge },
+        ::callBlocksSettingsRefresh,
         ::isNearbyDeviceAudioConnected, { appDataRepository.settings.value.islandSettings.keepCompactVisible },
         { showIsland(device = it, type = IslandType.CONNECTED) }, { islandWindow.close() })
     private val nearbyDeferral: NearbyConnectDeferral = NearbyConnectDeferral({ device ->
@@ -248,10 +211,6 @@ class LibrePodsService: Service() {
         devices = devices,
         deferral = nearbyDeferral,
         audioManager = { getSystemService(AudioManager::class.java) },
-        dongleInhibits = { dongleControls.inhibitsAutomaticNative() },
-        beginLocalIntent = { companion?.beginLocalIntent() ?: { true } },
-        releaseHold = { companionHolds.set(it, false) },
-        handoffActive = { handoffHost.operationActive(it) },
         attachAudio = ::attachExperimentalAudio,
         audioOwner = { audioDevices[it] },
         audioController = { audioControllers[it] },
@@ -260,25 +219,6 @@ class LibrePodsService: Service() {
         settingsRefreshActive = { settingsRefresher.anyActive() },
         isAudioConnected = ::isNearbyDeviceAudioConnected,
         attachControl = { onDeviceConnected(it) },
-    )
-    private val handoffHost: CompanionHandoffHost = CompanionHandoffHost(
-        context = this,
-        destroying = { destroying },
-        devices = devices,
-        holds = companionHolds,
-        bridge = { companionBridge },
-        calls = { companionCalls },
-        callActive = ::callBlocksSettingsRefresh,
-        microphoneActive = { microphoneOwners.isNotEmpty() },
-        microphoneStarting = { microphoneStarts.containsKey(it) },
-        captureBlocked = { bleCaptureBlocked },
-        settingsRefreshActive = { settingsRefresher.anyActive() },
-        nearbyConnecting = { nearbyConnector.anyActive() },
-        gameController = { gameControllers[it] },
-        dongleInhibits = { dongleControls.inhibitsAutomaticNative() },
-        retireWearMedia = { wearMedia.retireAll() },
-        isAudioConnected = ::isNearbyDeviceAudioConnected,
-        connectNearby = { device, requested -> connectNearbyDevice(device, requested, companionRequest = true) },
     )
     private val batteryTracker: PairedBatteryTracker = PairedBatteryTracker({ destroying }, { bleCaptureBlocked }, devices, { islandWindow })
     private val backgroundAudioAccess by lazy { BackgroundAudioAccess(this) }
@@ -299,7 +239,6 @@ class LibrePodsService: Service() {
     private val nativeAudioCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             retireWearMediaForOtherRoute()
-            companion?.callRouteChanged()
             checkBluetoothVolumeSync()
             updateConnectedAudioOutputs()
             devices.value.values.filterIsInstance<AppleDevice>().forEach { device ->
@@ -309,7 +248,6 @@ class LibrePodsService: Service() {
         }
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             retireWearMediaForOtherRoute()
-            companion?.callRouteChanged()
             checkBluetoothVolumeSync()
             updateConnectedAudioOutputs()
         }
@@ -375,7 +313,7 @@ class LibrePodsService: Service() {
             telephonyCallState = state
             dongleControls.callStateChanged(state != TelephonyManager.CALL_STATE_IDLE)
             if (state != TelephonyManager.CALL_STATE_IDLE) wearMedia.retireAll()
-            if (state != TelephonyManager.CALL_STATE_IDLE && companion?.hasCallReservation != true) companion?.invalidate()
+            if (state != TelephonyManager.CALL_STATE_IDLE) nearbyConnector.retireIntent()
             if (state == TelephonyManager.CALL_STATE_RINGING) {
                 isCallRinging = true
                 synchronized(this@LibrePodsService) {
@@ -431,20 +369,8 @@ class LibrePodsService: Service() {
         startedWithPermissions = true
         firmwareNotifications.createChannel()
         dongleControls.restore()
-        companionHolds.restore()
         startPrivilegedAccess()
         startBackgroundAudioAccess()
-        companion = CompanionHandoffController(this, serviceScope, handoffHost::companionStatus, handoffHost::companionOperation,
-            companionPreferences, handoffHost::companionCallAllowed, handoffHost::companionCallReturnAllowed, handoffHost::companionCallStatus,
-            handoffHost::companionCallAcquire, handoffHost::companionCallReceipt, handoffHost::companionPhoneQuiet, handoffHost::allCompanionCallsIdle,
-            handoffHost::companionMedia)
-        companionCallMonitorJob = serviceScope.launch {
-            while (isActive) {
-                companionCalls.enable(companion?.linkedDevice()?.let(handoffHost::companionCallAllowed) == true)
-                delay(1000)
-            }
-        }
-
         observeAppSettings()
 
         registerBluetoothReceivers()
@@ -453,7 +379,7 @@ class LibrePodsService: Service() {
 
         nearbyPairing = NearbyPairingController(this, onInteractionChanged = {
             pairingModel = it
-            if (it != null) companion?.invalidate()
+            if (it != null) nearbyConnector.retireIntent()
         },
             onInvitationRejected = nearbyVisits::retry) { paired ->
             islandWindow.suppressPairingOpening(paired.address, SystemClock.elapsedRealtimeNanos())
@@ -557,11 +483,7 @@ class LibrePodsService: Service() {
     override fun onDestroy() {
         destroying = true
         dongleControls.close()
-        companion?.close()
-        companionCallMonitorJob?.cancel()
-        companionCalls.close()
-        companion = null
-        companionBridge.close()
+        audioBridge.close()
         if (Build.VERSION.SDK_INT >= 37) {
             runCatching { Shizuku.removeBinderReceivedListener(backgroundAudioBinderReceived) }
             runCatching { Shizuku.removeRequestPermissionResultListener(backgroundAudioPermissionResult) }
@@ -600,14 +522,14 @@ class LibrePodsService: Service() {
 
     private fun startPrivilegedAccess() {
         serviceScope.launch {
-            companionBridge.state.collect { state ->
+            audioBridge.state.collect { state ->
                 if (state.connected) {
                     ensureBackgroundAudioAccess()
                     checkBluetoothVolumeSync()
                 }
             }
         }
-        companionBridge.connect()
+        audioBridge.connect()
     }
 
     private fun startBackgroundAudioAccess() {
@@ -623,7 +545,7 @@ class LibrePodsService: Service() {
         if (Build.VERSION.SDK_INT < 37 || destroying || !startedWithPermissions) return
         serviceScope.launch(Dispatchers.IO) {
             if (!destroying) {
-                if (companionBridge.isRoot) companionBridge.ensureOwnBackgroundAudio()
+                if (audioBridge.isRoot) audioBridge.ensureOwnBackgroundAudio()
                 else backgroundAudioAccess.ensureAllowed()
             }
         }
@@ -632,7 +554,7 @@ class LibrePodsService: Service() {
     /** Active A2DP changes need checking even when Android retains both output endpoints. */
     private fun checkBluetoothVolumeSync() {
         if (destroying || !startedWithPermissions) return
-        companionBridge.connect()
+        audioBridge.connect()
         // Retire the previous route's transient state even while its repair is still running.
         selectBluetoothVolumeSyncRoute()
         if (bluetoothVolumeSyncJob?.isActive == true) return
@@ -654,8 +576,8 @@ class LibrePodsService: Service() {
                     try {
                         // Share the volume lock so a new conversation cannot race the repair's ramp.
                         MediaController.withIdleMediaVolume {
-                            if (companionBridge.isRoot)
-                                companionBridge.checkVolumeSync(device.macAddress.value, device, ::current)
+                            if (audioBridge.isRoot)
+                                audioBridge.checkVolumeSync(device.macAddress.value, device, ::current)
                             else bluetoothVolumeSync.check(device.macAddress.value, device, ::current)
                         }
                     } finally {
@@ -682,7 +604,7 @@ class LibrePodsService: Service() {
             null
         }
         bluetoothVolumeSync.selectRoute(route?.address)
-        companionBridge.selectVolumeSyncRoute(route?.address)
+        audioBridge.selectVolumeSyncRoute(route?.address)
         return route
     }
 
@@ -693,18 +615,6 @@ class LibrePodsService: Service() {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.address.equals(device.macAddress.value, true)
             }
     }.getOrDefault(false)
-
-    /** Consent remains phone-local even when a peer changes the shared desired policy. */
-    fun setCompanionCallsEnabled(enabled: Boolean, returnAfterCall: Boolean? = null) {
-        val address = companion?.linkedDevice() ?: return
-        val device = handoffHost.companionDevice(address) ?: return
-        if (enabled && checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
-        companion?.invalidate()
-        device.updateSettings {
-            if (returnAfterCall != null) it.copy(callReturnEnabled = returnAfterCall)
-            else it.copy(callTakeoverEnabled = enabled, callTakeoverConsent = enabled)
-        }
-    }
 
     private fun updateConnectedAudioOutputs(initial: Boolean = false) {
         if (destroying || !startedWithPermissions) return
@@ -740,21 +650,9 @@ class LibrePodsService: Service() {
     /** A presentation hint only: the Nearby label still requires the real audio-output predicate. */
     fun shouldDeferNearbyConnect(device: AppleDevice): Boolean = nearbyDeferral.shouldDefer(device)
 
-    /** An explicit tap connects the selected media profile; an AACP socket alone is not audio ownership. */
-    suspend fun connectCompanionPhone(): Boolean {
-        val address = companion?.linkedDevice() ?: return false
-        val device = runCatching {
-            (devices.value[MacAddress(address)] as? AppleDevice)?.takeIf {
-                !destroying && companionHolds.ready && it.bluetoothDevice.bondState == BluetoothDevice.BOND_BONDED &&
-                    getSystemService(BluetoothManager::class.java).adapter.isEnabled
-            }
-        }.getOrNull() ?: return false
-        return connectNearbyDevice(device)
-    }
-
-    /** The same selected-pair action also works when the companion PC is unavailable. */
-    suspend fun connectNearbyDevice(device: AppleDevice, stillRequested: () -> Boolean = { true },
-        companionRequest: Boolean = false): Boolean = nearbyConnector.connect(device, stillRequested, companionRequest)
+    /** An explicit tap connects the selected media profile. A control socket alone is insufficient. */
+    suspend fun connectNearbyDevice(device: AppleDevice, stillRequested: () -> Boolean = { true }): Boolean =
+        nearbyConnector.connect(device, stillRequested)
 
     /** Null means that this exact device can currently refresh its control session. */
     fun deviceSettingsRefreshReadiness(device: AppleDevice): DeviceSettingsRefreshResult? = settingsRefresher.readiness(device)
@@ -790,17 +688,16 @@ class LibrePodsService: Service() {
         val game = if (Build.VERSION.SDK_INT == 37)
             me.kavishdevar.librepods.utils.NativeGameModeController(device, serviceScope,
                 restartPlayback = { current, awaitSuspend ->
-                    fun directRoute() = current() && companionHolds.ready && !companionHolds.isHeld(address) &&
-                        !dongleControls.inhibitsAutomaticNative()
+                    fun directRoute() = current() && !dongleControls.inhibitsAutomaticNative()
                     if (!directRoute()) false else {
-                        companionBridge.connect()
-                        val connected = withTimeoutOrNull(1500) { companionBridge.state.first { it.connected } }
-                        connected != null && companionBridge.restartOwnedMedia(address.value, ::directRoute, awaitSuspend)
+                        audioBridge.connect()
+                        val connected = withTimeoutOrNull(1500) { audioBridge.state.first { it.connected } }
+                        connected != null && audioBridge.restartOwnedMedia(address.value, ::directRoute, awaitSuspend)
                     }
                 }) {
                 destroying || audioDevices[address] !== device || callBlocksSettingsRefresh() ||
                     microphoneOwners.isNotEmpty() || settingsRefresher.anyActive() || bleCaptureBlocked ||
-                    handoffHost.operationActive(address) || device.settingsOperationPending ||
+                    device.settingsOperationPending ||
                     device.state.value.hearingModes.pending != null || device.state.value.accommodationsRequest.pending
             }.also { controller ->
                 gameControllers[address] = controller
@@ -812,7 +709,7 @@ class LibrePodsService: Service() {
                 device, serviceScope,
                 hostBlocked = {
                     destroying || callBlocksSettingsRefresh() || microphoneOwners.isNotEmpty() ||
-                        settingsRefresher.anyActive() || bleCaptureBlocked || handoffHost.operationActive(address) ||
+                        settingsRefresher.anyActive() || bleCaptureBlocked ||
                         getSystemService(AudioManager::class.java).activeRecordingConfigurations.isNotEmpty() ||
                         communicationControllers.values.any { it.ownsSession || it.hasPreparedRoute }
                 },
@@ -1012,7 +909,7 @@ class LibrePodsService: Service() {
     }
 
     private fun setMicrophoneActive(address: MacAddress, active: Boolean) {
-        if (active) companion?.invalidate()
+        if (active) nearbyConnector.retireIntent()
         if (active && address in microphoneOwners) return
         if (active) {
             check(!settingsRefresher.anyActive()) { "Wait for the settings refresh to finish." }
@@ -1053,20 +950,16 @@ class LibrePodsService: Service() {
     private suspend fun onDeviceConnected(bluetoothDevice: BluetoothDevice) {
         if (!hasNearbyDevicesPermissions(this)) { stopSelf(); return }
         try {
-            val address = MacAddress(bluetoothDevice.address)
-            val heldAtStart = companionHolds.isHeld(address)
-            // An existing local audio output permits passive control attachment, not native acquisition.
-            if (destroying || !companionHolds.ready || dongleControls.inhibitsAutomaticNative() ||
-                handoffHost.operationActive(address) || !hasNativeAudioOutput(bluetoothDevice)) return
+            // Passive attachment requires an existing local audio output.
+            if (destroying || dongleControls.inhibitsAutomaticNative() || !hasNativeAudioOutput(bluetoothDevice)) return
             val device = createDevice(bluetoothDevice) ?: return
             if (destroying || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED ||
                 device.connectionState.value in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING)) return
             if (device is AppleDevice) withContext(Dispatchers.Main.immediate) {
                 if (!destroying && devices.value[device.macAddress] === device) attachExperimentalAudio(device)
             }
-            fun current() = !destroying && companionHolds.ready && !dongleControls.inhibitsAutomaticNative() && devices.value[device.macAddress] === device &&
-                companionHolds.isHeld(device.macAddress) == heldAtStart && !handoffHost.operationActive(device.macAddress) &&
-                hasNativeAudioOutput(bluetoothDevice)
+            fun current() = !destroying && !dongleControls.inhibitsAutomaticNative() &&
+                devices.value[device.macAddress] === device && hasNativeAudioOutput(bluetoothDevice)
             if (!current()) return
             if (device is AppleDevice) device.connect(::current) else device.connect()
         } catch (_: SecurityException) { stopSelf() }
@@ -1105,16 +998,11 @@ class LibrePodsService: Service() {
                         checkBluetoothVolumeSync()
                         return
                     }
-                    HEADSET_ACTIVE_DEVICE_CHANGED, android.bluetooth.BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED -> {
-                        companion?.callRouteChanged()
-                        return
-                    }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
                         bleScan.onScreenChanged(intent.action == Intent.ACTION_SCREEN_ON)
                         return
                     }
                     BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                        companion?.bluetoothChanged()
                         if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON) {
                             if (bleScan.requested) serviceScope.launch {
                                 loadDevices()
@@ -1125,7 +1013,7 @@ class LibrePodsService: Service() {
                             devices.value.values.filterIsInstance<AppleDevice>().forEach {
                                 it.aacp.disallowFirmwareResume()
                                 bluetoothVolumeSync.forget(it)
-                                companionBridge.forgetVolumeSync(it)
+                                audioBridge.forgetVolumeSync(it)
                             }
                             bleScan.stopActive()
                             nearbyPairing?.cancelPending()
@@ -1139,13 +1027,12 @@ class LibrePodsService: Service() {
                         return
                     }
                     BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
-                        companion?.bluetoothChanged()
                         val changed = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                         if (changed != null && changed.bondState == BluetoothDevice.BOND_NONE) {
                             nearbyPairing?.updatePairingBattery(changed, emptySet())
                             val address = MacAddress(changed.address)
                             bluetoothVolumeSync.forget(address.value)
-                            companionBridge.forgetVolumeSync(address.value)
+                            audioBridge.forgetVolumeSync(address.value)
                             onDeviceDisconnected(address)
                             deviceJobs.remove(address)?.forEach { it.cancel() }
                             _devices.update { it - address }
@@ -1170,7 +1057,7 @@ class LibrePodsService: Service() {
                             if (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) in setOf(
                                     BluetoothProfile.STATE_DISCONNECTING, BluetoothProfile.STATE_DISCONNECTED)) {
                                 bluetoothVolumeSync.forget(bluetoothDevice.address)
-                                companionBridge.forgetVolumeSync(bluetoothDevice.address)
+                                audioBridge.forgetVolumeSync(bluetoothDevice.address)
                             }
                             checkBluetoothVolumeSync()
                             (devices.value[MacAddress(bluetoothDevice.address)] as? AppleDevice)?.let {
@@ -1210,8 +1097,6 @@ class LibrePodsService: Service() {
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(A2DP_ACTIVE_DEVICE_CHANGED)
-            addAction(HEADSET_ACTIVE_DEVICE_CHANGED)
-            addAction(android.bluetooth.BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
@@ -1314,20 +1199,13 @@ class LibrePodsService: Service() {
                 val device = AppleDevice(this, getSystemService(BluetoothManager::class.java).adapter,
                     bluetoothDevice, ConnectionState.DISCONNECTED)
                 device.onExplicitConnect = {
-                    companion?.invalidate()
-                    if (!companionHolds.set(address, false)) null else {
-                        for (other in devices.value.values) {
-                            if (other is AppleDevice && other !== device) other.aacp.disallowFirmwareResume()
-                        }
-                        {
-                            !destroying && companionHolds.ready && devices.value[address] === device &&
-                                !companionHolds.isHeld(address) && !handoffHost.operationActive(address)
-                        }
+                    nearbyConnector.retireIntent()
+                    for (other in devices.value.values) {
+                        if (other is AppleDevice && other !== device) other.aacp.disallowFirmwareResume()
                     }
+                    { !destroying && devices.value[address] === device }
                 }
-                device.onExplicitDisconnect = { companion?.invalidate() }
-                device.onSettingsSaveFailed = { serviceScope.launch { Toast.makeText(this@LibrePodsService,
-                    R.string.companion_setting_save_failed, Toast.LENGTH_LONG).show() } }
+                device.onExplicitDisconnect = nearbyConnector::retireIntent
                 entity?.let {
                     device.loadInitialState(AppleState(capabilities = it.cache.capabilities, magicKeys = it.cache.magicKeys,
                         controlStates = it.cache.controlStates, batteryHealth = it.cache.batteryHealth), it.settings, it.metadata)
@@ -1335,7 +1213,6 @@ class LibrePodsService: Service() {
                 if (destroying || bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED) return@withLock null
                 nearbyDeferral.resetDevice(address)
                 _devices.update { it + (address to device) }
-                runCatching { companionPreferences.restore(address.value) }
                 val notificationManager = getSystemService(NotificationManager::class.java)
                 notificationManager.createNotificationChannel(NotificationChannel("device_$address",
                     "Device ${device.metadata.value.name}", NotificationManager.IMPORTANCE_LOW))
@@ -1383,7 +1260,6 @@ class LibrePodsService: Service() {
                 islandWindow.updateSettings(settings)
                 if (oldAppSettings.nightMode != settings.nightMode) nearbyPairing?.refreshTheme()
                 oldAppSettings = settings
-                companion?.linkedDevice()?.let { companion?.preferencesChanged(it) }
             }
         }
     }
@@ -1635,8 +1511,7 @@ class LibrePodsService: Service() {
             if (state.componentState != previousState.componentState) {
                 if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "component state: ${state.componentState}")
 
-                val earDetectionEnabled = deviceSettings.hostAutoPause && state.effectiveEarDetection(deviceSettings)
-                if (earDetectionEnabled) {
+                if (state.effectiveEarDetection(deviceSettings)) {
                     wearMedia.onComponentStateChange(
                         device = device,
                         previousComponentState = previousState.componentState,
@@ -1683,10 +1558,7 @@ class LibrePodsService: Service() {
                     updateDeviceNotification(device = device)
                 }
             }
-            companionSettingsWriters.getOrPut(device.macAddress) { Mutex() }.withLock {
-                if (device.settings.value == settings) appleRepository.saveSettings(device.macAddress, settings)
-            }
-            companion?.preferencesChanged(device.macAddress.value)
+            if (device.settings.value == settings) appleRepository.saveSettings(device.macAddress, settings)
         }
     }
 

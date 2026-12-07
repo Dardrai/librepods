@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
-import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 
 internal enum class IdentityAction { STATUS, ENABLE, DISABLE }
 internal data class IdentityHelperStatus(val configured: Boolean, val active: Boolean)
@@ -140,10 +139,6 @@ object BluetoothIdentitySettings {
     }
     fun refresh() { scope.launch { controller.refresh() } }
     suspend fun setEnabled(enabled: Boolean): IdentityUpdateResult = controller.setEnabled(enabled)
-
-    fun allowsRootlessCompanion(): Boolean = if (usesNativeProperties)
-        !state.value.enabled && (preferences?.getBoolean("root-approved", false) != true || state.value.known)
-    else !XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)
 
     private suspend fun runRootAction(action: IdentityAction): IdentityHelperStatus? = runInterruptible(Dispatchers.IO) {
         // Commands are fixed literals; no device, setting value or user text becomes shell code.

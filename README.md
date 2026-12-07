@@ -29,7 +29,6 @@ share the same interface. Feature availability depends on the AirPods model,
 firmware and selected connection. Owners of directly paired AirPods Pro 3 can
 [check and install firmware updates](android/README.md#airpods-firmware-updates).
 
-For NTPods on Windows, follow the [phone–PC connection guide](android/README.md#link-ntpods-on-a-pc).
 For the inherited desktop app, see the [Linux guide](linux/README.md).
 
 ## Development

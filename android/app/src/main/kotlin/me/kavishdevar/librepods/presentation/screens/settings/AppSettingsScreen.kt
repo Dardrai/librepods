@@ -118,23 +118,14 @@ fun AppSettingsScreen(
                 styledListItem(contentText = stringResource(R.string.appearance), onClick = navigateToAppAppearanceScreen)
                 styledListItem(contentText = stringResource(R.string.accessibility),
                     onClick = navigateToAppAccessibilityScreen)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            StyledList(title = stringResource(R.string.controls_and_overlays)) {
                 styledListItem(contentText = stringResource(R.string.quick_settings_title),
                     onClick = { quickSettingsSheet.value = true })
                 styledListItem(contentText = stringResource(R.string.island_settings), onClick = navigateToIslandSettingsScreen)
-                styledListItem(contentText = stringResource(R.string.firmware_notification_settings),
-                    supportingText = stringResource(R.string.firmware_notification_settings_description),
-                    orientation = StyledListItemOrientation.Vertical,
-                    onClick = {
-                        val notificationManager = context.getSystemService(NotificationManager::class.java)
-                        val channel = FirmwareUpdateNotifications.CHANNEL
-                        val settings = if (notificationManager.areNotificationsEnabled() &&
-                            notificationManager.getNotificationChannel(channel) != null
-                        ) {
-                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
-                        } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                    })
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -163,10 +154,6 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            CompanionSettingsSection()
-            Spacer(modifier = Modifier.height(16.dp))
-            PcControlsVisibilitySetting()
-            Spacer(modifier = Modifier.height(16.dp))
             StyledListItem(contentText = stringResource(R.string.dongle_title), onClick = navigateToDongleSettings)
             Spacer(modifier = Modifier.height(16.dp))
             PrivilegedAccessSetting()
@@ -254,7 +241,16 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            AppInfoCard(navigateToReleaseNotesScreen)
+            AppInfoCard(navigateToReleaseNotesScreen, openFirmwareNotificationSettings = {
+                val notificationManager = context.getSystemService(NotificationManager::class.java)
+                val channel = FirmwareUpdateNotifications.CHANNEL
+                val settings = if (notificationManager.areNotificationsEnabled() &&
+                    notificationManager.getNotificationChannel(channel) != null
+                ) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+                } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            })
 
             Spacer(modifier = Modifier.height(16.dp))
 

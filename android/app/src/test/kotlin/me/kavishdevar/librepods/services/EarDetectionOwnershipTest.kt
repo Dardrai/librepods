@@ -78,7 +78,7 @@ class EarDetectionOwnershipTest {
         val repository = mock(AppDataRepository::class.java)
         `when`(repository.settings).thenReturn(MutableStateFlow(AppSettingsEntity()))
         field("appDataRepository\$delegate").set(service, lazyOf(repository))
-        field("companionBridge\$delegate").set(service, lazyOf(bridge))
+        field("audioBridge\$delegate").set(service, lazyOf(bridge))
         `when`(bridge.state).thenReturn(bridgeState)
         Shadow.extract<ShadowContextImpl>(service.baseContext).setSystemService(Context.AUDIO_SERVICE, audio)
         @Suppress("UNCHECKED_CAST")

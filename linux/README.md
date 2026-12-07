@@ -36,8 +36,6 @@ cmake --build linux/build
 The tray menu provides battery status, listening modes, Conversation Awareness
 and playback controls for supported AirPods. The Qt app's optional
 `PHONE_MAC_ADDRESS` setting refers to its older Android integration.
-Current [Android–PC audio switching](../android/README.md#link-ntpods-on-a-pc)
-uses the NTPods companion protocol.
 
 ### CLI control
 

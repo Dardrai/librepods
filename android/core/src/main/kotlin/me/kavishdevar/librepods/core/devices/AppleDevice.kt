@@ -211,24 +211,9 @@ class AppleDevice(
     fun updateSettings(
         transform: (AppleSettings) -> AppleSettings
     ) {
-        synchronized(_settings) {
-            val old = _settings.value
-            val next = transform(old)
-            if (!LocalPreferenceEdits.remember(context, macAddress.value, LocalPreferenceEdits.changed(old, next))) {
-                onSettingsSaveFailed?.invoke()
-                return
-            }
-            _settings.value = next
-        }
+        _settings.update(transform)
         if (!settings.value.cacheDisconnectedComponentBattery)
             _state.update { it.copy(battery = it.battery.filter { battery -> battery.isLive() && battery.status != BatteryStatus.DISCONNECTED }.toSet()) }
-    }
-
-    var onSettingsSaveFailed: (() -> Unit)? = null
-
-    /** The received stamp carries remote provenance; projecting it is never a new local edit. */
-    fun updateSettingsFromCompanion(transform: (AppleSettings) -> AppleSettings) = synchronized(_settings) {
-        _settings.value = transform(_settings.value)
     }
 
     /** Call only inside the successful write's current-transport publication. */

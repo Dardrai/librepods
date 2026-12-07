@@ -9,20 +9,6 @@
     <ID>ComplexCondition:CallPcmConsumer.kt:CallPcmConsumer$closed || stopped || muted || epoch == 0L</ID>
     <ID>ComplexCondition:CommunicationAudioController.kt:CommunicationAudioController$!supported || !deviceCurrent() || !audio.isConnected || !hasPermissions()</ID>
     <ID>ComplexCondition:CommunicationAudioController.kt:CommunicationAudioController.Companion$uid &lt;= 0 || packageName.isBlank() || (expectedKind == 1 &amp;&amp; session != 0) || (expectedKind == 2 &amp;&amp; session &lt;= 0) || expectedKind !in 1..2</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$!closed &amp;&amp; !unlinking &amp;&amp; generation == epoch &amp;&amp; link == null &amp;&amp; saved != null</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$!lease.rejectedBeforePrepare || !callCurrent(lease) || !incomingCurrent(lease.incoming) || lease.acquireStarted || lease.hadHfp || lease.hadSco || lease.flags and 8 == 0 || lease.incoming.origins.size != 1</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$call != null || token in event.origins || event.origins.size &gt;= 2 || event.origins.isNotEmpty() &amp;&amp; !event.retryReady</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$context.purpose !in setOf("manual", "media") &amp;&amp; (active.caps and 2 == 0 || lease == null || !callCurrent(lease) || context.copy(purpose = "call_takeover") != lease.context || context.purpose == "call_takeover" &amp;&amp; (lease.ended || lease.checking || lease.state !in setOf("ringing", "active")) || context.purpose == "call_return" &amp;&amp; (!lease.ended || lease.state != "idle" || !callReturnAllowed(active.link.device)))</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$id != CompanionProtocol.HANDSHAKE_TX &amp;&amp; frame.getString("type") != "prepare" &amp;&amp; active.transaction?.id != id &amp;&amp; pendingSwitch?.id != id &amp;&amp; id !in active.transactions</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$lease.hadHfp &amp;&amp; flags and 3 != 3 || lease.state == "active" &amp;&amp; lease.hadSco &amp;&amp; flags and 4 == 0</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$tx == null || tx.id != id || tx.stage != "ready" || (phase == "release") != (tx.target == "pc")</ID>
-    <ID>ComplexCondition:CompanionHandoffController.kt:CompanionHandoffController$tx.target == "pc" &amp;&amp; tx.sourceGeneration == null &amp;&amp; value.sample.known &amp;&amp; (!value.sample.playing || !value.sample.connected)</ID>
-    <ID>ComplexCondition:CompanionHandoffHost.kt:CompanionHandoffHost$sameEnd() &amp;&amp; allCompanionCallsIdle() &amp;&amp; operations.isEmpty() &amp;&amp; receipt and NativeCallConnection.SCO_IDLE != 0</ID>
-    <ID>ComplexCondition:CompanionHandoffHost.kt:CompanionHandoffHost$suspendedGame &amp;&amp; gameController(device.macAddress) === game &amp;&amp; !microphoneActive() &amp;&amp; !microphoneStarting(device.macAddress)</ID>
-    <ID>ComplexCondition:CompanionMedia.kt:CompanionMedia$!next.known || !next.playing || !next.available || old?.player != next.player || pendingStart?.let { now &lt; it.second || now - it.second &gt; 2000 } == true</ID>
-    <ID>ComplexCondition:CompanionMedia.kt:CompanionMedia$old == null || old.known != next.known || old.playing != next.playing || old.player != next.player</ID>
-    <ID>ComplexCondition:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$key == "desired_noise_modes_cycle" &amp;&amp; payload.getString("value") != "unset" &amp;&amp; payload.getString("value").toInt(16) and 1 != 0 &amp;&amp; pod.state.value.effectiveAllowOff(pod.settings.value, pod.metadata.value.modelNumber) != true</ID>
-    <ID>ComplexCondition:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$key == "desired_noise_modes_cycle" &amp;&amp; payload.getString("value") != "unset" &amp;&amp; payload.getString("value").toInt(16) and 8 != 0 &amp;&amp; BaseCapability.ADAPTIVE_AUDIO !in AirPodsSpecs.getSpec(pod.metadata.value.model).baseCapabilities</ID>
     <ID>ComplexCondition:ConversationVolume.kt:ConversationVolume$captureActive || stage !in 1..3 || (stage != 1 &amp;&amp; (!owns(owner) || !speaking))</ID>
     <ID>ComplexCondition:DongleController.kt:DongleController$!value.usb || !value.connected || !value.usbAudioAvailable || !volumeAuthority || status.microphoneActive || callActive</ID>
     <ID>ComplexCondition:DongleController.kt:DongleController$mutableState.value.usb &amp;&amp; volumeAuthority &amp;&amp; (controlsVisible || volumeRequested())</ID>
@@ -154,22 +140,7 @@
     <ID>CyclomaticComplexMethod:CalibratedHeadMotion.kt:internal suspend fun streamCalibratedHeadMotion</ID>
     <ID>CyclomaticComplexMethod:CommunicationAudioController.kt:CommunicationAudioController$private suspend fun poll</ID>
     <ID>CyclomaticComplexMethod:CommunicationAudioController.kt:CommunicationAudioController$private suspend fun runCall</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$@SuppressLint("MissingPermission") fun link</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$@Synchronized fun reconnect</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$@Synchronized private fun admitIncoming</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$private fun reservationCurrent: Boolean</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$private suspend fun handle</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffController.kt:CompanionHandoffController$private suspend fun updateCall</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffHost.kt:CompanionHandoffHost$suspend fun companionCallAcquire: String</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffHost.kt:CompanionHandoffHost$suspend fun companionMedia: CompanionMediaSample</ID>
-    <ID>CyclomaticComplexMethod:CompanionHandoffHost.kt:CompanionHandoffHost$suspend fun companionOperation: String</ID>
-    <ID>CyclomaticComplexMethod:CompanionMedia.kt:CompanionMedia$@Synchronized fun observe: CompanionMediaState</ID>
     <ID>CyclomaticComplexMethod:CompanionMediaInspection.kt:CompanionMediaInspection$fun read: Bundle</ID>
-    <ID>CyclomaticComplexMethod:CompanionPairing.kt:CompanionPairingClient$private fun begin</ID>
-    <ID>CyclomaticComplexMethod:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$suspend fun apply: Boolean</ID>
-    <ID>CyclomaticComplexMethod:CompanionPreferences.kt:CompanionPreferences$private fun load</ID>
-    <ID>CyclomaticComplexMethod:CompanionPreferences.kt:CompanionPreferences$suspend fun receive: Pair&lt;String, Record?&gt;</ID>
-    <ID>CyclomaticComplexMethod:CompanionProtocol.kt:CompanionProtocol$fun validate</ID>
     <ID>CyclomaticComplexMethod:ConversationVolume.kt:ConversationVolume$fun begin: Boolean</ID>
     <ID>CyclomaticComplexMethod:DongleAppleState.kt:internal fun DongleState.appleUiState: AppleUiState</ID>
     <ID>CyclomaticComplexMethod:DongleAtt.kt:DongleAtt$suspend fun discover: Characteristic?</ID>
@@ -259,20 +230,16 @@
     <ID>CyclomaticComplexMethod:UsbAbsoluteVolumeBroker.kt:UsbAbsoluteVolumeBroker$@Synchronized fun renew: Result</ID>
     <ID>CyclomaticComplexMethod:UsbAbsoluteVolumeSystemPolicy.kt:UsbAbsoluteVolumeSystemPolicy$override fun acquire: Bundle</ID>
     <ID>CyclomaticComplexMethod:WearMediaController.kt:WearMediaController$fun onComponentStateChange</ID>
-    <ID>EmptyElseBlock:CompanionHandoffController.kt:CompanionHandoffController$if (incoming === event) incoming = null</ID>
     <ID>EmptyElseBlock:DongleUsbVolume.kt:DongleUsbVolume$if (!wanted) publish(State())</ID>
     <ID>EmptyElseBlock:EldFailurePolicy.kt:EldFailurePolicy$if (selection?.first == peer) retired = null</ID>
     <ID>EmptyElseBlock:EldFailurePolicy.kt:EldFailurePolicy$if (validPeer(peer)) connected.add(peer.toList())</ID>
     <ID>EmptyElseBlock:KotlinModule.kt:KotlinModule$if (!active) return@intercept chain.proceed()</ID>
     <ID>EmptyElseBlock:ListeningModeDialog.kt:ListeningModeSnapshot$if (adaptive) add(4)</ID>
     <ID>EmptyElseBlock:ListeningModeDialog.kt:ListeningModeSnapshot$if (allowOff) add(1)</ID>
-    <ID>HasPlatformType:CompanionPreferences.kt:CompanionPreferences.Record$fun frame</ID>
     <ID>ImplicitDefaultLocale:BatteryIndicator.kt:String.format( "%08X", color.toArgb() )</ID>
-    <ID>ImplicitDefaultLocale:CompanionProtocol.kt:CompanionProtocol$"%02x".format(it.toInt() and 255)</ID>
     <ID>ImplicitDefaultLocale:SpatialPoseProfileStore.kt:SpatialPoseProfileStore$"%02x".format(it.toInt() and 255)</ID>
     <ID>ImplicitDefaultLocale:StyledListItem.kt:String.format("#%08X", color.toArgb())</ID>
     <ID>ImplicitDefaultLocale:StyledListItem.kt:String.format("%08X", color.toArgb())</ID>
-    <ID>InstanceOfCheckForException:CompanionHandoffController.kt:CompanionHandoffController$error is IOException</ID>
     <ID>InstanceOfCheckForException:DongleController.kt:DongleController$error is DongleUsbControlsUnavailable</ID>
     <ID>InstanceOfCheckForException:DongleProtocol.kt:DongleSession$error !is DongleBusyException</ID>
     <ID>InstanceOfCheckForException:NativeHeadTrackingController.kt:NativeHeadTrackingController$error is CalibratedHeadMotionFault</ID>
@@ -281,7 +248,6 @@
     <ID>InstanceOfCheckForException:RootHeadTrackerProbe.kt:RootHeadTrackerProbe$error is InterruptedException</ID>
     <ID>InstanceOfCheckForException:ShizukuAudioService.kt:ShizukuAudioService$error is RuntimeException</ID>
     <ID>LargeClass:AppleIcons.kt:AppleIcons : IconSet</ID>
-    <ID>LargeClass:CompanionHandoffController.kt:CompanionHandoffController : AutoCloseable</ID>
     <ID>LargeClass:DongleController.kt:DongleController : Closeable</ID>
     <ID>LargeClass:LibrePodsService.kt:LibrePodsService : Service</ID>
     <ID>LargeClass:MaterialIcons.kt:MaterialIcons : IconSet</ID>
@@ -292,10 +258,6 @@
     <ID>LongMethod:CalibratedHeadMotion.kt:internal suspend fun streamCalibratedHeadMotion</ID>
     <ID>LongMethod:CommunicationAudioController.kt:CommunicationAudioController$private suspend fun poll</ID>
     <ID>LongMethod:CommunicationAudioController.kt:CommunicationAudioController$private suspend fun runCall</ID>
-    <ID>LongMethod:CompanionHandoffController.kt:CompanionHandoffController$@Synchronized fun reconnect</ID>
-    <ID>LongMethod:CompanionHandoffController.kt:CompanionHandoffController$private suspend fun handle</ID>
-    <ID>LongMethod:CompanionPairing.kt:CompanionPairingClient$private fun begin</ID>
-    <ID>LongMethod:CompanionProtocol.kt:CompanionProtocol$fun validate</ID>
     <ID>LongMethod:DongleAppleState.kt:internal fun DongleState.appleUiState: AppleUiState</ID>
     <ID>LongMethod:DongleAutomaticReads.kt:DongleAutomaticReads$private suspend fun readHealth</ID>
     <ID>LongMethod:DongleController.kt:DongleController$private suspend fun runConnection</ID>
@@ -331,8 +293,6 @@
     <ID>LongParameterList:BleScanController.kt:BleScanController</ID>
     <ID>LongParameterList:CalibratedHeadMotion.kt:internal suspend fun streamCalibratedHeadMotion</ID>
     <ID>LongParameterList:CommunicationAudioController.kt:CommunicationAudioController</ID>
-    <ID>LongParameterList:CompanionHandoffHost.kt:CompanionHandoffHost</ID>
-    <ID>LongParameterList:CompanionPairing.kt:CompanionPairingClient</ID>
     <ID>LongParameterList:ConversationVolume.kt:ConversationVolume$fun begin: Boolean</ID>
     <ID>LongParameterList:DongleController.kt:DongleController$private suspend fun accommodationsAwaited: AccommodationsRequestState</ID>
     <ID>LongParameterList:DongleEditingLease.kt:DongleEditingLease</ID>
@@ -365,8 +325,6 @@
     <ID>LongParameterList:ShizukuAudioService.kt:ShizukuAudioService$private fun openHeadTracker: Bundle</ID>
     <ID>LongParameterList:UsbAbsoluteVolumeBroker.kt:UsbAbsoluteVolumeBroker$@Synchronized fun acquire: Result</ID>
     <ID>LongParameterList:WearMediaController.kt:WearMediaController</ID>
-    <ID>LoopWithTooManyJumpStatements:CompanionHandoffController.kt:CompanionHandoffController$while</ID>
-    <ID>LoopWithTooManyJumpStatements:CompanionPreferences.kt:CompanionPreferences$for</ID>
     <ID>LoopWithTooManyJumpStatements:DongleUsb.kt:DongleUsb$for</ID>
     <ID>LoopWithTooManyJumpStatements:LivePcmConsumer.kt:BoundedPcmDelivery$while</ID>
     <ID>LoopWithTooManyJumpStatements:LiveRecordEditor.kt:LiveRecordEditor$while</ID>
@@ -380,7 +338,6 @@
     <ID>NestedBlockDepth:NativeGameModeEngine.kt:NativeGameModeEngine$suspend fun tick: NativeGameModeController.State</ID>
     <ID>NestedBlockDepth:NearbyPairingController.kt:NearbyPairingController$private fun startScan</ID>
     <ID>NoNameShadowing:AboutCard.kt:serialNumbers</ID>
-    <ID>NoNameShadowing:CompanionPreferences.kt:CompanionPreferences$device</ID>
     <ID>NoNameShadowing:DongleController.kt:DongleController${ it.observe() }</ID>
     <ID>NoNameShadowing:DongleProtocol.kt:DongleProtocol${ it &lt;= MAXIMUM_PERCENT }</ID>
     <ID>NoNameShadowing:DongleSettings.kt:value</ID>
@@ -394,14 +351,6 @@
     <ID>SuspendFunSwallowedCancellation:AppDataRepository.kt:AppDataRepository$catch (error: Exception) { initialized.completeExceptionally(error) throw error }</ID>
     <ID>SuspendFunSwallowedCancellation:BluetoothIdentitySettings.kt:IdentityPreferenceController$catch (cancelled: CancellationException) { mutableState.value = mutableState.value.copy(known = false) throw cancelled }</ID>
     <ID>SuspendFunSwallowedCancellation:CommunicationAudioController.kt:CommunicationAudioController$catch (_: Exception) { failed = true }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionHandoffController.kt:CompanionHandoffController$catch (_: Exception) { false }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionHandoffController.kt:CompanionHandoffController$catch (_: Exception) { if (!closed &amp;&amp; generation == epoch) mutableState.value = CompanionState(detail = "Saved PC link is unavailable. Link your PC again.") }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionHandoffController.kt:CompanionHandoffController$catch (cancelled: CancellationException) { selected.key.fill(0) throw cancelled }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionHandoffController.kt:CompanionHandoffController$runCatching</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionHandoffHost.kt:CompanionHandoffHost$catch (cancelled: CancellationException) { failed(MediaInspectionReason.CANCELLED) throw cancelled }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionPairing.kt:CompanionPairingClient$runCatching</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$catch (error: Exception) { if (!current() || app.settings.value != target) throw CompanionProjectionSuperseded() throw error }</ID>
-    <ID>SuspendFunSwallowedCancellation:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$catch (error: Exception) { if (!current() || pod.settings.value != next) throw CompanionProjectionSuperseded() throw error }</ID>
     <ID>SuspendFunSwallowedCancellation:DongleController.kt:DongleController$catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() false }</ID>
     <ID>SuspendFunSwallowedCancellation:DongleController.kt:DongleController$catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() return notSent }</ID>
     <ID>SuspendFunSwallowedCancellation:DongleController.kt:DongleController$catch (error: Exception) { runCatching { transport.close() } throw error }</ID>
@@ -449,17 +398,6 @@
     <ID>SwallowedException:BluetoothIdentitySettings.kt:IdentityPreferenceController$_: Exception</ID>
     <ID>SwallowedException:BluetoothVolumeSupport.kt:BluetoothVolumeSupport$_: Exception</ID>
     <ID>SwallowedException:CommunicationAudioController.kt:CommunicationAudioController$_: Exception</ID>
-    <ID>SwallowedException:CompanionCallMonitor.kt:CompanionCallMonitor$_: Exception</ID>
-    <ID>SwallowedException:CompanionHandoffController.kt:CompanionHandoffController$_: Exception</ID>
-    <ID>SwallowedException:CompanionHandoffController.kt:CompanionHandoffController$_: IOException</ID>
-    <ID>SwallowedException:CompanionHandoffController.kt:CompanionHandoffController$_: SecurityException</ID>
-    <ID>SwallowedException:CompanionHandoffHost.kt:CompanionHandoffHost$_: Exception</ID>
-    <ID>SwallowedException:CompanionHolds.kt:CompanionHolds$_: Exception</ID>
-    <ID>SwallowedException:CompanionPairing.kt:CompanionPairingClient$_: Exception</ID>
-    <ID>SwallowedException:CompanionPreferences.kt:CompanionPreferences$_: CompanionProjectionSuperseded</ID>
-    <ID>SwallowedException:CompanionPreferences.kt:CompanionPreferences$_: Exception</ID>
-    <ID>SwallowedException:CompanionSettings.kt:_: Exception</ID>
-    <ID>SwallowedException:CompanionSettings.kt:_: SecurityException</ID>
     <ID>SwallowedException:DeviceListScreen.kt:_: Exception</ID>
     <ID>SwallowedException:DongleAutomaticReads.kt:DongleAutomaticReads$_: Exception</ID>
     <ID>SwallowedException:DongleController.kt:DongleController$_: DongleBusyException</ID>
@@ -510,8 +448,6 @@
     <ID>SwallowedException:UsbAbsoluteVolumeTransport.kt:UsbAbsoluteVolumeTransport$_: RuntimeException</ID>
     <ID>SwallowedException:UsbAudioDevices.kt:UsbAudioDevices.Framework$_: NoSuchMethodException</ID>
     <ID>ThrowsCount:CalibratedHeadMotion.kt:internal suspend fun streamCalibratedHeadMotion</ID>
-    <ID>ThrowsCount:CompanionHandoffController.kt:CompanionHandoffController$@Synchronized fun reconnect</ID>
-    <ID>ThrowsCount:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$suspend fun apply: Boolean</ID>
     <ID>ThrowsCount:DongleAutomaticReads.kt:DongleAutomaticReads$private suspend fun readHealth</ID>
     <ID>ThrowsCount:DongleController.kt:DongleController$private suspend fun runConnection</ID>
     <ID>ThrowsCount:DongleProtocol.kt:DongleProtocol$fun exchange: ByteArray</ID>
@@ -537,20 +473,7 @@
     <ID>TooGenericExceptionCaught:BootReceiver.kt:BootReceiver$error: Exception</ID>
     <ID>TooGenericExceptionCaught:CommunicationAudioController.kt:CommunicationAudioController$_: Exception</ID>
     <ID>TooGenericExceptionCaught:CommunicationAudioController.kt:CommunicationAudioController$failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionCallMonitor.kt:CompanionCallMonitor$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHandoffController.kt:CompanionHandoffController$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHandoffController.kt:CompanionHandoffController$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHandoffHost.kt:CompanionHandoffHost$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHandoffHost.kt:CompanionHandoffHost$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHoldStore.kt:CompanionHoldStore$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionHolds.kt:CompanionHolds$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionLinkStore.kt:CompanionLinkStore$error: Exception</ID>
     <ID>TooGenericExceptionCaught:CompanionMediaInspection.kt:CompanionMediaInspection$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionPairing.kt:CompanionPairingClient$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionPreferences.kt:CompanionPreferences$_: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionPreferences.kt:CompanionPreferences$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompanionSettings.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:ConnectionHaptics.kt:ConnectionHaptics$error: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:DeviceListScreen.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:DongleAutomaticReads.kt:DongleAutomaticReads$_: Exception</ID>
@@ -638,7 +561,6 @@
     <ID>TooManyFunctions:DongleController.kt:DongleController : Closeable</ID>
     <ID>TooManyFunctions:LibrePodsService.kt:LibrePodsService : Service</ID>
     <ID>TooManyFunctions:ShizukuAudioClient.kt:ShizukuAudioClient : Closeable</ID>
-    <ID>UnnecessaryNotNullOperator:CompanionPairing.kt:CompanionPairingClient$selected!!</ID>
     <ID>UnnecessarySafeCall:CompanionMediaInspection.kt:CompanionMediaInspection$it.playbackInfo?.playbackType</ID>
     <ID>UnnecessarySafeCall:DongleSettings.kt:state.status?.address</ID>
     <ID>UnnecessarySafeCall:DongleSettings.kt:state.status?.generation</ID>
@@ -655,10 +577,6 @@
     <ID>UnnecessarySafeCall:StyledScaffold.kt:navigateBack?.invoke()</ID>
     <ID>UnsafeCallOnNullableType:Bluetooth.kt:_bluetooth!!</ID>
     <ID>UnsafeCallOnNullableType:BluetoothVolumeSync.kt:ShizukuVolumeSyncAudio$Int::class.javaPrimitiveType!!</ID>
-    <ID>UnsafeCallOnNullableType:CompanionPreferences.kt:CompanionPreferences$old!!</ID>
-    <ID>UnsafeCallOnNullableType:CompanionSettings.kt:code!!</ID>
-    <ID>UnsafeCallOnNullableType:CompanionSettings.kt:selectedPeer!!</ID>
-    <ID>UnsafeCallOnNullableType:CompanionSettings.kt:selectedPods!!</ID>
     <ID>UnsafeCallOnNullableType:DongleController.kt:DongleController$usbDevice!!</ID>
     <ID>UnsafeCallOnNullableType:DongleSettings.kt:state.status!!</ID>
     <ID>UnsafeCallOnNullableType:DongleUsbVolume.kt:DongleUsbVolume$job!!</ID>
@@ -759,7 +677,6 @@
     <ID>UnusedPrivateProperty:AppleViewModel.kt:AppleViewModel$private val appDataRepository: AppDataRepository</ID>
     <ID>UnusedPrivateProperty:AppleViewModel.kt:AppleViewModel$private val heartRateRepository: HeartRateRepository</ID>
     <ID>UnusedPrivateProperty:BluetoothVolumeSync.kt:ShizukuVolumeSyncAudio$private val context: Context</ID>
-    <ID>UnusedPrivateProperty:CompanionPreferenceAdapter.kt:CompanionPreferenceAdapter$private val apple: AppleRepository</ID>
     <ID>UnusedPrivateProperty:EldFailureWatchdog.kt:EldFailureWatchdog$private val read: () -&gt; EldEncoderHealth?</ID>
     <ID>UnusedPrivateProperty:LiveAccommodationsEditor.kt:LiveAccommodationsEditor$private val write: suspend (Any, AccommodationsReport, Long, AccommodationsSelection, Boolean) -&gt; AccommodationsResult</ID>
     <ID>UnusedPrivateProperty:NativeHeadTrackingController.kt:NativeHeadTrackingController$private val hostBlocked: () -&gt; Boolean</ID>

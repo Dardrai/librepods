@@ -25,7 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.LibrePodsApplication
-import me.kavishdevar.librepods.companion.PosixAtomicFileShadow
+import me.kavishdevar.librepods.utils.PosixAtomicFileShadow
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.NativeHeadTrackingController
 import me.kavishdevar.librepods.audio.NativeHeadTrackingState

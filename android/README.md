@@ -61,27 +61,6 @@ root or Shizuku grant helps with selected-pair consent, profile reconnects,
 app-owned playback controls, and volume recovery. The root helper is scoped to
 LibrePods and shuts down after its last client leaves.
 
-### Link NTPods on a PC
-
-Use **Settings → PC connection → Link PC** in LibrePods and **Settings →
-Phone connection** in [NTPods](https://github.com/Ripthulhu/ntpods). Pair the phone
-and PC in Bluetooth settings first. Select the same AirPods pair in both apps
-and enter NTPods' linking code on Android. Recent versions show an eight-digit
-code. Older versions can use the full linking code.
-
-The native Android route works with root or Shizuku. Keep **Act as an Apple
-device** off for the Shizuku route. With Apple identity enabled, Android needs
-the app's root helper and a supported profile-management backend. Pause the
-source, then choose **Move audio to this phone** or **Move audio to PC**.
-Each transfer verifies release on the source and routing on the destination.
-Start playback from the destination yourself.
-
-When the PC is offline, choose **Phone** or connect from the AirPods device card.
-If Android already has the audio route, LibrePods can reattach its controls.
-The link also supports limited preference sync and experimental opt-in mobile
-call takeover. See the [companion protocol and pilot limits](COMPANION-PROTOCOL.md)
-for prerequisites and the published test evidence.
-
 ### As a system app (root module)
 
 The inherited upstream root module grants system Bluetooth permissions for
@@ -116,13 +95,13 @@ app's root helper and Android 17 Device ID module. See the
 
 ### AirPods firmware updates
 
-Open **AirPods settings → Firmware update → Check for firmware updates** to check Apple's
+Open **AirPods settings → About → Firmware update → Check for firmware updates** to check Apple's
 catalog for your model. Installing an update requires AirPods Pro 3 paired directly to a
 phone that supports the Bluetooth control connection. The updater itself does not require root.
 
 LibrePods can also check in the background while your AirPods are connected. Tap the
 notification to open their firmware page. You can manage these alerts in
-**Settings → Firmware update notifications**.
+**Settings → About → Firmware update notifications**.
 
 Each check reads Apple's production catalog and selects the newest release for that model.
 Later Pro 3 releases can use the same updater while their packages use the supported format
@@ -143,7 +122,7 @@ inside the download matches the catalog.
 LibrePods downloads the stock package from Apple after you choose to install it, verifies
 the catalog checksum and serves the requested data from memory. If the case requests a
 personalized signing ticket, LibrePods sends its signing information to Apple. A transfer
-can continue when you leave the Version screen or when the other bud becomes primary.
+can continue when you leave the Firmware update screen or when the other bud becomes primary.
 
 In an Android test, both buds went from 8B34 to 9B47. A separate A3122 case-only run
 transferred the firmware in about 21 minutes. The case went from 8B41 to 9B47,

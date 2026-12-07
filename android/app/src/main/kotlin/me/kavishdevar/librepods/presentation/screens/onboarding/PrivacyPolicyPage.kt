@@ -58,12 +58,6 @@ fun PrivacyPolicyPage(
             )
 
             Text(
-                text = "If you turn on PC audio switching, you choose a paired PC and enter its private NTPods linking code. LibrePods and NTPods then share audio routing status and selected preferences over Bluetooth. These include theme, auto-pause, Conversation Awareness volume, popup and battery display preferences, call switching, and supported AirPods settings.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Text(
                 text = "Third Party Services",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface

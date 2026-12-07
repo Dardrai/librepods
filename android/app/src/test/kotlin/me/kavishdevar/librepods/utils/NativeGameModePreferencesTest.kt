@@ -15,7 +15,7 @@ class NativeGameModePreferencesTest {
 
     @Test fun gameModeRoundTripPreservesOtherLocalChoices() {
         val settings = AppleSettings(hostAutoPause = false, earDetectionEnabled = false,
-            nativeGameModeEnabled = true, nativeGameReceiverTargetMs = 25, callTakeoverEnabled = false)
+            nativeGameModeEnabled = true, nativeGameReceiverTargetMs = 25)
         assertEquals(settings, Converters.bytesToAppleSettings(Converters.appleSettingsToBytes(settings)))
     }
 }

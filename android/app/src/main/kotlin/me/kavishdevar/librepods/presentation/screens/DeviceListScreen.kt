@@ -93,7 +93,6 @@ import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.utils.createAirPodsBatteryRichText
 import me.kavishdevar.librepods.presentation.viewmodel.sameDisplayedAppleState
-import me.kavishdevar.librepods.presentation.screens.settings.CompanionHomeSection
 import me.kavishdevar.librepods.presentation.screens.settings.rememberLibrePodsService
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -161,17 +160,15 @@ fun DeviceListScreen(
                     description = stringResource(R.string.device_list_empty_description),
                 ) {
                     styledListItem(
-                        contentText = stringResource(R.string.companion_open_bluetooth),
+                        contentText = stringResource(R.string.open_bluetooth_settings),
                         onClick = {
                             if (runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.isFailure) {
-                                Toast.makeText(context, R.string.companion_bluetooth_settings_failed, Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, R.string.open_bluetooth_settings_failed, Toast.LENGTH_LONG).show()
                             }
                         },
                     )
                 }
             }
-
-            CompanionHomeSection(onOpenSettings = navigateToAppSettings, service = service)
 
             me.kavishdevar.librepods.presentation.screens.settings.DongleSettingsSection(onManage = navigateToDongleSettings)
 

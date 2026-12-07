@@ -20,12 +20,16 @@
 
 package me.kavishdevar.librepods.presentation.components.apple
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
@@ -62,6 +66,7 @@ fun AudioSettings(
     adaptiveVolumeEnabled: Boolean = true,
     conversationAwarenessEnabled: Boolean = true,
     loudSoundReductionEnabled: Boolean = false,
+    conversationPlaybackContent: (@Composable () -> Unit)? = null,
     spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
     gameModeTargetMs: Int? = null,
     onGameModeTargetChanged: (Int) -> Unit = {},
@@ -71,9 +76,9 @@ fun AudioSettings(
     onGameModeAdaptiveBufferChanged: (Boolean) -> Unit = {},
 ) {
     val anySettingShown = adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability ||
-        gameModeVisible || spatialAudioContent != null
+        customEqCapability || gameModeVisible || spatialAudioContent != null
     if (anySettingShown) {
-        StyledList(title = stringResource(R.string.audio)) {
+        StyledList(title = stringResource(R.string.audio), key = conversationAwarenessChecked) {
             spatialAudioContent?.invoke(this)
             if (gameModeVisible) {
                 styledToggle(
@@ -127,16 +132,6 @@ fun AudioSettings(
                 )
             }
 
-            if (conversationAwarenessCapability) {
-                styledToggle(
-                    label = stringResource(R.string.conversation_awareness),
-                    description = stringResource(R.string.conversation_awareness_description),
-                    checked = conversationAwarenessChecked,
-                    enabled = conversationAwarenessEnabled,
-                    onCheckedChange = onConversationAwarenessCheckedChange,
-                )
-            }
-
             if (loudSoundReductionCapability) {
                 styledToggle(
                     label = stringResource(R.string.loud_sound_reduction),
@@ -153,6 +148,20 @@ fun AudioSettings(
                     onClick = navigateToEqualizer,
                 )
             }
+
+            if (conversationAwarenessCapability) {
+                styledToggle(
+                    label = stringResource(R.string.conversation_awareness),
+                    description = stringResource(R.string.conversation_awareness_description),
+                    checked = conversationAwarenessChecked,
+                    enabled = conversationAwarenessEnabled,
+                    onCheckedChange = onConversationAwarenessCheckedChange,
+                )
+            }
+        }
+        if (conversationAwarenessCapability && conversationAwarenessChecked && conversationPlaybackContent != null) {
+            Spacer(Modifier.height(12.dp))
+            conversationPlaybackContent()
         }
     }
 }

@@ -20,7 +20,6 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
-import me.kavishdevar.librepods.presentation.screens.settings.PcControlsVisibility
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -48,7 +47,7 @@ class DeviceListConnectionTest {
             }
         }
         compose.onNodeWithText(context.getString(R.string.device_list_empty_title)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.companion_open_bluetooth)).performClick()
+        compose.onNodeWithText(context.getString(R.string.open_bluetooth_settings)).performClick()
         assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, shadowOf(context).nextStartedActivity.action)
     }
 
@@ -72,20 +71,16 @@ class DeviceListConnectionTest {
                 }
             }
         }
-        for (showPc in listOf(false, true, false)) {
-            compose.runOnIdle { PcControlsVisibility.set(ApplicationProvider.getApplicationContext(), showPc) }
-            if (showPc) compose.onNodeWithText("Link PC").performScrollTo().assertIsDisplayed()
-            else compose.onNodeWithText("Link PC").assertDoesNotExist()
-            val context = ApplicationProvider.getApplicationContext<Application>()
-            compose.onNodeWithText(context.getString(R.string.device_nearby)).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.device_not_connected)).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Nearby AirPods").performScrollTo().performClick()
-            compose.onNodeWithContentDescription("Connect Nearby AirPods", useUnmergedTree = true).performClick()
-            compose.onNodeWithText("Saved AirPods").performScrollTo().performClick()
-            compose.onNodeWithContentDescription("Connect Saved AirPods", useUnmergedTree = true).performClick()
-        }
+        compose.onNodeWithText("Link PC").assertDoesNotExist()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        compose.onNodeWithText(context.getString(R.string.device_nearby)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.device_not_connected)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nearby AirPods").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Connect Nearby AirPods", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Saved AirPods").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Connect Saved AirPods", useUnmergedTree = true).performClick()
         compose.runOnIdle {
-            assertEquals(List(3) { listOf(nearby, nearby, disconnected, disconnected) }.flatten(), connections)
+            assertEquals(listOf(nearby, nearby, disconnected, disconnected), connections)
             assertEquals(0, navigation)
         }
     }

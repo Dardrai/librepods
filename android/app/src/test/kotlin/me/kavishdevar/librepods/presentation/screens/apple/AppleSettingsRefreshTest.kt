@@ -62,31 +62,71 @@ class AppleSettingsRefreshTest {
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Material) { SettingsScreen(state = state.value) }
         }
-        val firmware = compose.onNodeWithText(text(R.string.firmware_update_status))
-        val withoutBattery = firmware.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val batteryHealth = compose.onNodeWithText(text(R.string.battery_health_title))
+        val withoutBattery = batteryHealth.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         compose.runOnIdle {
             state.value = AppleState(battery = setOf(Battery(BatteryComponent.CASE, 80, BatteryStatus.CHARGING)))
         }
         compose.onNodeWithText("80%", substring = true).assertIsDisplayed()
-        assertTrue(firmware.fetchSemanticsNode().boundsInRoot.top > withoutBattery)
+        assertTrue(batteryHealth.fetchSemanticsNode().boundsInRoot.top > withoutBattery)
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
-    @Test fun firmwareUpdateIsAvailableBeforeVersionIsReadAndAboutStillOpensIt() {
+    @Test fun aboutOffersOneFirmwareUpdateEntryBeforeTheVersionIsRead() {
         var opened = 0
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Apple) {
                 SettingsScreen(firmware = "", navigateToVersion = { opened++ })
             }
         }
-        compose.onNodeWithText(text(R.string.firmware_update_status))
+        val firmware = text(R.string.firmware_update_status)
+        compose.onNodeWithText(firmware).assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(firmware))
+        compose.onAllNodesWithText(firmware).assertCountEquals(1)
+        compose.onNodeWithText(text(R.string.about)).assertIsDisplayed()
+        compose.onNodeWithText(firmware)
             .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, opened) }
+    }
 
-        val version = text(R.string.version)
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(version))
-        compose.onNodeWithText(version).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
-        compose.runOnIdle { assertEquals(2, opened) }
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    @Test fun connectionOffersTheDevicePopupPreferenceWithoutAPcLink() {
+        var newSettings: AppleSettings? = null
+        val settings = AppleSettings(showIslandPopup = false)
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                SettingsScreen(settings = settings, updateSettings = { newSettings = it(settings) })
+            }
+        }
+        val popup = text(R.string.show_island_popup)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(popup))
+        compose.onNodeWithText(popup).assertIsDisplayed().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(settings.copy(showIslandPopup = true), newSettings) }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    @Test fun chargingStaysReachableWithoutBatteryHealthOnOlderModelsAndDongles() {
+        val chargeLimit = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
+        val dongle = mutableStateOf(false)
+        val writes = mutableListOf<Pair<ControlCommandIdentifier, Boolean>>()
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                SettingsScreen(
+                    model = AirPodsModel.AIRPODS_PRO_2_USBC,
+                    dongle = dongle.value,
+                    state = AppleState(controlStates = mapOf(chargeLimit to byteArrayOf(0))),
+                    setBoolean = { id, enabled -> writes += id to enabled },
+                )
+            }
+        }
+        val label = text(R.string.optimized_charging)
+        for (isDongle in listOf(false, true)) {
+            compose.runOnIdle { dongle.value = isDongle }
+            compose.onNodeWithText(text(R.string.battery_health_title)).assertDoesNotExist()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        }
+        compose.runOnIdle { assertEquals(listOf(chargeLimit to true, chargeLimit to true), writes) }
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
@@ -285,16 +325,19 @@ class AppleSettingsRefreshTest {
         firmware: String = "9A348",
         navigateToRecording: () -> Unit = {},
         navigateToVersion: () -> Unit = {},
+        updateSettings: ((AppleSettings) -> AppleSettings) -> Unit = {},
+        model: AirPodsModel = AirPodsModel.AIRPODS_PRO_3,
+        dongle: Boolean = false,
     ) {
         AppleSettingsScreen(
             uiState = AppleUiState(state = state, settings = settings, metadata = AppleMetadata(name = "AirPods Pro 3",
-                model = AirPodsModel.AIRPODS_PRO_3, modelName = "AirPods Pro 3", modelNumber = "A3063",
+                model = model, modelName = "AirPods Pro 3", modelNumber = "A3063",
                 version1 = firmware),
                 appState = AppStateEntity(isPremium = false, timeUntilFOSSPremiumExpiry = 1)),
             setControlCommandInt = { _, _ -> },
             setControlCommandBoolean = setBoolean,
             writeATTCharacteristic = { _, _ -> },
-            updateSettings = {},
+            updateSettings = updateSettings,
             disconnect = disconnect,
             navigateBack = null,
             navigateToRename = {},
@@ -306,11 +349,13 @@ class AppleSettingsRefreshTest {
             navigateToHeadTracking = {},
             navigateToAccessibility = {},
             navigateToVersion = navigateToVersion,
+            navigateToBatteryHealth = {},
             navigateToCallControlScreen = {},
             navigateToMicrophoneSettings = {},
             navigateToRecordingScreen = navigateToRecording,
             navigateToHeartRateScreen = {},
-            navigateToDebugScreen = {}
+            navigateToDebugScreen = {},
+            dongle = dongle,
         )
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -28,6 +29,7 @@ import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,9 +77,15 @@ class BatteryHealthScreenTest {
             caseBattery,
         ))
         val dark = mutableStateOf(false)
+        val chargeLimit = mutableStateOf(false)
+        val chargeEdits = mutableListOf<Boolean>()
         compose.setContent {
             LibrePodsTheme(darkTheme = dark.value, designSystem = DesignSystem.Apple) {
-                BatteryHealthScreen(health = health.value, battery = battery.value, onBack = {})
+                BatteryHealthScreen(health = health.value, battery = battery.value, onBack = {}) {
+                    ChargingSettings(chargeLimit.value, optimizedChargeEnabled = true,
+                        onOptimizedChargeChanged = { chargeEdits += it; chargeLimit.value = it },
+                        cacheDisconnectedBattery = true)
+                }
             }
         }
 
@@ -103,6 +111,8 @@ class BatteryHealthScreenTest {
         compose.onNodeWithText("76%").assertIsDisplayed()
         compose.onNodeWithText("Charging").assertIsDisplayed()
         compose.onNodeWithText("Last seen").assertIsDisplayed()
+        compose.onNodeWithText("Optimized Charge Limit").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(true), chargeEdits) }
         savePreview("earbud-light")
 
         compose.onNodeWithText("Left earbud").performScrollTo().assertIsDisplayed()

@@ -90,7 +90,7 @@ class BluetoothVolumeSyncServiceTest {
         ReflectionHelpers.setField(app, "islandWindow", mock(IslandWindow::class.java))
         field("startedWithPermissions").set(service, true)
         field("bluetoothVolumeSync\$delegate").set(service, lazyOf(sync))
-        field("companionBridge\$delegate").set(service, lazyOf(bridge))
+        field("audioBridge\$delegate").set(service, lazyOf(bridge))
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
             Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         Shadow.extract<ShadowContextImpl>(service.baseContext).setSystemService(Context.AUDIO_SERVICE, audio)

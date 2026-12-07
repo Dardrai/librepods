@@ -32,8 +32,6 @@ internal class WearMediaController(
     /** Resolved on every use so the service's lazy bridge is not created early. */
     private val bridge: () -> ShizukuAudioClient,
     private val callActive: () -> Boolean,
-    /** A companion hold or handoff operation owns this pair's audio. */
-    private val companionOwns: (MacAddress) -> Boolean,
     private val isAudioConnected: (AppleDevice) -> Boolean,
     private val keepCompactVisible: () -> Boolean,
     private val showConnectedIsland: (Device<*, *, *>) -> Unit,
@@ -96,7 +94,7 @@ internal class WearMediaController(
                     fun current() = !destroying() && devices.value[pod.macAddress] === pod && wearMediaEpochs[pod.macAddress] === owner &&
                         pod.aacp.ownsAudioSocket(transport) &&
                         pod.settings.value.hostAutoPause && pod.state.value.effectiveEarDetection(pod.settings.value) &&
-                        !callActive() && !companionOwns(pod.macAddress) && isAudioConnected(pod) &&
+                        !callActive() && isAudioConnected(pod) &&
                         (owner.paused || earPresenceOf(pod.state.value.componentState) != EarPresence.FULL)
                     bridge().connect()
                     if (withTimeoutOrNull(2000) { bridge().state.first { it.connected } } == null || !current()) return@launch

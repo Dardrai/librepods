@@ -27,6 +27,7 @@ import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.shizuku.A2dpRecoveryGuard
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -44,11 +45,6 @@ internal class NearbyConnector(
     private val devices: StateFlow<Map<MacAddress, Device<*, *, *>>>,
     private val deferral: NearbyConnectDeferral,
     private val audioManager: () -> AudioManager,
-    private val dongleInhibits: () -> Boolean,
-    /** Starts a local intent with the companion link and returns whether it is still the newest choice. */
-    private val beginLocalIntent: () -> () -> Boolean,
-    private val releaseHold: (MacAddress) -> Boolean,
-    private val handoffActive: (MacAddress) -> Boolean,
     /** Attaches the experimental audio owner for a current pair; called on the main thread. */
     private val attachAudio: (AppleDevice) -> Unit,
     private val audioOwner: (MacAddress) -> AppleDevice?,
@@ -63,21 +59,16 @@ internal class NearbyConnector(
 ) {
     private val connections = ConcurrentHashMap<MacAddress, Any>()
 
-    fun anyActive(): Boolean = connections.isNotEmpty()
+    private val intent = AtomicLong()
 
-    /** The same selected-pair action also works when the companion PC is unavailable. */
-    suspend fun connect(device: AppleDevice, stillRequested: () -> Boolean = { true },
-        companionRequest: Boolean = false): Boolean {
-        if (companionRequest && dongleInhibits()) return false
-        var explicitCurrent: () -> Boolean = { true }
-        if (!companionRequest) {
-            explicitCurrent = withContext(Dispatchers.Main.immediate) {
-                beginLocalIntent()
-            }
-            if (!releaseHold(device.macAddress)) return false
-        }
+    fun retireIntent() {
+        intent.incrementAndGet()
+    }
+
+    suspend fun connect(device: AppleDevice, stillRequested: () -> Boolean = { true }): Boolean {
         val operation = Any()
         if (connections.putIfAbsent(device.macAddress, operation) != null) return false
+        val requestedIntent = intent.incrementAndGet()
         val started = SystemClock.elapsedRealtime()
         val pendingControl = AtomicReference<BluetoothSocket?>()
         val controlRetired = AtomicBoolean(false)
@@ -98,10 +89,8 @@ internal class NearbyConnector(
             } ?: return false
             fun ownerFailure(): String? = runCatching {
                 when {
-                    companionRequest && dongleInhibits() -> "dongle controls selected"
-                    !explicitCurrent() -> "newer choice"
+                    intent.get() != requestedIntent -> "newer choice"
                     !stillRequested() -> "request retired"
-                    handoffActive(device.macAddress) && !companionRequest -> "handoff active"
                     destroying() -> "service stopped"
                     devices.value[device.macAddress] !== device -> "device replaced"
                     audioOwner(device.macAddress) !== device || audioController(device.macAddress) !== controller -> "audio owner replaced"
@@ -186,7 +175,7 @@ internal class NearbyConnector(
                 if (!current()) return false
             }
             if (alreadyConnected) {
-                // A previous handoff can leave control detached after Android reconnects its own route.
+                // Android can restore the media route before the control socket reconnects.
                 val attached = withTimeoutOrNull(18_000) {
                     earlyControl?.join()
                     while (current() && isAudioConnected(device) &&

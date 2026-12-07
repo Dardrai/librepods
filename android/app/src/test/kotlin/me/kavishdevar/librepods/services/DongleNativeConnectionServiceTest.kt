@@ -22,7 +22,6 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.audio.ExperimentalAudioController
-import me.kavishdevar.librepods.companion.CompanionHoldStore
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.devices.AppleDevice
@@ -55,7 +54,6 @@ class DongleNativeConnectionServiceTest {
     private val bluetooth = mock(BluetoothDevice::class.java)
     private val audioController = mock(ExperimentalAudioController::class.java)
     private val nativeBridge = mock(ShizukuAudioClient::class.java)
-    private val holdStore = mock(CompanionHoldStore::class.java)
     private val connection = MutableStateFlow(ConnectionState.DISCONNECTED)
     private val inhibited = AtomicBoolean(false)
     private val address = MacAddress("00:11:22:33:44:55")
@@ -68,8 +66,6 @@ class DongleNativeConnectionServiceTest {
         val app = LibrePodsApplication()
         ReflectionHelpers.setField(service, "mApplication", app)
         app.experimentalAudioControllers[address] = audioController
-        holdsField("ready").set(companionHolds(), true)
-        field("companionHoldStore\$delegate").set(service, lazyOf(holdStore))
         field("dongleControls\$delegate").set(service, lazyOf(dongle))
         `when`(dongle.inhibitsAutomaticNative()).thenAnswer { inhibited.get() }
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
@@ -107,55 +103,26 @@ class DongleNativeConnectionServiceTest {
         Dispatchers.resetMain()
     }
 
-    @Test fun heldAwayPairWithItsOwnPhoneOutputGetsOnlyControlAndKeepsItsSavedHold() = runBlocking<Unit> {
-        holds().add(address)
+    @Test fun aPairWithItsOwnPhoneOutputGetsOnlyControl() = runBlocking<Unit> {
         automaticConnect()
         verify(device).connect(any<() -> Boolean>() ?: { false })
         verify(device, never()).connect()
         verify(device, never()).disconnect()
         verify(device, never()).disconnectControl(anyBoolean())
-        assertTrue(holds().contains(address))
-        verifyNoInteractions(holdStore, nativeBridge)
+        verifyNoInteractions(nativeBridge)
     }
 
-    @Test fun aHeldPairCannotAttachControlWithoutItsExactExistingNativeOutput() = runBlocking<Unit> {
-        holds().add(address)
+    @Test fun aPairCannotAttachControlWithoutItsExactExistingNativeOutput() = runBlocking<Unit> {
         outputPresent = false
         automaticConnect()
         outputPresent = true
         outputAddress = "00:11:22:33:44:66"
         automaticConnect()
         verify(device, never()).connect(any<() -> Boolean>() ?: { false })
-        assertTrue(holds().contains(address))
-        verifyNoInteractions(holdStore, nativeBridge)
+        verifyNoInteractions(nativeBridge)
     }
 
-    @Test fun anActiveCompanionReleaseStillBlocksPassiveControlForAHeldPair() = runBlocking<Unit> {
-        holds().add(address)
-        operations()[address] = Any()
-        automaticConnect()
-        verify(device, never()).connect(any<() -> Boolean>() ?: { false })
-        assertTrue(holds().contains(address))
-        verifyNoInteractions(holdStore, nativeBridge)
-    }
-
-    @Test fun aReleaseStartingDuringHeldPassiveAttachmentRevokesOnlyThatPendingControl() = runBlocking<Unit> {
-        holds().add(address)
-        `when`(device.connect(any<() -> Boolean>() ?: { false })).thenAnswer {
-            val current = it.getArgument<() -> Boolean>(0)
-            assertTrue(current())
-            operations()[address] = Any()
-            assertFalse(current())
-            false
-        }
-        automaticConnect()
-        assertTrue(holds().contains(address))
-        verify(device, never()).disconnect()
-        verifyNoInteractions(holdStore, nativeBridge)
-    }
-
-    @Test fun losingTheNativeOutputRevokesHeldPassiveAttachmentWithoutRadioAcquisition() = runBlocking<Unit> {
-        holds().add(address)
+    @Test fun losingTheNativeOutputRevokesPassiveAttachmentWithoutRadioAcquisition() = runBlocking<Unit> {
         `when`(device.connect(any<() -> Boolean>() ?: { false })).thenAnswer {
             val current = it.getArgument<() -> Boolean>(0)
             assertTrue(current())
@@ -164,13 +131,11 @@ class DongleNativeConnectionServiceTest {
             false
         }
         automaticConnect()
-        assertTrue(holds().contains(address))
         verify(device, never()).disconnect()
-        verifyNoInteractions(holdStore, nativeBridge)
+        verifyNoInteractions(nativeBridge)
     }
 
-    @Test fun losingTheBondRevokesHeldPassiveAttachment() = runBlocking<Unit> {
-        holds().add(address)
+    @Test fun losingTheBondRevokesPassiveAttachment() = runBlocking<Unit> {
         `when`(device.connect(any<() -> Boolean>() ?: { false })).thenAnswer {
             val current = it.getArgument<() -> Boolean>(0)
             assertTrue(current())
@@ -179,12 +144,10 @@ class DongleNativeConnectionServiceTest {
             false
         }
         automaticConnect()
-        assertTrue(holds().contains(address))
-        verifyNoInteractions(holdStore, nativeBridge)
+        verifyNoInteractions(nativeBridge)
     }
 
-    @Test fun replacingTheDeviceRevokesHeldPassiveAttachment() = runBlocking<Unit> {
-        holds().add(address)
+    @Test fun replacingTheDeviceRevokesPassiveAttachment() = runBlocking<Unit> {
         `when`(device.connect(any<() -> Boolean>() ?: { false })).thenAnswer {
             val current = it.getArgument<() -> Boolean>(0)
             assertTrue(current())
@@ -195,8 +158,7 @@ class DongleNativeConnectionServiceTest {
             false
         }
         automaticConnect()
-        assertTrue(holds().contains(address))
-        verifyNoInteractions(holdStore, nativeBridge)
+        verifyNoInteractions(nativeBridge)
     }
 
     @Test fun automaticRouteAttachmentDoesNotOpenOrDisconnectNativeControlWhileDongleOwnsTheChoice() = runBlocking {
@@ -226,13 +188,6 @@ class DongleNativeConnectionServiceTest {
         verify(device, never()).disconnectControl(anyBoolean())
     }
 
-    @Test fun anAutomaticCompanionTakeoverCannotBypassTheDongleChoice() = runBlocking {
-        inhibited.set(true)
-        assertFalse(service.connectNearbyDevice(device, companionRequest = true))
-        verify(device, never()).connect(any<() -> Boolean>() ?: { false }, any<(BluetoothSocket) -> Unit>() ?: {})
-        verify(device, never()).disconnectControl(anyBoolean())
-    }
-
     @Test fun anExplicitNativeConnectStillOpensItsControlSocketWithADongleAttached() = runBlocking {
         inhibited.set(true)
         val permitted = AtomicBoolean(false)
@@ -247,33 +202,10 @@ class DongleNativeConnectionServiceTest {
         verify(device, never()).disconnectControl(anyBoolean())
     }
 
-    @Test fun aDongleArrivingDuringACompanionTakeoverRetiresItsPendingControlGuard() = runBlocking {
-        val retired = AtomicBoolean(false)
-        `when`(device.connect(any<() -> Boolean>() ?: { false }, any<(BluetoothSocket) -> Unit>() ?: {})).thenAnswer {
-            val current = it.getArgument<() -> Boolean>(0)
-            val before = current()
-            inhibited.set(true)
-            retired.set(before && !current())
-            false
-        }
-        assertFalse(withTimeout(2_000) { service.connectNearbyDevice(device, companionRequest = true) })
-        assertTrue(retired.get())
-        verify(device, never()).disconnectControl(anyBoolean())
-    }
-
     private suspend fun automaticConnect(): Unit = suspendCoroutineUninterceptedOrReturn { continuation ->
         LibrePodsService::class.java.getDeclaredMethod("onDeviceConnected", BluetoothDevice::class.java,
             Continuation::class.java).apply { isAccessible = true }.invoke(service, bluetooth, continuation)
     }
-    private fun companionHolds() = field("companionHolds").get(service) as CompanionHolds
-    private fun holdsField(name: String) = CompanionHolds::class.java.getDeclaredField(name).apply { isAccessible = true }
-    private fun handoffHost() = field("handoffHost").get(service) as CompanionHandoffHost
-    private fun handoffField(name: String) = CompanionHandoffHost::class.java.getDeclaredField(name).apply { isAccessible = true }
     private fun field(name: String) = LibrePodsService::class.java.getDeclaredField(name).apply { isAccessible = true }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun holds() = holdsField("released").get(companionHolds()) as MutableSet<MacAddress>
-
-    @Suppress("UNCHECKED_CAST")
-    private fun operations() = handoffField("operations").get(handoffHost()) as ConcurrentHashMap<MacAddress, Any>
 }
