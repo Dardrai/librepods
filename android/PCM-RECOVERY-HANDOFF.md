@@ -15,7 +15,9 @@ for the public format and feeding contracts, their limits, and device checks.
 The subsequent [recovery follow-up](AAC-ELD-RECOVERY-FOLLOWUP.md) fixes native
 DelayReport receipt timing and retains recent callback anomalies across feeding
 resets. It also narrows natural correction in the optional RTP trial and adds
-multi-AU capture analysis. Its Android build is intentionally deferred.
+multi-AU capture analysis. Pixel219 includes that work and the subsequent
+Ponytail audit fixes. Android CI validates the signed release; long-session
+device acceptance remains pending.
 
 The separate microphone terminology correction is complete: `DECODED_PCM_RATE`
 names the current 64 kHz decoded output cadence. The numeric rates, ASC,

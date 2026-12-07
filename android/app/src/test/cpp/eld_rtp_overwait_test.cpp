@@ -30,7 +30,7 @@ int main() {
     // Elapsed output silence alone does not distinguish an absent producer
     // frame from retained audio waiting for a delayed encoder callback.
     using Reason = eld::RtpNaturalGapRejection;
-    const eld::RtpNaturalGapState shortage{true, false, false, false, false, start, start};
+    const eld::RtpNaturalGapState shortage{true, false, false, false, false, start, start, start, start};
     assert(eld::rtp_natural_gap_rejection(shortage) == Reason::None);
     auto gap = shortage;
     gap.ordinary_shortage = false;
@@ -45,9 +45,11 @@ int main() {
     assert(eld::rtp_natural_gap_rejection(gap) == Reason::RecoveryPending);
     for (const auto offset : {uint64_t(0), uint64_t(2000), uint64_t(2001)}) {
         gap = shortage; gap.callback_us = start + offset;
+        gap.started_us = gap.ready_us = gap.callback_us;
         const auto expected = offset <= 2000 ? Reason::None : Reason::CallbackDebt;
         assert(eld::rtp_natural_gap_rejection(gap) == expected);
         gap.callback_us = start - offset;
+        gap.started_us = gap.ready_us = gap.callback_us;
         assert(eld::rtp_natural_gap_rejection(gap) == expected);
     }
     gap = shortage; gap.callback_us = 0;
@@ -56,6 +58,24 @@ int main() {
     assert(eld::rtp_natural_gap_rejection(gap) == Reason::CallbackDebt);
     gap = shortage; gap.callback_us = UINT64_MAX;
     assert(eld::rtp_natural_gap_rejection(gap) == Reason::CallbackDebt);
+    for (const auto work : {uint64_t(9999), uint64_t(10000), uint64_t(40000)}) {
+        gap = shortage; gap.ready_us = start + work;
+        assert(eld::rtp_natural_gap_rejection(gap) == (work < 10000 ? Reason::None : Reason::WorkBudget));
+    }
+    for (const auto delay : {uint64_t(2000), uint64_t(2001), uint64_t(40000)}) {
+        gap = shortage; gap.started_us = gap.ready_us = start + delay;
+        assert(eld::rtp_natural_gap_rejection(gap) == (delay <= 2000 ? Reason::None : Reason::CallbackDebt));
+    }
+    gap = shortage; gap.started_us = 0;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::InvalidClock);
+    gap = shortage; gap.ready_us = 0;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::InvalidClock);
+    gap = shortage; gap.started_us = start - 1;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::InvalidClock);
+    gap = shortage; gap.ready_us = start - 1;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::InvalidClock);
+    gap = shortage; gap.ready_us = UINT64_MAX;
+    assert(eld::rtp_natural_gap_rejection(gap) == Reason::WorkBudget);
 
     eld::RtpOverwaitLedger ledger;
     constexpr uintptr_t stream = 42;

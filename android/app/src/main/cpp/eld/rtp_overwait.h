@@ -9,7 +9,8 @@ inline constexpr uint64_t kRtpArmedGapUs = 90000;
 inline constexpr uint64_t kRtpArmedGapToleranceUs = 3000;
 
 enum class RtpNaturalGapRejection : uint8_t {
-    None, NoShortage, RetainedPcm, StagedAu, AdditionalAu, RecoveryPending, CallbackDebt
+    None, NoShortage, RetainedPcm, StagedAu, AdditionalAu, RecoveryPending, CallbackDebt,
+    InvalidClock, WorkBudget
 };
 struct RtpNaturalGapState {
     bool ordinary_shortage = false;
@@ -19,6 +20,8 @@ struct RtpNaturalGapState {
     bool recovery_pending = false;
     uint64_t callback_us = 0;
     uint64_t due_us = 0;
+    uint64_t started_us = 0;
+    uint64_t ready_us = 0;
 };
 // An output gap also occurs when an encoder callback is late while PCM is still
 // queued. Do not combine source catch-up with a receiver-position correction.
@@ -32,6 +35,16 @@ inline constexpr RtpNaturalGapRejection rtp_natural_gap_rejection(const RtpNatur
     if (!gap.callback_us || !gap.due_us ||
         (gap.callback_us >= gap.due_us ? gap.callback_us - gap.due_us : gap.due_us - gap.callback_us) > 2000)
         return RtpNaturalGapRejection::CallbackDebt;
+    // The Android source tick and the Pixel host's actual samples both use
+    // CLOCK_BOOTTIME. Prior shortage does not license delayed entry or new work
+    // that leaves source debt for the next callback to catch up a second time.
+    if (!gap.started_us || !gap.ready_us || gap.started_us < gap.callback_us || gap.ready_us < gap.started_us)
+        return RtpNaturalGapRejection::InvalidClock;
+    if (gap.started_us - gap.callback_us > 2000 ||
+        (gap.started_us > gap.due_us && gap.started_us - gap.due_us > 2000))
+        return RtpNaturalGapRejection::CallbackDebt;
+    if (gap.ready_us - gap.started_us >= kRtpTrialPacketUs)
+        return RtpNaturalGapRejection::WorkBudget;
     return gap.ordinary_shortage ? RtpNaturalGapRejection::None : RtpNaturalGapRejection::NoShortage;
 }
 inline constexpr const char* rtp_natural_gap_rejection_name(RtpNaturalGapRejection reason) {
@@ -43,6 +56,8 @@ inline constexpr const char* rtp_natural_gap_rejection_name(RtpNaturalGapRejecti
         case RtpNaturalGapRejection::AdditionalAu: return "additional_au";
         case RtpNaturalGapRejection::RecoveryPending: return "recovery_pending";
         case RtpNaturalGapRejection::CallbackDebt: return "callback_debt";
+        case RtpNaturalGapRejection::InvalidClock: return "invalid_clock";
+        case RtpNaturalGapRejection::WorkBudget: return "work_budget";
     }
     return "unknown";
 }

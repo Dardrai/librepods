@@ -5,6 +5,11 @@ packet metadata; they do not save audio. `watch_rtp.py --file` accepts existing
 H4 btsnoop files, not a Mac USB pcapng recording. It deliberately does not
 reassemble fragmented ACL packets or invent neighboring packets across files.
 Filtered records can still provide outer RTP headers when their audio is absent.
+Overlapping captures of the same packet pair are combined when their observed
+fields agree. Known fields fill missing ones, and full payload coverage is kept
+when any compatible copy has it. Contradictory observations remain separate and
+make the affected trial inconclusive; the checker does not select a convenient
+copy or ignore a conflict on the packet completing the following second.
 
 ```sh
 python3 android/tools/pixel-rtp-trial/watch_rtp.py --file capture.btsnoop --out wire.tsv
@@ -63,11 +68,16 @@ It does not reinterpret paired/triple Mac traffic as that experiment. If the
 wire metadata establishes another grouping or malformed headers, the trial
 cannot pass. Filtered or older TSVs retain an explicit unknown result rather
 than claiming their AU layout was verified.
+An invalid tag in a partial AU header is already a malformed observation even
+when the remaining size bytes were filtered out.
 
 For compatibility, the overall trial can still pass with unknown layout or
 inner/timestamp fields when the native trial and available outer-header evidence
 match. Inspect the individual result fields: such a pass is not complete AAC
 wire validation. An observed contradiction always rejects the trial.
+In particular, an incorrect captured timestamp step rejects the trial even if
+the AU counter is missing, and an incorrect AU step rejects it when the
+timestamp is missing.
 
 The following second must retain consecutive outer headers and, when captured,
 ordinary raw AU and sample-tick progression. A second with observed inner-AU or

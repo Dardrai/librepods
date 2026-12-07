@@ -6,6 +6,15 @@
 
 namespace {
 const uint8_t target_peer[]{1, 2, 3, 4, 5, 6};
+bool empty_recovery_encode = false;
+uint32_t read_with_empty_recovery(eld::ReadPcm source, uint8_t* out, uint32_t capacity) {
+    const auto count = try_read_pcm(source, out, capacity);
+    if (empty_recovery_encode) {
+        empty_encodes = 1;
+        empty_recovery_encode = false;
+    }
+    return count;
+}
 
 void begin_case(ProducerModel* source = nullptr) {
     encoder->cleanup();
@@ -291,6 +300,19 @@ bool flagged(const eld::EncoderEvent& event, eld::EncoderEventFlag flag) {
 
 void diagnostic_event_cases() {
     using Flag = eld::EncoderEventFlag;
+    // Empty-output streaks can reset and return to the same value inside one
+    // callback. Record the actual occurrence, not the net change in that streak.
+    begin_case(); empty_encodes = 1; tick(21);
+    assert(flagged(newest_event(), Flag::EmptyOutput));
+    const auto before_empty = eld::encoder_status().packets;
+    empty_recovery_encode = true; tick(24);
+    const auto recovered_empty = newest_event();
+    assert(!empty_recovery_encode && !empty_encodes);
+    assert(eld::encoder_status().packets == before_empty + 1);
+    assert(recovered_empty.first_us == 1240000 && recovered_empty.ordinary_reads == 1 &&
+           recovered_empty.recovery_reads == 1 && recovered_empty.returned_bytes == 2 * kTestPcmBytes);
+    assert(flagged(recovered_empty, Flag::EmptyOutput));
+
     // A slow but complete ordinary read is audible-event evidence even though
     // neither the return count nor the encoder's underflow counter reports loss.
     begin_case();
@@ -397,7 +419,7 @@ int main() {
     host.catch_up_after_stall = true; host.monotonic_us = clock_us;
     host.clock_opportunity = clock_opportunity; host.wait_until_us = wait_until;
     host.pair_frames = [](uint64_t) { return pair_packets; };
-    host.try_read_pcm = try_read_pcm;
+    host.try_read_pcm = read_with_empty_recovery;
     assert(eld::encoder_prepare(host));
     generic_backlog_cases();
     ordered_partial_cases();

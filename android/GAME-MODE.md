@@ -205,9 +205,11 @@ and up to 500 ms, it skips one outer sequence number per complete 10 ms of the g
 Natural correction now requires an observed ordinary incomplete PCM read,
 no retained partial PCM or staged AU, no recovery/deferred catch-up debt, and
 the first AU of an on-time callback (within the existing 2 ms tolerance).
-A delayed callback with queued PCM, or a full but slow read without a preceding
-shortage, is insufficient evidence of missing producer audio. The explicit
-A/B/C induced-gap experiments remain separate from this natural-event guard.
+A delayed callback with queued PCM is insufficient evidence of missing producer
+audio. The final decision also rejects correction when current read/encode work
+has consumed a normal 10 ms slot, even after an earlier shortage. The explicit
+A/B/C induced-gap experiments bypass natural admission only for a completed
+sample inside their controlled timing window.
 The media timestamp and encoded AU stay intact. A full transmit queue resets
 the gap measurement because buffered audio can still be leaving the phone.
 Packet numbering keeps its accumulated offset across codec reconfiguration on
@@ -251,8 +253,10 @@ recovery for all three. This does not isolate a listening difference.
 The revised one-shot test aims at a fixed 90 ms source gap by releasing
 the hold from 85 ms onward. Within 3 ms of 90 ms, B requests nine skips
 and C requests eight, independent of which side of 90 ms the measured
-gap landed on. The checker rejects source or HCI gaps outside that
-window. It also requires both source gaps and both HCI gaps to agree
+gap landed on. A completed sample outside that window expires the arm and uses
+the persistent natural policy, including all its admission checks; when that
+policy is off, it requests no correction. The checker also rejects source or
+HCI gaps outside that window. It requires both source gaps and both HCI gaps to agree
 within 2 ms before accepting the listening comparison. Natural stalls
 use the measured Tahoe rule only after the natural-event guard admits them.
 The dump's `natural_candidates`, `natural_suppressed` and `natural_rejection`

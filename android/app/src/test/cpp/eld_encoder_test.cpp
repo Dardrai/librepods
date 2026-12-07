@@ -376,6 +376,67 @@ void rtp_trial_cases() {
     pcm_read_delay_us = 40000;
     sends(37, {0});
     encoder->cleanup();
+
+    auto warm = [&] {
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        stamped_skips.clear();
+    };
+    // Prior shortage cannot license current blocking work and then source
+    // catch-up for the same elapsed time. Exercise both sources of work delay.
+    for (bool slow_encode : {false, true}) {
+        warm();
+        const auto previous_timestamp = timestamps.back();
+        pcm_available = 0; sends(21, {});
+        pcm_available = SIZE_MAX;
+        (slow_encode ? encode_delay_us : pcm_read_delay_us) = 40000;
+        sends(22, {0});
+        assert(monotonic_now == 1260000 && timestamps.back() == previous_timestamp + 480);
+        pcm_read_delay_us = encode_delay_us = 0;
+        sends(27, {0, 0, 0, 0}); // Keep normal catch-up when correction is refused.
+        assert(timestamps.back() == previous_timestamp + 5 * 480);
+        encoder->cleanup();
+    }
+    for (unsigned fault = 0; fault != 4; ++fault) {
+        warm();
+        pcm_available = 0;
+        sends(21, {}); sends(22, {}); sends(23, {});
+        pcm_available = SIZE_MAX;
+        if (fault == 0) read_clock_fault = 2; // The ready sample goes backwards.
+        if (fault == 1) { // A zero entry sample cannot become valid by a later read.
+            monotonic_now = 0; pcm_read_delay_us = 1240000;
+        } else monotonic_now = fault == 2 ? 1239999 : fault == 3 ? 1280000 : 1240000;
+        stamped_skips.clear();
+        encoder->send_frames(1240000);
+        // Entry must not precede the supplied tick or conceal a delayed callback.
+        assert(stamped_skips == std::vector<uint16_t>{0});
+        encoder->cleanup();
+    }
+    // An invalid controlled sample resumes under the persistent policy. Retained
+    // PCM is ineligible even when that policy is enabled; OFF never inherits B/C.
+    for (bool enabled : {false, true}) {
+        test_set_property(policy, enabled ? "on" : "off");
+        warm();
+        arm(enabled ? 'C' : 'B', 1600);
+        for (unsigned t = 21; t < 29; ++t) sends(t, {});
+        pcm_available = kTestPcmBytes / 2;
+        sends(29, {});
+        pcm_available = SIZE_MAX;
+        sends(30, {0}); // 100 ms: outside the controlled 87-93 ms window.
+        sends(31, {0});
+        encoder->cleanup();
+    }
+    test_set_property(policy, "off");
+    warm(); arm('B', 1600);
+    for (unsigned t = 21; t < 29; ++t) sends(t, {});
+    pcm_read_delay_us = 40000;
+    sends(29, {0}); // Entry is in the window, packet readiness is not.
+    encoder->cleanup();
+
+    warm(); arm('B', 1600);
+    for (unsigned t = 21; t < 29; ++t) sends(t, {});
+    sends(30, {0, 0, 0, 0}); // A late release retires the hold before normal scheduling.
+    encoder->cleanup();
 }
 #endif
 bool note8_codec_info(const void* codec, uint8_t* out, size_t size) {

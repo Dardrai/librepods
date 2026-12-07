@@ -142,6 +142,14 @@ bool trial_holds_source(uint64_t now_us, uint64_t callback_us) {
     if (!trial.available || !pixel17_rtp_ready()) return false;
     const char arm = poll_trial_control(now_us);
     const auto previous = trial.last_ready_us;
+    if (trial.arm && (!previous || now_us < previous ||
+        now_us - previous > kRtpArmedGapUs + kRtpArmedGapToleranceUs)) {
+        // A missed release must not keep disabling ordinary PCM recovery while
+        // waiting for an eventual AU. Resume under the persistent policy.
+        trial.arm = 0;
+        trial.release_us = 0;
+        trial.awaiting_packet = false;
+    }
     if (arm && !trial.arm && !state.primer && !clock_pending() && !state.filled && state.queued < 12 &&
         previous && now_us >= previous && now_us - previous < 20000) {
         trial.arm = arm;
@@ -202,7 +210,6 @@ struct CallbackTrace {
     const uint64_t queue_deferrals = state.status.queue_deferrals;
     const uint64_t discards = state.status.host_discards;
     const uint64_t rebases = state.status.clock_rebases;
-    const unsigned empty_outputs = state.empty_outputs;
 
     CallbackTrace(uint64_t now_us, uint64_t gap_us) {
         event.generation = state.status.generation;
@@ -240,7 +247,6 @@ struct CallbackTrace {
              EncoderEventFlag::LateCallback);
         flag(state.status.clock_rebases != rebases, EncoderEventFlag::DeadlineRebased);
         flag(state.status.failed, EncoderEventFlag::EncoderFailure);
-        flag(state.empty_outputs > empty_outputs, EncoderEventFlag::EmptyOutput);
         flag(state.host.monotonic_us && (!event.first_us || !finished_us || finished_us < event.first_us),
              EncoderEventFlag::InvalidClock);
         event.last_us = finished_us;
@@ -588,11 +594,11 @@ void send_frames(uint64_t now_us) {
 #if LIBREPODS_RTP_TRIAL
             // Snapshot before a successful read clears underflow_run or consumes
             // retained PCM. Controlled holds have their own explicit trial path.
-            const RtpNaturalGapState natural_gap{
+            RtpNaturalGapState natural_gap{
                 state.status.continuity.underflow_run != 0, state.filled != 0,
                 state.staged.size != 0, attempt != 0,
                 state.pcm_recovery_due_us != 0 || state.pcm_catch_up_deferred_us != 0,
-                now_us, state.due_us};
+                now_us, state.due_us, callback_timing.started, 0};
 #endif
             AccessUnit au;
             auto drain_staged = [&] {
@@ -737,6 +743,9 @@ void send_frames(uint64_t now_us) {
                 state.filled = 0;
             }
             if (!fatal && au.size == 0) {
+                // This streak can reset after an earlier successful AU in the
+                // same callback. Record the occurrence before any reset.
+                trace.event.flags |= encoder_event_bit(EncoderEventFlag::EmptyOutput);
                 opportunity_blocked = true;
 #if LIBREPODS_RTP_TRIAL
                 queue_blocked_rtp();
@@ -798,14 +807,21 @@ void send_frames(uint64_t now_us) {
                         const auto ready_us = real_us();
                         const bool warm = !state.primer && !clock_pending();
                         uint16_t candidate = warm ? rtp_overwait_skip(trial.last_ready_us, ready_us) : 0;
-                        if (trial.awaiting_packet && candidate) {
-                            const auto armed_candidate = rtp_armed_gap_candidate(ready_us - trial.last_ready_us);
-                            // Preserve ordinary recovery if the attempted test misses its window.
+                        if (trial.awaiting_packet) {
+                            const auto armed_candidate = warm && trial.last_ready_us && ready_us >= trial.last_ready_us
+                                ? rtp_armed_gap_candidate(ready_us - trial.last_ready_us) : 0;
                             if (armed_candidate) candidate = armed_candidate;
+                            else {
+                                // Entry can meet the controlled window while a
+                                // partial/slow read pushes the completed AU out.
+                                trial.awaiting_packet = false;
+                                trial.arm = 0;
+                            }
                         }
                         const unsigned policy = trial.awaiting_packet ? trial.arm - 'A' : trial.enabled;
                         if (!trial.awaiting_packet && policy && candidate) {
                             ++trial.natural_candidates;
+                            natural_gap.ready_us = ready_us;
                             trial.natural_rejection = rtp_natural_gap_rejection(natural_gap);
                             if (trial.natural_rejection != RtpNaturalGapRejection::None) {
                                 ++trial.natural_suppressed;

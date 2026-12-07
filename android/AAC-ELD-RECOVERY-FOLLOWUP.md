@@ -7,9 +7,9 @@ It does not establish that the user's intermittent crackles have one cause.
 The reported fault occurs with AAC-ELD both with and without Game Mode.
 
 The code is based on Pixel218, commit
-`f5d37325d246e31be07d5f112e8ee0b4d25bf168`. The app version and release
-configuration are unchanged. The user requested that APK building be deferred;
-Android CI and device acceptance remain pending for this follow-up.
+`f5d37325d246e31be07d5f112e8ee0b4d25bf168`. Pixel219 includes this follow-up
+and the subsequent Ponytail audit fixes. Android CI checks the complete app
+and produces the signed update; long-session device acceptance remains pending.
 
 ## Delay reports keep their actual receipt time
 
@@ -89,6 +89,11 @@ in the audio callback. Init, feeding reset and cleanup do not clear its history.
 The dump copies a coherent snapshot, releases the encoder lock, then formats it.
 It retains no audio, peer identifiers or native pointers.
 
+Empty output is flagged at the encoder result itself. The consecutive-empty
+streak is not an event counter: a successful AU followed by an empty one can
+leave that streak unchanged. The audit regression covers this mixed callback
+so its empty result remains visible in the history.
+
 Read `Recent callback anomalies` in the Apple AAC-ELD section of the Bluetooth
 dump. Times use CLOCK_BOOTTIME microseconds where the host supplies that clock.
 The queue field is a host packet-queue snapshot, not FMQ occupancy or earbud
@@ -111,12 +116,22 @@ first AU of the callback, no known recovery/deferred debt, and a callback within
 the ordinary deadline tolerance. A complete slow read alone is insufficient:
 this layer cannot distinguish a producer wait from lock contention.
 
-The explicit A/B/C induced-gap arms keep their separate path. Synthetic tests
-preserve those comparisons and an eligible zero-read starvation case, while
-rejecting delayed backlog, retained partial PCM, and complete slow reads. They
-run both with the optional native PCM reader bound and without it. The trial
-dump records admitted candidates, suppressed candidates and the last rejection
-reason. Normal release builds still compile the trial out.
+The final decision also checks actual current callback entry and work against
+the supplied boot-clock tick. Entry more than 2 ms late, unavailable/backwards
+timing, or work consuming a normal 10 ms source slot rejects correction. A
+previous zero read cannot authorize it after a slow successful read or encode.
+That case retains ordinary PCM catch-up without also advancing receiver
+accounting for the delayed audio.
+
+The explicit A/B/C induced-gap arms bypass natural admission only when a
+completed sample is within their 87–93 ms window. A sample outside that window
+expires the arm and returns to the persistent natural policy. With that policy
+off it requests no correction; with it on, all natural checks apply. Synthetic
+tests preserve valid A/B/C comparisons and eligible zero-read starvation while
+covering slow current work and partial PCM completing after the trial window.
+They run with and without the optional native PCM reader. The dump records
+natural candidates, suppressions and the last rejection reason. Normal release
+builds still compile the trial out.
 
 ## Packet analysis covers Apple's grouped audio
 
@@ -133,6 +148,13 @@ grouping. The controlled single-AU trial assessor rejects known incompatible
 grouping and observed inner/timestamp breaks instead of passing on outer RTP
 continuity alone. Filtered evidence remains explicitly unknown.
 
+An observed contradiction takes precedence over an unknown field: a captured
+timestamp mismatch cannot be hidden by a missing AU counter, and available
+fixed header tags are checked even when the remaining header is filtered.
+Compatible observations of the same packet transition are merged without
+treating payload completeness as a second physical event. Conflicting observed
+values remain visible rather than being replaced by whichever row arrived last.
+
 Only synthetic header/length fixtures are committed. The private capture and
 its coded audio are not part of the repository. Neither this analysis nor the
 receiver's support for both timestamp profiles justifies changing the runtime
@@ -144,15 +166,18 @@ All 30 native-eld CTest entries and the separate Pixel17 game-host test passed
 locally with GNU 14, AddressSanitizer and UndefinedBehaviorSanitizer. Leak
 checking was disabled because this execution environment runs under ptrace;
 address/undefined-behavior checks and fixture allocation-balance assertions
-remained active. All 26 capture-analysis Python tests also passed. The new
+remained active. All 31 capture-analysis Python tests also passed. The new
 diagnostic dump's format strings passed a native syntax/format check.
 
 The portable native suites cover receipt ordering, nested callbacks, invalid
 clocks, bounded/coalesced event history, ordinary versus optional read context,
 partial PCM conservation, trial admission and existing S16/Q31 behavior. The
 Python suite covers packet framing, capture truncation, counter wrapping,
-grouping transitions and controlled-trial rejection. Android/Kotlin tests and
-the complete APK verification gate must run when APK building is authorized.
+grouping transitions and controlled-trial rejection. The audit regressions add
+mixed empty output, slow-current-work and expired-arm cases, independent observed
+contradictions, partial-header tags, and compatible/conflicting duplicate
+observations. Android/Kotlin tests and the complete APK verification gate run
+in CI before release.
 
 After that build, repeat long AAC-ELD playback with Game Mode off, then a fixed
 15 ms target and pause/resume. Mark the time of any audible event and distinguish

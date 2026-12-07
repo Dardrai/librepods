@@ -94,6 +94,14 @@ class PacketPairs(unittest.TestCase):
         self.assertEqual((item["au_valid"], item["au_count"], item["au_single"], item["au_complete"]),
                          (1, 1, 1, 0))
 
+    def test_partial_headers_reject_observed_invalid_tags(self):
+        for prefix in (b"\xa0", b"\xa0\x16", b"\xb0\x16\x20"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(au_headers(prefix, 5)["valid"], 0)
+        for prefix in (b"", b"\xb0", b"\xb0\x16", b"\xb0\x16\x10"):
+            with self.subTest(prefix=prefix):
+                self.assertIsNone(au_headers(prefix, 5)["valid"])
+
     def test_invalid_framing_and_internal_gaps_are_visible(self):
         valid = struct.pack(">HH", 0xb9ab, 0x1133) + bytes(307)
         for payload, declared in ((valid + b"\x00", len(valid) + 1),

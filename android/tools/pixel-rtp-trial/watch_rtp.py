@@ -16,6 +16,7 @@ COLUMNS = ("utc_us", "acl", "cid", "previous_seq", "sequence", "skipped",
            "previous_au_single", "au_single", "au_complete", "au_internal_gaps",
            "receiver_au_step", "receiver_au", "timestamp_samples_match", "timestamp_media_ms_match",
            "timestamp_host_ms_match")
+COMPLETE_COLUMN = COLUMNS.index("au_complete")
 
 
 def au_headers(payload, declared_size):
@@ -34,6 +35,11 @@ def au_headers(payload, declared_size):
     counters = []
     while offset < declared_size:
         if declared_size - offset < 4:
+            result["valid"] = 0
+            return result
+        # A filtered size word does not erase an already observed invalid tag.
+        if ((len(payload) > offset and payload[offset] >> 4 != 11)
+                or (len(payload) > offset + 2 and payload[offset + 2] >> 4 != 1)):
             result["valid"] = 0
             return result
         if len(payload) < offset + 4:
@@ -131,6 +137,22 @@ def edges(data):
                                       receiver_step, old_layout, layout))
 
 
+def merge_edges(samples, observed):
+    """Coalesce compatible copies of a witnessed pair; retain conflicting copies."""
+    for row in observed:
+        # Time, ACL, CID and both RTP sequence numbers identify the same pair.
+        copies = samples.setdefault(row[:5], [])
+        for index, prior in enumerate(copies):
+            if all(column == COMPLETE_COLUMN or a is None or b is None or a == b
+                   for column, (a, b) in enumerate(zip(prior, row))):
+                copies[index] = tuple(max(a, b) if column == COMPLETE_COLUMN
+                                      else b if a is None else a
+                                      for column, (a, b) in enumerate(zip(prior, row)))
+                break
+        else:
+            copies.append(row)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     source = p.add_mutually_exclusive_group(required=True)
@@ -141,11 +163,11 @@ def main():
     args = p.parse_args()
     if not 1 <= args.seconds <= 600:
         p.error("--seconds must be 1..600")
-    samples = set()
+    samples = {}
     errors = 0
     if args.file:
         for path in args.file:
-            samples.update(edges(path.read_bytes()))
+            merge_edges(samples, edges(path.read_bytes()))
     else:
         deadline = time.monotonic() + args.seconds
         while time.monotonic() < deadline:
@@ -155,16 +177,17 @@ def main():
                 try:
                     data = subprocess.check_output(["adb", "-s", args.device, "exec-out",
                                                     "su", "-c", "cat " + name], timeout=4)
-                    samples.update(edges(data))
+                    merge_edges(samples, edges(data))
                 except (ValueError, subprocess.SubprocessError) as problem:
                     errors += 1
                     print(f"{name}: {problem}", file=sys.stderr)
             time.sleep(max(0, min(deadline - time.monotonic(), 1.5 - (time.monotonic() - started))))
+    observed = [row for copies in samples.values() for row in copies]
     with args.out.open("x", encoding="utf-8", newline="") as out:
         writer = csv.writer(out, delimiter="\t")
         writer.writerow(COLUMNS)
-        writer.writerows(sorted(samples, key=lambda row: row[:5]))
-    print(f"{len(samples)} observed packet pairs, {errors} read failures; {args.out}")
+        writer.writerows(sorted(observed, key=lambda row: row[:5]))
+    print(f"{len(observed)} observed packet pairs, {errors} read failures; {args.out}")
     return 0 if samples else 1
 
 
