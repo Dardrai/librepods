@@ -53,6 +53,15 @@ struct EncoderHost {
     bool compact_silence_primer = false;
     void (*wait_until_us)(uint64_t deadline_us) = nullptr;
     bool (*pair_frames)(uint64_t generation) = nullptr;
+    // Optional PCM reader for additional shortage-recovery attempts. Called under
+    // the encoder mutex: do not re-enter encoder APIs, call source, wait (including
+    // for locks), or fall back to a blocking reader. source identifies the init
+    // callback ABI, not a session. Verified native route/lifetime guards must ensure
+    // this reads the same active feed source would read, never a cached or replaced
+    // session's FMQ. Return only available, ordered, stereo-frame-aligned bytes, at
+    // most bytes; zero means unavailable. Partial reads are retained.
+    // No production Pixel binding is supplied until its native FMQ ABI is verified.
+    uint32_t (*try_read_pcm)(ReadPcm source, uint8_t* out, uint32_t bytes) = nullptr;
 };
 inline constexpr size_t kEncoderCodecStorage = 45;
 inline constexpr size_t kPcmReadDurationBuckets = 7;
@@ -102,6 +111,9 @@ struct EncoderStatus {
     uint64_t feeding_resets; // Successful reset/flush calls, excluding initial init.
     uint64_t pcm_zero_reads;
     uint64_t pcm_short_reads; // Nonzero, valid reads smaller than the requested remainder.
+    // Incomplete optional nonblocking reads while repaying an earlier shortage.
+    // These are admission deferrals, not another scheduled PCM underflow.
+    uint64_t pcm_recovery_deferrals;
     // Since the latest feeding start; these clear on init or successful reset/flush.
     uint64_t feeding_read_calls;
     uint64_t feeding_read_bytes;

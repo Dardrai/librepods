@@ -686,12 +686,13 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(clock.stop_media_age_us),clock.stop_host_queue_length,
         static_cast<long long>(clock.signed_progress_frames));
     dprintf(fd,"  Feeding: resets_since_init=%llu primer_aus_since_init=%llu primer_remaining=%u read_calls_since_reset=%llu pcm_bytes_since_reset=%llu\n"
-        "  PCM read results since init: zero=%llu short_nonzero=%llu\n"
+        "  PCM read results since init: zero=%llu short_nonzero=%llu recovery_deferrals=%llu\n"
         "  PCM read duration counts since init (us <100,<500,<1000,<5000,<10000,<20000,>=20000; valid clocks only): %llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
         static_cast<unsigned long long>(status.feeding_resets),static_cast<unsigned long long>(status.primer_aus),
         status.primer_remaining,static_cast<unsigned long long>(status.feeding_read_calls),
         static_cast<unsigned long long>(status.feeding_read_bytes),static_cast<unsigned long long>(status.pcm_zero_reads),
         static_cast<unsigned long long>(status.pcm_short_reads),
+        static_cast<unsigned long long>(status.pcm_recovery_deferrals),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[0]),static_cast<unsigned long long>(status.pcm_read_duration_counts[1]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[2]),static_cast<unsigned long long>(status.pcm_read_duration_counts[3]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[4]),static_cast<unsigned long long>(status.pcm_read_duration_counts[5]),
@@ -891,6 +892,10 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
            config.frame_samples!=480 || config.pcm_sample_bytes!=kPixel17PcmBits/8) { log("owned PCM/ELD contract rejected"); return false; }
         EncoderHost encoder{api,packet_allocate,packet_release,encoder_failed,actual_peer,pixel17_codec_info,peer_mtu,
             kPixel17CatchUpExperiment,boottime_us,pixel17_game_clock_opportunity,kPixel17PcmBits/8};
+        // Leave try_read_pcm unbound until the actual image's nonblocking FMQ,
+        // locking and session-lifetime contracts are verified. The native source
+        // callback may wait for PCM; it is not a safe fallback for this capability.
+        // See android/PCM-RECOVERY-HANDOFF.md before enabling isolated-stall recovery.
         encoder.compact_silence_primer = true;
         encoder.wait_until_us = wait_until_boottime_us;
 #if LIBREPODS_PACKET_PAIR_TRIAL

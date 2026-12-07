@@ -42,6 +42,9 @@ unsigned empty_encodes = 0, failures = 0, reads = 0, closes = 0, zero_inputs = 0
 unsigned note8_codec_reads = 0, note8_peer_reads = 0, custom_codec_reads = 0, custom_peer_reads = 0;
 size_t read_limit = kTestPcmBytes;
 size_t pcm_available = SIZE_MAX;
+size_t try_read_limit = kTestPcmBytes;
+unsigned try_reads = 0;
+bool invalid_try_read = false;
 using ModelSample = std::conditional_t<kTestPcmWidth == 4, int32_t, int16_t>;
 struct ProducerModel {
     static constexpr size_t capacity_frames = 480 * 64;
@@ -95,6 +98,19 @@ uint32_t read_pcm(uint8_t* out, uint32_t capacity) {
     if (oversized_read) return capacity + 4;
     if (producer_model) return producer_model->read(out, static_cast<uint32_t>(std::min(size_t(capacity), read_limit)));
     const auto count = static_cast<uint32_t>(std::min({read_limit, size_t(capacity), pcm_available}));
+    if (pcm_available != SIZE_MAX) pcm_available -= count;
+    std::memset(out, 0x42, count);
+    return count;
+}
+uint32_t try_read_pcm(eld::ReadPcm source, uint8_t* out, uint32_t capacity) {
+    assert(source == read_pcm);
+    ++try_reads;
+    if (invalid_try_read) return capacity + 1;
+    // Deliberately separate from read_pcm: its simulated blocking delay must
+    // never run during an additional nonblocking recovery attempt.
+    const auto limit = static_cast<uint32_t>(std::min(size_t(capacity), try_read_limit));
+    if (producer_model) return producer_model->read(out, limit);
+    const auto count = static_cast<uint32_t>(std::min(size_t(limit), pcm_available));
     if (pcm_available != SIZE_MAX) pcm_available -= count;
     std::memset(out, 0x42, count);
     return count;
@@ -198,6 +214,8 @@ void defaults() {
     accept = true;
     empty_encodes = 0;
     read_limit = kTestPcmBytes;
+    try_read_limit = kTestPcmBytes;
+    invalid_try_read = false;
     pcm_available = SIZE_MAX;
     producer_model = nullptr;
     enqueue_delay_us = 0;
@@ -922,6 +940,216 @@ void pcm_stall_recovery_cases() {
     defaults();
 }
 
+void nonblocking_pcm_recovery_cases() {
+    auto begin = [] {
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        pcm_available = 0; tick(21);
+        assert(encoder_status().underflows == 1);
+    };
+    // An isolated shortage can contain partial PCM. Both cases recover exactly
+    // the two clock-owned frames without an additional ordinary read.
+    for (size_t partial : {size_t(0), kTestPcmBytes / 2}) {
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        pcm_available = partial; tick(21);
+        pcm_available = 2 * kTestPcmBytes - partial;
+        const auto before = encoder_status().packets;
+        const auto normal = reads, tries = try_reads;
+        pcm_read_delay_us = 1000;
+        tick(22);
+        assert(encoder_status().packets == before + 2 && pcm_available == 0);
+        assert(reads == normal + 1 && try_reads == tries + 1 && monotonic_now == 1221000);
+        assert(encoder_status().underflows == 1 && encoder_status().pcm_recovery_deferrals == 0);
+        assert(timestamps.back() == 22 * 480);
+    }
+
+    for (size_t partial : {size_t(0), kTestPcmBytes / 2}) {
+        defaults(); start();
+        for (unsigned i = 0; i <= 20; ++i) tick(i);
+        pcm_available = partial; send_at(1216000); // Late service of the 1210 ms slot.
+        const auto before = encoder_status().packets;
+        pcm_available = 2 * kTestPcmBytes - partial;
+        const auto normal = reads;
+        tick(22); // Preserve the original 1220 ms phase, not 1226 ms.
+        assert(reads == normal + 1 && encoder_status().packets == before + 2 && pcm_available == 0);
+        assert(timestamps.back() == 22 * 480);
+    }
+
+    // No available PCM (or a partial nonblocking read) defers repayment, not
+    // another scheduled underflow. The next normal tick completes the partial
+    // frame, and the extra attempt still uses only the optional reader.
+    for (size_t partial : {size_t(0), kTestPcmBytes / 2}) {
+        begin();
+        const auto before = encoder_status().packets;
+        pcm_available = 2 * kTestPcmBytes; try_read_limit = partial;
+        auto normal = reads, tries = try_reads;
+        tick(22);
+        assert(encoder_status().packets == before + 1 && reads == normal + 1 && try_reads == tries + 1);
+        assert(encoder_status().underflows == 1 && encoder_status().pcm_recovery_deferrals == 1);
+        // Retrying the same timer slot, even in a new callback, does not admit
+        // another ordinary read. Preserve any partial nonblocking data too.
+        try_read_limit = 0;
+        tick(22); send_at(1221000);
+        assert(reads == normal + 1 && try_reads == tries + 3);
+        assert(encoder_status().packets == before + 1 && encoder_status().underflows == 1);
+        assert(encoder_status().pcm_recovery_deferrals == 3);
+        const uint8_t target[]{1,2,3,4,5,6};
+        EncoderClockAdmission admission;
+        assert(!encoder_clock_begin_checked(target, 6, encoder_status().generation, 9, 8, &admission));
+        assert(admission.reason == EncoderClockRejection::Pending);
+        pcm_available += kTestPcmBytes; try_read_limit = kTestPcmBytes;
+        normal = reads; tries = try_reads;
+        if (!partial) {
+            send_at(1229000); // An early tick within the ordinary phase tolerance.
+            assert(reads == normal + 1 && try_reads == tries + 1);
+            assert(encoder_status().packets == before + 3 && pcm_available == 0);
+        }
+        tick(23);
+        assert(encoder_status().packets == before + 3 && pcm_available == 0);
+        assert(reads == normal + 1 && try_reads == tries + 1);
+        assert(timestamps.back() == 23 * 480 && encoder_status().underflows == 1);
+    }
+
+    // A consistently early timer must not postpone every extra read until the
+    // recovery window expires. Repay the admitted slot, then keep normal phase.
+    begin(); pcm_available = kTestPcmBytes; tick(22);
+    auto normal = reads, tries = try_reads;
+    auto before = encoder_status().packets;
+    pcm_available = 2 * kTestPcmBytes;
+    send_at(1229000);
+    assert(encoder_status().packets == before + 2 && pcm_available == 0);
+    assert(reads == normal + 1 && try_reads == tries + 1);
+    for (unsigned i = 24; i <= 26; ++i) {
+        pcm_available = kTestPcmBytes; normal = reads; tries = try_reads;
+        send_at(1000000 + i * 10000 - 1000);
+        assert(reads == normal + 1 && try_reads == tries && pcm_available == 0);
+        assert(timestamps.back() == i * 480);
+    }
+
+    // The per-callback bound can leave debt for another callback. That debt
+    // must keep its nonblocking provenance instead of falling back to read_pcm.
+    begin();
+    for (unsigned i = 22; i <= 24; ++i) tick(i);
+    pcm_available = 5 * kTestPcmBytes;
+    normal = reads; tries = try_reads;
+    before = encoder_status().packets;
+    tick(25);
+    assert(encoder_status().packets == before + 4 && reads == normal + 1 && try_reads == tries + 3);
+    pcm_available += kTestPcmBytes; normal = reads; tries = try_reads;
+    tick(26);
+    assert(encoder_status().packets == before + 6 && reads == normal + 1 && try_reads == tries + 1);
+    assert(pcm_available == 0 && encoder_status().burst_max == 4);
+
+    // A genuinely starved source has only one AU per tick. No-data try reads
+    // cannot extend the original recovery window or create new underflows.
+    begin();
+    tries = try_reads;
+    for (unsigned i = 22; i <= 29; ++i) {
+        pcm_available = kTestPcmBytes; normal = reads;
+        tick(i);
+        assert(reads == normal + 1 && encoder_status().underflows == 1);
+        assert(try_reads == tries + std::min(i - 21, 6U));
+    }
+    assert(encoder_status().pcm_recovery_deferrals == 6);
+    pcm_available = 4 * kTestPcmBytes; normal = reads; tries = try_reads;
+    tick(30);
+    assert(reads == normal + 1 && try_reads == tries); // Expired debt cannot trigger blocking catch-up.
+
+    begin();
+    pcm_available = 8 * kTestPcmBytes; pcm_read_delay_us = 9000;
+    normal = reads; tries = try_reads; before = encoder_status().packets;
+    const auto calls_before_expiry = encoder_status().pcm_read_calls;
+    send_at(1265000); // Entry is within 60 ms; completion of the normal read is not.
+    assert(reads == normal + 1 && try_reads == tries && encoder_status().packets == before + 1);
+    assert(encoder_status().pcm_read_calls == calls_before_expiry + 1);
+    pcm_read_delay_us = 0;
+    send_at(1280000);
+    assert(reads == normal + 2 && try_reads == tries && encoder_status().packets == before + 2);
+
+    // Retire an admitted-but-unpaid recovery across lifecycle and queue events.
+    enum class Retire { Queue, Reset, Reinit, Discard, Empty, Pair };
+    for (auto action : {Retire::Queue, Retire::Reset, Retire::Reinit,
+                        Retire::Discard, Retire::Empty, Retire::Pair}) {
+        begin(); pcm_available = kTestPcmBytes; tick(22); // One accepted AU, then a no-data deferral.
+        tries = try_reads;
+        if (action == Retire::Queue) {
+            encoder->queue_length(12); encoder->queue_length(0);
+            normal = reads; tick(22);
+            assert(reads == normal && try_reads == tries);
+        }
+        if (action == Retire::Reset) encoder->reset();
+        if (action == Retire::Reinit) { encoder->cleanup(); start(); }
+        if (action == Retire::Discard) accept = false;
+        if (action == Retire::Empty) empty_encodes = 1;
+        if (action == Retire::Pair) pair_packets = true;
+        pcm_available = 20 * kTestPcmBytes; normal = reads;
+        tick(23);
+        assert(reads <= normal + 1 && try_reads == tries);
+        accept = true;
+        for (unsigned i = 24; i <= 30; ++i) {
+            normal = reads; tick(i);
+            assert(reads <= normal + 1 && try_reads == tries);
+        }
+    }
+#if LIBREPODS_RTP_TRIAL
+    begin(); pcm_available = kTestPcmBytes; tick(22);
+    tries = try_reads; normal = reads;
+    test_set_property("log.tag.LibrePodsRtpTrial", "on");
+    tick(22); // Retiring debt must not admit another ordinary read in this slot.
+    assert(reads == normal && try_reads == tries);
+    pcm_available = 20 * kTestPcmBytes;
+    tick(23);
+    assert(reads == normal + 1 && try_reads == tries);
+    test_set_property("log.tag.LibrePodsRtpTrial", "off");
+    begin(); pcm_available = kTestPcmBytes; tick(22);
+    normal = reads; tries = try_reads;
+    test_set_property("log.tag.LibrePodsRtpArm", std::to_string(getpid()) + ":" +
+        std::to_string(encoder_status().generation) + ":1800:B");
+    for (unsigned i = 23; i <= 30; ++i) tick(i);
+    assert(reads == normal && try_reads == tries);
+    pcm_available = 20 * kTestPcmBytes;
+    tick(31); // The trial replaces its deadline; expired recovery cannot add reads.
+    assert(reads == normal + 1 && try_reads == tries);
+#endif
+    begin(); pcm_available = 2 * kTestPcmBytes; invalid_try_read = true;
+    tick(22);
+    assert(encoder_status().failed && !encoder_status().active);
+
+    // Use ordered, independently produced samples, not an always-full mock.
+    // Delay delivery until the real FIFO empties, permit one failed read, then
+    // deliver all samples accumulated by the 48 kHz source clock. Repeating
+    // isolated misses must neither lose samples nor accumulate upstream delay.
+    defaults(); start();
+    ProducerModel source; producer_model = &source;
+    unsigned slot = 0;
+    auto deliver = [&](bool produce) {
+        if (produce) source.produce_until(uint64_t(slot) * 10000);
+        const auto prior_reads = reads;
+        tick(slot++);
+        assert(reads <= prior_reads + 1);
+        assert(source.consumed == source.encoded);
+        assert(encoder_status().pcm_read_bytes == source.consumed * 2 * kTestPcmWidth);
+    };
+    while (slot <= 20) deliver(true);
+    const auto resident = source.resident(), anchor_time = enqueue_times.back();
+    const auto anchor_timestamp = timestamps.back();
+    for (unsigned cycle = 0; cycle < 5; ++cycle) {
+        const auto underflows = encoder_status().underflows;
+        do { deliver(false); } while (encoder_status().underflows == underflows);
+        assert(source.resident() == 0);
+        before = encoder_status().packets;
+        deliver(true);
+        assert(encoder_status().packets == before + 2 && source.resident() == resident);
+        for (unsigned i = 0; i < 5; ++i) deliver(true);
+        assert(source.resident() == resident);
+        assert(uint64_t(timestamps.back() - anchor_timestamp) * 1000000 / 48000 ==
+               enqueue_times.back() - anchor_time);
+    }
+    encoder->cleanup(); defaults();
+    assert(allocations.empty());
+}
+
 void clock_catch_up_cases() {
     if (!finite_clock) return;
     using Phase = EncoderClockPhase;
@@ -1056,8 +1284,9 @@ void packet_pair_cases() {
 
 int main(int argc, char** argv) {
     const bool test_pair = argc == 2 && std::strcmp(argv[1], "--pair") == 0;
+    const bool test_pcm_recovery = argc == 2 && std::strcmp(argv[1], "--pcm-recovery") == 0;
     if (argc == 2) {
-        finite_clock = std::strcmp(argv[1], "--clock") == 0;
+        finite_clock = test_pcm_recovery || std::strcmp(argv[1], "--clock") == 0;
         catch_up = test_pair || finite_clock || std::strcmp(argv[1], "--catch-up") == 0;
         custom_codec = catch_up || std::strcmp(argv[1], "--pixel") == 0 || std::strcmp(argv[1], "--pixel-codec") == 0;
         custom_peer = catch_up || std::strcmp(argv[1], "--pixel") == 0 || std::strcmp(argv[1], "--pixel-peer") == 0;
@@ -1072,7 +1301,8 @@ int main(int argc, char** argv) {
     host.compact_silence_primer = custom_codec && custom_peer;
     primer_frames = host.compact_silence_primer ? 4 : 10;
     if (finite_clock) { host.monotonic_us = clock_us; host.clock_opportunity=clock_opportunity; host.wait_until_us=wait_until; }
-    if (test_pair) host.pair_frames = [](uint64_t) { return pair_packets; };
+    if (test_pair || test_pcm_recovery) host.pair_frames = [](uint64_t) { return pair_packets; };
+    if (test_pcm_recovery) host.try_read_pcm = try_read_pcm;
     auto invalid_host = host; invalid_host.allocate = nullptr;
     assert(!eld::encoder_prepare(invalid_host));
     invalid_host = host; invalid_host.pcm_sample_bytes = kTestPcmWidth == 2 ? 4 : 2;
@@ -1080,6 +1310,10 @@ int main(int argc, char** argv) {
     invalid_host = host; invalid_host.fdk.pcm_sample_bytes = 0;
     assert(!eld::encoder_prepare(invalid_host));
     assert(eld::encoder_prepare(host) && eld::encoder_ready());
+    if (test_pcm_recovery) {
+        eld::nonblocking_pcm_recovery_cases();
+        return 0;
+    }
     if (test_pair) {
         packet_pair_cases();
         return 0;

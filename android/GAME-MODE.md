@@ -1004,6 +1004,15 @@ completed AU. It performs no extra PCM read in the failing callback.
 The feeding dump records the incomplete read duration, how late its
 callback was, and the next music deadline to verify actual occurrences.
 
+A separate isolated-shortage regression found that one incomplete callback
+can leave one 10 ms source slot unrecovered after PCM returns. The optional
+`EncoderHost.try_read_pcm` path can repay that debt using available PCM while
+retaining partial samples and the bounded burst limit. The current Pixel
+adapter does not bind this capability, so its recovery behavior is unchanged.
+See [the PCM recovery handoff](PCM-RECOVERY-HANDOFF.md) for the implementation,
+host tests, and exact phone-side integration still required. This is not a
+completed Pixel fix or a measured stable-15-ms result.
+
 The silence primer now keeps that same timer phase after a late callback.
 A regression wakes the 1010 ms primer at 1026 ms. The callback at
 1030 ms accepts the next primer whether the late one queued, produced
