@@ -103,6 +103,57 @@ class ShizukuAudioClientLifecycleTest {
         }
     }
 
+    @Test fun failedWearPausesDoNotBlockAnExplicitRestart() = runBlocking<Unit> {
+        val client = ShizukuAudioClient(context)
+        val bridge = Bridge()
+        val address = "AA:BB:CC:DD:EE:FF"
+        `when`(bridge.remote.pauseOwnedMedia(eq(address), any()))
+            .thenReturn(false).thenThrow(IllegalStateException("busy")).thenReturn(true)
+        `when`(bridge.remote.finishOwnedMedia(any(), eq(true))).thenReturn(true)
+        try {
+            accept.invoke(client, bridge.binder, 0, true)
+            assertFalse(client.pauseOwnedMedia(address) { true })
+            assertFalse(client.pauseOwnedMedia(address) { true })
+            assertTrue(client.restartOwnedMedia(address, { true }) {})
+            verify(bridge.remote, times(3)).pauseOwnedMedia(eq(address), any())
+        } finally { client.close(); shadowOf(Looper.getMainLooper()).idle() }
+    }
+
+    @Test fun cancelledReplyClosesOnlyItsOwnPause() = runBlocking<Unit> {
+        val client = ShizukuAudioClient(context)
+        val bridge = Bridge()
+        val address = "AA:BB:CC:DD:EE:FF"
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val owners = CopyOnWriteArrayList<IPlaybackRecoveryOwner>()
+        `when`(bridge.remote.pauseOwnedMedia(eq(address), any())).thenAnswer {
+            owners += it.getArgument<IPlaybackRecoveryOwner>(1)
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            true
+        }
+        `when`(bridge.remote.finishOwnedMedia(any(), eq(true))).thenReturn(true)
+        try {
+            accept.invoke(client, bridge.binder, 0, true)
+            val first = launch(Dispatchers.IO) { client.pauseOwnedMedia(address) { true } }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            first.cancel()
+            val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                client.pauseOwnedMedia(address) { true }
+            }
+            release.countDown()
+            first.join()
+            assertTrue(second.await())
+            assertTrue(client.finishOwnedMedia(true))
+            verify(bridge.remote, timeout(2000)).finishOwnedMedia(owners.first(), false)
+            verify(bridge.remote).finishOwnedMedia(owners.last(), true)
+        } finally {
+            release.countDown()
+            client.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
     @Test fun rootVolumeOwnershipSurvivesACarVisitAndEndsAtDisconnect() {
         val client = ShizukuAudioClient(context)
         val bridge = Bridge()

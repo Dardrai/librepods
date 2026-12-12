@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
@@ -29,8 +30,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.ArgumentMatchers.anyInt
-import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.*
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -64,10 +63,15 @@ class WidgetAncTargetTest {
         `when`(other.macAddress).thenReturn(otherAddress)
         `when`(first.connectionState).thenReturn(firstConnection)
         `when`(other.connectionState).thenReturn(MutableStateFlow(ConnectionState.CONNECTED))
-        doAnswer { firstCommands += it.getArgument<Int>(1); true }.`when`(first)
-            .setControlCommand(eq(ControlCommandIdentifier.LISTENING_MODE) ?: ControlCommandIdentifier.LISTENING_MODE, anyInt())
-        doAnswer { otherCommands += it.getArgument<Int>(1); true }.`when`(other)
-            .setControlCommand(eq(ControlCommandIdentifier.LISTENING_MODE) ?: ControlCommandIdentifier.LISTENING_MODE, anyInt())
+        fun captureCommands(device: AppleDevice, commands: MutableList<Int>) {
+            val writer = mock(AACPManager::class.java)
+            `when`(device.aacp).thenReturn(writer)
+            doAnswer { commands += it.getArgument<ByteArray>(1).single().toInt(); true }.`when`(writer)
+                .queueUiControl(eq(ControlCommandIdentifier.LISTENING_MODE) ?: ControlCommandIdentifier.LISTENING_MODE,
+                    any(ByteArray::class.java) ?: byteArrayOf())
+        }
+        captureCommands(first, firstCommands)
+        captureCommands(other, otherCommands)
         @Suppress("UNCHECKED_CAST")
         val registry = field("_devices").get(service) as MutableStateFlow<Map<MacAddress, Device<*, *, *>>>
         devices = registry

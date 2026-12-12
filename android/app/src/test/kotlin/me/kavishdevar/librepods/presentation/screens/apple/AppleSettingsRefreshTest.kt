@@ -26,9 +26,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
-import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
@@ -36,7 +34,6 @@ import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatteryStatus
-import me.kavishdevar.librepods.core.devices.PacketDestination
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
@@ -205,7 +202,7 @@ class AppleSettingsRefreshTest {
     @Test fun liveOffAndEqualizerReportsKeepControlsVisibleWhenFirmwareCannotBeRead() {
         val allowOff = ControlCommandIdentifier.ALLOW_OFF_OPTION
         val state = AppleState(controlStates = mapOf(allowOff to byteArrayOf(1)), liveControlReports = setOf(allowOff),
-            aacpPackets = listOf(CustomEqPacket(CustomEq(1, 50, 50, 50), PacketDestination.HOST)))
+            customEqReported = true)
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Apple) { SettingsScreen(state = state, firmware = "") }
         }

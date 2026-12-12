@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.ComponentName
 import android.net.Uri
+import me.kavishdevar.librepods.presentation.activities.publishNoiseControlWidget
 import me.kavishdevar.librepods.services.LibrePodsService
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,7 +24,11 @@ class NoiseControlWidgetTest {
         val manager = AppWidgetManager.getInstance(context)
         val widget = NoiseControlWidget()
         for (id in listOf(11, 22)) shadowOf(manager).bindAppWidgetId(id, ComponentName(context, NoiseControlWidget::class.java))
-        widget.onUpdate(context, manager, intArrayOf(11, 22))
+        for (id in listOf(11, 22)) {
+            val result = publishNoiseControlWidget(context, id)
+            assertEquals(id, result.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+            assertNotNull(shadowOf(manager).getViewFor(id))
+        }
         widget.onUpdate(context, manager, intArrayOf(22))
         val actions = mutableSetOf<PendingIntent>()
         for (widgetId in listOf(11, 22)) {

@@ -211,7 +211,7 @@ fun EqualizerScreen(
                         )
                     }
 
-                    val resetButtonEnabled = remember { derivedStateOf { !offsets.all { it.floatValue == 0f } } }
+                    val resetButtonEnabled = remember(offsets) { derivedStateOf { offsets.any { it.floatValue != 0f } } }
 
                     StyledButton(
                         onClick = {

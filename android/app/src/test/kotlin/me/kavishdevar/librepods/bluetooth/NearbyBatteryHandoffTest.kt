@@ -113,6 +113,28 @@ class NearbyBatteryHandoffTest {
         } finally { device.aacp.disconnect(); socket.close() }
     }
 
+    @Test fun nearbyReadingsExpireDuringAnActiveSessionWithoutExpiringTheirControlReplacements() {
+        val device = createDevice()
+        val socket = Shadow.newInstanceOf(BluetoothSocket::class.java).apply { connect() }
+        bind(device, socket)
+        val now = System.currentTimeMillis()
+        val case = Battery(BatteryComponent.CASE, 64, BatteryStatus.CHARGING, now)
+        val ear = Battery(BatteryComponent.LEFT, 42, BatteryStatus.CHARGING, now)
+        try {
+            device.receiveNearbyBattery(setOf(case, ear))
+            device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, 4, 0, 1, 4, 1, 99, 2, 1), socket)
+            val control = device.state.value.battery.single { it.component == BatteryComponent.LEFT }
+            assertEquals(99, control.level)
+            device.expireNearbyBattery(now + 89_999)
+            assertTrue(case in device.state.value.battery)
+            device.expireNearbyBattery(requireNotNull(control.observedAt) + 90_000)
+            assertEquals(setOf(control, case.copy(status = BatteryStatus.DISCONNECTED, present = false)),
+                device.state.value.battery)
+            assertEquals(ConnectionState.CONNECTED, device.connectionState.value)
+            assertSame(socket, device.aacp.captureAudioSocket())
+        } finally { device.aacp.disconnect(); socket.close() }
+    }
+
     @Test fun realServiceReplayRequiresCurrentOwnerBondKeysTransportAndLifetimeAndUsesOnlyLatestFrame() {
         ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
         val context = RuntimeEnvironment.getApplication()

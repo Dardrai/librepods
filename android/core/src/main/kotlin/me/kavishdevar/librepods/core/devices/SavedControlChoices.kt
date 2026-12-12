@@ -2,6 +2,11 @@ package me.kavishdevar.librepods.core.devices
 
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 
+/** Unreported, malformed or out-of-range modes have no selected segment. */
+val AppleState.listeningMode: Int?
+    get() = (requestedControls[ControlCommandIdentifier.LISTENING_MODE]
+        ?: controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt()?.takeIf { it in 1..4 }
+
 /** Saved intent is a fallback only, never a received report or an instruction to the accessory. */
 fun AppleState.effectiveControl(id: ControlCommandIdentifier, settings: AppleSettings): ByteArray? =
     requestedControls[id] ?: controlStates[id]?.takeIf { id in liveControlReports } ?: savedControlValue(id, settings) ?: controlStates[id]

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
+import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.repository.AppDataRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,6 +103,25 @@ class NearbyScanLifecycleTest {
         bleScan().onAudioConnectionChanged(false)
         looper.idleFor(Duration.ofSeconds(10))
         assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.SCAN_MODE_BALANCED), modes.takeLast(2))
+    }
+
+    @Test fun aLegacyDelayChangeCannotRequestScanningButChangingTheModeStillCan() {
+        val island = mock(IslandWindow::class.java)
+        field("islandWindow\$delegate").set(service, lazyOf(island))
+        // A persisted delay from an older app is deliberately inert.
+        settings.value = settings.value.copy(bleReportDelay = 500)
+        val observer = service.observeAppSettings()
+        try {
+            verify(island, timeout(2000)).updateSettings(settings.value)
+            settings.value = settings.value.copy(bleReportDelay = 0)
+            verify(island, timeout(2000)).updateSettings(settings.value)
+            looper.idle()
+            assertEquals(false, bleScan().requested)
+            settings.value = settings.value.copy(bleScanMode = ScanSettings.SCAN_MODE_LOW_POWER)
+            verify(island, timeout(2000)).updateSettings(settings.value)
+            looper.idle()
+            assertEquals(listOf(ScanSettings.SCAN_MODE_LOW_POWER), modes)
+        } finally { observer.cancel() }
     }
 
     @Test fun explicitIdlePreferencesSurviveWakeAndConnectionChanges() {

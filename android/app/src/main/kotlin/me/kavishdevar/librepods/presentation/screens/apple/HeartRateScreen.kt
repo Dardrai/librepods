@@ -29,12 +29,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
@@ -46,7 +44,6 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
-import kotlinx.coroutines.flow.debounce
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AppleSettings
@@ -65,7 +62,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun HeartRateRoute(
@@ -320,24 +316,22 @@ fun HeartRateScreen(
                 )
             }
 
-            val sliderValue = remember { mutableFloatStateOf(settings.hrmAlertThreshold.toFloat()) }
-
-            LaunchedEffect(sliderValue) {
-                snapshotFlow { sliderValue.floatValue }
-                    .debounce(250.milliseconds)
-                    .collect { value ->
-                        updateSettings {
-                            it.copy(hrmAlertThreshold = value.toInt())
-                        }
-                    }
+            val sliderValue = remember(state.controlSession, settings.hrmAlertThreshold) {
+                mutableFloatStateOf(settings.hrmAlertThreshold.toFloat())
             }
+            fun threshold() = sliderValue.floatValue.roundToInt()
 
             StyledSlider(
                 label = stringResource(R.string.heart_rate_alert_threshold),
                 value = sliderValue.floatValue,
                 onValueChange = { sliderValue.floatValue = it },
+                onValueChangeFinished = {
+                    val bpm = threshold()
+                    if (bpm != settings.hrmAlertThreshold) updateSettings { it.copy(hrmAlertThreshold = bpm) }
+                },
+                onValueChangeCanceled = { sliderValue.floatValue = settings.hrmAlertThreshold.toFloat() },
                 valueRange = 120f..200f,
-                description = "${sliderValue.floatValue.roundToInt()} bpm",
+                description = "${threshold()} bpm",
                 independent = true
             )
 

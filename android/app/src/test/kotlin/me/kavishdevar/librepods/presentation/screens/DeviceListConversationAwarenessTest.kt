@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleDevice
@@ -25,7 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.ArgumentMatchers.anyBoolean
+import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.doAnswer
@@ -43,20 +44,31 @@ class DeviceListConversationAwarenessTest {
 
     private val address = MacAddress("00:11:22:33:44:55")
 
-    @Test fun homeShowsListeningModesForProOneWithoutConversationAwareness() {
+    @Test fun materialWaitsForModeOnProOneWithoutConversationAwareness() = homeListeningMode(DesignSystem.Material)
+    @Test fun appleWaitsForModeOnProOneWithoutConversationAwareness() = homeListeningMode(DesignSystem.Apple)
+
+    private fun homeListeningMode(design: DesignSystem) {
         val metadata = AppleMetadata(name = "AirPods Pro", model = AirPodsModel.AIRPODS_PRO_1, modelNumber = "A2084")
-        val device = connectedAirPods(metadata, MutableStateFlow(AppleState()))
+        val states = MutableStateFlow(AppleState())
+        val device = connectedAirPods(metadata, states)
         compose.setContent {
-            LibrePodsTheme(designSystem = DesignSystem.Material) {
+            LibrePodsTheme(designSystem = design) {
                 DeviceListScreen(mapOf(address to device), {}, {}, {})
             }
         }
         val context = ApplicationProvider.getApplicationContext<Application>()
+        val waiting = context.getString(R.string.listening_mode_reading)
+        compose.onNodeWithText(waiting).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            states.value = AppleState(controlStates = mapOf(ControlCommandIdentifier.LISTENING_MODE to byteArrayOf(2)))
+        }
         compose.onNodeWithContentDescription(context.getString(R.string.noise_cancellation), useUnmergedTree = true)
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.off), useUnmergedTree = true)
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.conversation_awareness)).assertDoesNotExist()
+        compose.runOnIdle { states.value = AppleState() }
+        compose.onNodeWithText(waiting).assertExists()
     }
 
     @Test fun tappingTheLiveDeviceToggleInvertsTheSilentChoiceInsteadOfTheOlderReport() {
@@ -66,8 +78,10 @@ class DeviceListConversationAwarenessTest {
         val device = connectedAirPods(
             AppleMetadata(name = "AirPods Pro 3", model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063"), states,
         )
-        doAnswer { call -> sent.set(call.getArgument(1)); true }
-            .`when`(device).setControlCommand(eq(id) ?: id, anyBoolean())
+        val controls = mock(AACPManager::class.java)
+        `when`(device.aacp).thenReturn(controls)
+        doAnswer { call -> sent.set(call.getArgument<ByteArray>(1).single() == 1.toByte()); true }
+            .`when`(controls).queueUiControl(eq(id) ?: id, any(ByteArray::class.java) ?: byteArrayOf())
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Material) {
                 DeviceListScreen(mapOf(address to device), {}, {}, {})

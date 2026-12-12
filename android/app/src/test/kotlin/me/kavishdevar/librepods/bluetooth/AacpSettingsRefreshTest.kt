@@ -284,6 +284,20 @@ class AacpSettingsRefreshTest {
             scope.launch { device.microphoneFrames.collect { emissions.incrementAndGet() } }
             bind(manager, original)
             AACPManager::class.java.getDeclaredField("connectionScope").apply { isAccessible = true }.set(manager, scope)
+            if (report[4].toInt() == 0x0e || report === routing) {
+                // This fixture binds a socket without running the usual session setup.
+                // A live settings reply publishes the transport epoch before route reports.
+                manager.processPacket(accommodation, original)
+                assertTrue(device.state.value.controlSession > 0)
+            }
+            if (report === routing) {
+                // A saved host list is not proof of a connection on this socket.
+                assertTrue(device.state.value.connectedDevices.isEmpty())
+                manager.processPacket(routing, original)
+                assertEquals(0, emissions.get())
+                manager.processPacket(packet(0x2e, 0, 0, 1, 1, 0x23, 0x45, 0x67, 0x89, 0xab, 0, 0), original)
+                assertEquals(MacAddress("01:23:45:67:89:AB"), device.state.value.connectedDevices.single().macAddress)
+            }
             val baseline = device.state.value
             val metadata = device.metadata.value
             val entered = CountDownLatch(1)

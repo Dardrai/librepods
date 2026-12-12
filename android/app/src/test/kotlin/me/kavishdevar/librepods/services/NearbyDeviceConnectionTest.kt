@@ -32,6 +32,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -56,6 +57,7 @@ import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import me.kavishdevar.librepods.shizuku.A2dpRecoveryGuard
 import me.kavishdevar.librepods.shizuku.BluetoothVolumeSync
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
+import me.kavishdevar.librepods.repository.AppleRepository
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -200,6 +202,44 @@ class NearbyDeviceConnectionTest {
         // The output callback can still see Android's old inventory during adapter teardown.
         callback.onAudioDevicesAdded(outputs.get())
         verify(vibrator, times(2)).vibrate(any(VibrationEffect::class.java), any(VibrationAttributes::class.java))
+    }
+
+    @Test fun systemPairingIdentifiedBeforeAudioWaitsForItsOwnOutput() =
+        systemPairing(BluetoothDevice.ACTION_UUID, audioFirst = false)
+
+    @Test fun systemPairingBondedAfterServiceDiscoveryUsesAnAlreadyPublishedOutput() =
+        systemPairing(BluetoothDevice.ACTION_BOND_STATE_CHANGED, audioFirst = true)
+
+    private fun systemPairing(action: String, audioFirst: Boolean) = runBlocking<Unit> {
+        devices.value = emptyMap()
+        val repository = mock(AppleRepository::class.java)
+        field("appleRepository\$delegate").set(service, lazyOf(repository))
+        if (audioFirst) publishOutput()
+        receive(Intent(action).putExtra(BluetoothDevice.EXTRA_DEVICE, bluetooth))
+        // The worker publishes the pair before switching to the paused main looper to install observers.
+        val pair = withTimeout(5_000) { devices.first { address in it }.getValue(address) as AppleDevice }
+        val worker = (field("serviceScope").get(service) as CoroutineScope).coroutineContext[Job]!!.children.first()
+        @Suppress("UNCHECKED_CAST")
+        (field("audioDevices").get(service) as MutableMap<MacAddress, AppleDevice>)[address] = pair
+        val attempts = AtomicInteger()
+        val reject: () -> BluetoothSocket = { attempts.incrementAndGet(); throw java.io.IOException("Test connection") }
+        ReflectionHelpers.setField(pair.aacp, "socketFactory", reject)
+        val main = shadowOf(Looper.getMainLooper())
+        withTimeout(5_000) {
+            while (!worker.isCompleted) { main.idle(); delay(1) }
+        }
+        if (!audioFirst) {
+            assertEquals(0, attempts.get())
+            publishOutput()
+            val callback = field("nativeAudioCallback").get(service) as AudioDeviceCallback
+            callback.onAudioDevicesAdded(outputs.get())
+            withTimeout(5_000) {
+                while (pair.connectionNumber.value == 0) { main.idle(); delay(1) }
+            }
+        }
+        assertSame(pair, devices.value[address])
+        verify(repository).load(address)
+        assertEquals(1, attempts.get())
     }
 
     @Test fun aLateUuidOrAclNotificationCannotPageControlWithoutALocalAudioProfile() = runBlocking<Unit> {

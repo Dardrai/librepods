@@ -61,6 +61,7 @@ import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.core.devices.Battery
@@ -326,12 +327,11 @@ class IslandWindow(
             openApp = { context.startActivity(Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             showOffListeningMode = state.offListeningModeAvailable(device.settings.value, device.metadata.value),
-            noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-                ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 3,
-            onNoiseControlModeChanged = { device.setListeningModeFromUi(it) },
+            noiseControlModeValue = state.listeningMode ?: 0,
+            onNoiseControlModeChanged = { device.aacp.queueUiControl(ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(it.toByte())) },
             adaptiveStrength = state.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt() ?: 50,
             requestedAdaptiveStrength = state.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt(),
-            onAdaptiveStrengthChanged = { device.setControlCommand(ControlCommandIdentifier.AUTO_ANC_STRENGTH, it) },
+            onAdaptiveStrengthChanged = { device.aacp.queueUiControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, byteArrayOf(it.toByte())) },
             onConnect = onConnect, isAudioConnected = isAudioConnected, deferConnectAction = deferConnectAction)
     }
 
@@ -342,8 +342,7 @@ class IslandWindow(
         }
         if (!isVisible || ownerDevice !== device) return
         val state = device.state.value
-        noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-            ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: noiseControlModeValue
+        noiseControlModeValue = state.listeningMode ?: 0
         showOffListeningMode = state.offListeningModeAvailable(device.settings.value, device.metadata.value)
         adaptiveStrength = state.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt() ?: 50
         requestedAdaptiveStrength = state.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt()
@@ -486,9 +485,7 @@ class IslandWindow(
 
         this.onAdaptiveStrengthChanged = {
             val device = owner
-            val state = device?.state?.value
-            val mode = (state?.requestedControls?.get(ControlCommandIdentifier.LISTENING_MODE)
-                ?: state?.controlStates?.get(ControlCommandIdentifier.LISTENING_MODE))?.singleOrNull()?.toInt()
+            val mode = device?.state?.value?.listeningMode
             if (device != null && canControlListening(device) && mode == 4 && it in 0..100 &&
                 BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities) {
                 resetTimer()

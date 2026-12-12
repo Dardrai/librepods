@@ -4,6 +4,7 @@ import kotlinx.coroutines.Deferred
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.CaseInfoReport
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacket
+import me.kavishdevar.librepods.core.bluetooth.aacp.packet.RoutingRequest
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSource
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.CapabilityEntry
@@ -18,6 +19,8 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.RecordingState
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+private val noAudioSource = AudioSource(MacAddress("00:00:00:00:00:00"), AudioSourceType.NONE)
 
 data class AppleState(
     val isLocallyConnected: Boolean = false,
@@ -53,11 +56,14 @@ data class AppleState(
 
     val customEq: CustomEq = CustomEq(1, 50, 50, 50),
     val requestedCustomEq: CustomEq? = null,
+    val customEqReported: Boolean = false,
 
     val microphoneState: MicrophoneState = MicrophoneState(),
     val recordingState: RecordingState = RecordingState(),
 
-    val audioSource: AudioSource = AudioSource(MacAddress("00:00:00:00:00:00"), AudioSourceType.NONE),
+    val audioSource: AudioSource = noAudioSource,
+    internal val remoteMediaSender: MacAddress? = null,
+    val remoteMediaGeneration: Long = 0,
     var connectedDevices: List<ConnectedDevice> = emptyList(),
 
     val leftIsPrimary: Boolean = true,
@@ -75,7 +81,35 @@ data class AppleState(
     val heartRateInterval: Duration = 1.seconds,
 
     val aacpPackets: List<AACPPacket> = emptyList(),
-): DeviceState
+): DeviceState {
+    val remoteMediaActive: Boolean get() = controlSession > 0 &&
+        audioSource.type == AudioSourceType.MEDIA && audioSource.mac == remoteMediaSender
+}
+
+internal fun AppleState.scopeAudioRoute(previousSession: Long?) =
+    if (controlSession == previousSession) this
+    else copy(audioSource = noAudioSource, connectedDevices = emptyList(), remoteMediaSender = null, remoteMediaGeneration = 0)
+
+// The routing request and the media report can arrive in either order. A banner alone is not a request.
+internal fun AppleState.withAudioRoute(source: AudioSource? = null, request: RoutingRequest? = null,
+    hosts: List<ConnectedDevice> = connectedDevices): AppleState {
+    if (request != null && hosts.none { it.macAddress == request.sender }) return this
+    val reported = when {
+        controlSession <= 0 -> noAudioSource
+        source != null -> source
+        hosts !== connectedDevices && hosts.none { it.macAddress == audioSource.mac } &&
+            connectedDevices.any { it.macAddress == audioSource.mac } -> noAudioSource
+        else -> audioSource
+    }
+    val sender = (request?.sender ?: remoteMediaSender)?.takeIf { candidate ->
+        controlSession > 0 && hosts.any { it.macAddress == candidate } &&
+            (source == null || source.type == AudioSourceType.MEDIA && source.mac == candidate)
+    }
+    val takeover = reported.type == AudioSourceType.MEDIA && reported.mac == sender && !remoteMediaActive
+    // Keep the edge after release so a fast handoff survives StateFlow conflation.
+    return copy(audioSource = reported, connectedDevices = hosts, remoteMediaSender = sender,
+        remoteMediaGeneration = if (takeover) remoteMediaGeneration + 1 else remoteMediaGeneration)
+}
 
 enum class SettingsReadStatus { WAITING, READING, AVAILABLE, UNAVAILABLE }
 

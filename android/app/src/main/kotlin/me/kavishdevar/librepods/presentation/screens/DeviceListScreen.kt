@@ -58,7 +58,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -73,6 +72,7 @@ import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
@@ -524,22 +524,16 @@ fun DeviceListScreen(
                                                         modifier = Modifier.padding(vertical = 8.dp).height(64.dp),
                                                         showOffListeningMode = deviceState.offListeningModeAvailable(deviceSettings as AppleSettings, deviceMetadata),
                                                         showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in capabilities,
-                                                        noiseControlModeValue = (deviceState.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-                                                            ?: deviceState.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 2,
+                                                        noiseControlModeValue = deviceState.listeningMode,
                                                         onNoiseControlModeChanged = { newMode ->
-                                                            CoroutineScope(Dispatchers.IO).launch {
-                                                                (device as AppleDevice).setListeningModeFromUi(newMode)
-                                                            }
+                                                            (device as AppleDevice).aacp.queueUiControl(
+                                                                ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(newMode.toByte()))
                                                         },
                                                         adaptiveStrength = deviceState.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt() ?: 50,
                                                         requestedAdaptiveStrength = deviceState.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt(),
                                                         onAdaptiveStrengthChanged = {
-                                                            CoroutineScope(Dispatchers.IO).launch {
-                                                                (device as AppleDevice).setControlCommand(
-                                                                    ControlCommandIdentifier.AUTO_ANC_STRENGTH,
-                                                                    it
-                                                                )
-                                                            }
+                                                            (device as AppleDevice).aacp.queueUiControl(
+                                                                ControlCommandIdentifier.AUTO_ANC_STRENGTH, byteArrayOf(it.toByte()))
                                                         },
                                                         showLabels = false
                                                     )
@@ -553,14 +547,8 @@ fun DeviceListScreen(
                                                     ?: deviceState.controlStates[ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG])
                                                     ?.firstOrNull() == 1.toByte(),
                                                 onCheckedChange = { newMode: Boolean ->
-                                                    CoroutineScope(
-                                                        Dispatchers.IO
-                                                    ).launch {
-                                                        (device as AppleDevice).setControlCommand(
-                                                            ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG,
-                                                            newMode
-                                                        )
-                                                    }
+                                                    val id = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
+                                                    (device as AppleDevice).aacp.queueUiControl(id, byteArrayOf(id.encodeBoolean(newMode)))
                                                 },
                                             )
                                         }

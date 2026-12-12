@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
 import android.widget.Toast
+import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -52,6 +53,11 @@ import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.NightTheme
 import me.kavishdevar.librepods.services.LibrePodsService
+
+internal fun publishNoiseControlWidget(host: Context, id: Int): Intent {
+    NoiseControlWidget().onUpdate(host, AppWidgetManager.getInstance(host), intArrayOf(id))
+    return Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+}
 
 class NoiseControlWidgetConfigurationActivity: ComponentActivity() {
     private var service by mutableStateOf<LibrePodsService?>(null)
@@ -143,7 +149,7 @@ class NoiseControlWidgetConfigurationActivity: ComponentActivity() {
                                     lifecycleScope.launch {
                                         try {
                                             widgetConfigRepository.setWidgetConfig(WidgetConfigEntity(appWidgetId, pickedDevice))
-                                            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
+                                            setResult(RESULT_OK, publishNoiseControlWidget(this@NoiseControlWidgetConfigurationActivity, appWidgetId))
                                             finish()
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled

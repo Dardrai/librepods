@@ -1,8 +1,6 @@
 package me.kavishdevar.librepods.presentation.viewmodel
 
-import me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
-import me.kavishdevar.librepods.core.devices.PacketDestination
 import me.kavishdevar.librepods.core.devices.hasSameDisplayValues
 import me.kavishdevar.librepods.utils.NativeGameModeController
 
@@ -23,8 +21,7 @@ internal fun sameAppleSettingsDisplay(previous: AppleUiState, current: AppleUiSt
         before.loudSoundReductionEnabled == after.loudSoundReductionEnabled &&
         before.hrmState == after.hrmState &&
         before.currentHeartRate?.bpm == after.currentHeartRate?.bpm &&
-        before.aacpPackets.any { it is CustomEqPacket && it.destination == PacketDestination.HOST } ==
-            after.aacpPackets.any { it is CustomEqPacket && it.destination == PacketDestination.HOST }
+        before.customEqReported == after.customEqReported
 }
 
 private fun Map<ControlCommandIdentifier, ByteArray>.sameControlDisplayValues(

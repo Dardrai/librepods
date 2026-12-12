@@ -72,6 +72,7 @@ import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
@@ -485,8 +486,7 @@ internal data class ListeningModeSnapshot(val metadata: AppleMetadata, val state
     val adaptive get() = BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(metadata.model).baseCapabilities
     val allowOff get() = state.offListeningModeAvailable(settings, metadata)
     val modes get() = buildList { if (allowOff) add(1); add(3); if (adaptive) add(4); add(2) }
-    val mode get() = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-        ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt()?.takeIf { it in 1..4 }
+    val mode get() = state.listeningMode
     val pending get() = ControlCommandIdentifier.LISTENING_MODE in state.requestedControls
 }
 

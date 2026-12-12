@@ -270,10 +270,22 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
             PlaybackRequest(remote, selected, stillCurrent, null, uid)
                 .also { mediaRequest = it }
         }
-        return try { withContext(Dispatchers.IO) { ipc.withLock {
-            request.active.get() && request.remote.pauseOwnedMedia(request.address, request.owner)
-        } } } catch (cancelled: CancellationException) { request.active.set(false); throw cancelled }
-        catch (_: Exception) { request.active.set(false); false }
+        var acquired = false
+        try {
+            acquired = withContext(Dispatchers.IO) {
+                ipc.withLock {
+                    request.active.get() && request.remote.pauseOwnedMedia(request.address, request.owner)
+                }
+            }
+            return acquired
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        } finally {
+            // A cancelled reply can still leave the helper holding this particular player.
+            if (!acquired) releaseMediaRequest(request)
+        }
     }
 
     suspend fun finishOwnedMedia(resume: Boolean): Boolean {
@@ -306,11 +318,15 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
                 request.remote.finishOwnedMedia(request.owner, request.current())
             }.also { finished = it }
         } finally {
-            request.active.set(false)
-            synchronized(lock) { if (mediaRequest === request) mediaRequest = null }
-            if (!finished) scope.launch {
-                ipc.withLock { runCatching { request.remote.finishOwnedMedia(request.owner, false) } }
-            }
+            releaseMediaRequest(request, finished)
+        }
+    }
+
+    private fun releaseMediaRequest(request: PlaybackRequest, finished: Boolean = false) {
+        request.active.set(false)
+        synchronized(lock) { if (mediaRequest === request) mediaRequest = null }
+        if (!finished) scope.launch {
+            ipc.withLock { runCatching { request.remote.finishOwnedMedia(request.owner, false) } }
         }
     }
 

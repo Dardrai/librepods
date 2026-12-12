@@ -78,6 +78,38 @@ class AirPodsQSServiceTest {
         sockets.forEach { (device, socket) -> device.aacp.disconnect(); socket.close() }
     }
 
+    @Config(shadows = [TileLifecycleShadow::class, TileCountShadow::class])
+    @Test fun republishesOnlyVisibleChangesOrNewBindings() {
+        val device = device()
+        devices.value = mapOf(device.macAddress to device)
+        tile.onStartListening()
+        idle()
+        val shadow = Shadow.extract<TileCountShadow>(tile.qsTile)
+        assertEquals(1, shadow.calls)
+        repeat(20) {
+            device.loadInitialState(device.state.value.copy(conversationAwarenessSequence = it + 1L),
+                device.settings.value, device.metadata.value)
+            idle()
+        }
+        assertEquals(1, shadow.calls)
+        device.loadInitialState(device.state.value, device.settings.value, device.metadata.value.copy(name = "Studio"))
+        idle()
+        assertEquals(2, shadow.calls)
+        device.loadInitialState(device.state.value.copy(controlStates = mapOf(ControlCommandIdentifier.LISTENING_MODE to byteArrayOf(2))),
+            device.settings.value, device.metadata.value)
+        idle()
+        assertEquals(3, shadow.calls)
+        tile.onStopListening()
+        tile.onStartListening()
+        idle()
+        assertEquals(4, shadow.calls)
+        device.loadInitialState(device.state.value.copy(requestedControls = mapOf(ControlCommandIdentifier.LISTENING_MODE to byteArrayOf(4))),
+            device.settings.value, device.metadata.value)
+        idle()
+        assertEquals(context.getString(R.string.adaptive), tile.qsTile.label)
+        assertEquals(5, shadow.calls)
+    }
+
     @Test fun bindingObservesTheCurrentPairAndReleasesEveryCollectorWhenListeningStops() {
         val device = device()
         devices.value = mapOf(device.macAddress to device)
@@ -416,6 +448,12 @@ class AirPodsQSServiceTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+}
+
+@Implements(Tile::class)
+class TileCountShadow {
+    var calls = 0
+    @Implementation fun updateTile() { calls++ }
 }
 
 /** Robolectric's tile shadow omits ShadowService, which breaks the real Service.onDestroy call. */

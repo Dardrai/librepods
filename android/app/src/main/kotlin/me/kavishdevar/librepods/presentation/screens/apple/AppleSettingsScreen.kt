@@ -53,13 +53,12 @@ import me.kavishdevar.librepods.audio.NativeHeadTrackingState
 import me.kavishdevar.librepods.audio.nativeSpatialVersion
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AirPodsModel
-import me.kavishdevar.librepods.core.devices.PacketDestination
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.effectiveControl
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.legacyEndCallSinglePress
 import me.kavishdevar.librepods.core.devices.supportsCallControls
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
-import me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
 import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
@@ -260,8 +259,7 @@ fun AppleSettingsScreen(
         conversationAwarenessCapability = conversationAwarenessCapability,
         loudSoundReductionCapability = loudSoundReductionCapability,
         customEqCapability = !dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 &&
-            ((metadata.firmwareMajor ?: 0) >= 9 ||
-                state.aacpPackets.any { it is CustomEqPacket && it.destination == PacketDestination.HOST }),
+            ((metadata.firmwareMajor ?: 0) >= 9 || state.customEqReported),
         adaptiveVolumeChecked = adaptiveVolumeChecked,
         onAdaptiveVolumeCheckedChange = { checked ->
             setControlCommandBoolean(
@@ -391,8 +389,7 @@ fun AppleSettingsScreen(
                         enabled = canWriteControl(ControlCommandIdentifier.LISTENING_MODE),
                         showOffListeningMode = state.offListeningModeAvailable(settings, metadata),
                         showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
-                        noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-                            ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 3,
+                        noiseControlModeValue = state.listeningMode,
                         onNoiseControlModeChanged = {
                             setControlCommandInt(
                                 ControlCommandIdentifier.LISTENING_MODE, it
@@ -411,7 +408,7 @@ fun AppleSettingsScreen(
                 if (baseCapabilities.contains(BaseCapability.ADAPTIVE_AUDIO)) {
                     item(key = "adaptive_strength") {
                         AnimatedVisibility(
-                            visible = state.controlStates[ControlCommandIdentifier.LISTENING_MODE]?.getOrNull(0)?.toInt() == 4 && LocalDesignSystem.current == DesignSystem.Material,
+                            visible = state.listeningMode == 4 && LocalDesignSystem.current == DesignSystem.Material,
                             enter = remember {
                                 fadeIn() + slideInVertically()
                             },

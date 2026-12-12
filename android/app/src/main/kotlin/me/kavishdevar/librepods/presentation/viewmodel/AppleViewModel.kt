@@ -413,18 +413,18 @@ class AppleViewModel(
     }
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean =
-        device.setControlCommand(identifier, value)
+        device.aacp.queueUiControl(identifier, value)
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: Byte): Boolean =
-        device.setControlCommand(identifier, value)
+        setControlCommand(identifier, byteArrayOf(value))
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: Int): Boolean =
-        device.setControlCommand(identifier, value)
+        value in 0..255 && setControlCommand(identifier, value.toByte())
 
-    fun setListeningModeFromUi(mode: Int): Boolean = device.setListeningModeFromUi(mode)
+    fun setListeningModeFromUi(mode: Int): Boolean = setControlCommand(ControlCommandIdentifier.LISTENING_MODE, mode)
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: Boolean): Boolean =
-        device.setControlCommand(identifier, value)
+        setControlCommand(identifier, identifier.encodeBoolean(value))
 
     fun writeATTCharacteristic(handle: ATTHandle, value: ByteArray): Job = writeATTCharacteristic(handle, value, null)
 

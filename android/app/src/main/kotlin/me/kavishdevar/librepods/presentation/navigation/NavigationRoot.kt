@@ -34,27 +34,11 @@ fun NavigationRoot(
 ) {
     val devices by devicesState
 
-    val backStack = rememberScreenNavBackStack(
-        when {
-            showOnboarding -> Screen.Onboarding
-//            showReleaseNotes -> Screen.ReleaseNotes // disabled until I figure out better way to present updates WITH NEW CONFIGS so users don't have to go to settings and find out what's new
-            else -> Screen.DeviceList
-        }
-    )
+    val backStack = rememberScreenNavBackStack(if (showOnboarding) Screen.Onboarding else Screen.DeviceList)
 
     val connectedDevice = devices.values.firstOrNull { it.connectionState.collectAsState().value == ConnectionState.CONNECTED }
 
-    LaunchedEffect(connectedDevice) {
-        if (connectedDevice != null && !showReleaseNotes) {
-            val targetScreen = when (connectedDevice) {
-                is AppleDevice -> Screen.AppleScreen(connectedDevice.macAddress)
-            }
-
-            if (targetScreen !in backStack && backStack.lastOrNull() !is Screen.VersionInfo) {
-                backStack.add(targetScreen)
-            }
-        }
-    }
+    AutoOpenConnectedDevice(backStack, connectedDevice?.macAddress, showOnboarding, firmwareDevice)
 
     val firmwareTarget = firmwareDevice?.let { devices[it] as? AppleDevice }
     LaunchedEffect(showOnboarding, firmwareTarget) {
@@ -77,4 +61,15 @@ fun NavigationRoot(
         onboardingComplete = onboardingComplete,
         refreshDeviceSettings = refreshDeviceSettings,
     )
+}
+
+@Composable
+internal fun AutoOpenConnectedDevice(backStack: NavBackStack<Screen>, address: MacAddress?,
+                                    showOnboarding: Boolean, firmwareDevice: MacAddress?) {
+    // React to a connection, never to Back or to a release note that isn't on screen.
+    LaunchedEffect(address, showOnboarding) {
+        if (address == null || showOnboarding || firmwareDevice != null) return@LaunchedEffect
+        val target = Screen.AppleScreen(address)
+        if (backStack.lastOrNull() == Screen.DeviceList && target !in backStack) backStack.add(target)
+    }
 }

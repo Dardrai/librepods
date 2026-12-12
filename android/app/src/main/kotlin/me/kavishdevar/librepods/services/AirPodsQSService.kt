@@ -39,7 +39,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.BaseCapability
@@ -65,7 +65,8 @@ class AirPodsQSService : TileService() {
     private var destroyed = false
     private var listening = false
     private var pendingClick: Job? = null
-    private var publishedAvailable: Boolean? = null
+    private data class TileContent(val available: Boolean, val label: String, val subtitle: String, val icon: Int)
+    private var published: TileContent? = null
     private var pickerGeneration = 0L
 
     override fun onStartListening() {
@@ -86,6 +87,7 @@ class AirPodsQSService : TileService() {
                     return
                 }
                 Log.d("AirPodsQSService", "Device controls bound")
+                published = null
                 source = service
                 val dongle = service.dongleControls
                 observedDongle = dongle
@@ -281,32 +283,39 @@ class AirPodsQSService : TileService() {
         val device = selected?.takeIf(::canControl)
         val dongle = selectedDongle?.takeIf { target -> source?.dongleControls?.let { target.isCurrent(it) } == true }?.snapshot()
         val available = device != null || dongle != null
-        if (publishedAvailable != available) {
+        if (published?.available != available) {
             val pods = source?.devices?.value?.values?.filterIsInstance<AppleDevice>().orEmpty()
             val states = pods.joinToString { pod ->
                 "${pod.connectionState.value}/${pod.metadata.value.model}/supported=" +
                     (BaseCapability.LISTENING_MODE in AirPodsSpecs.getSpec(pod.metadata.value.model).baseCapabilities)
             }
             Log.d("AirPodsQSService", "Tile available=$available bound=$bound service=${source != null} devices=${pods.size} states=[$states]")
-            publishedAvailable = available
         }
-        val mode = dongle?.mode ?: device?.state?.value?.controlStates?.get(ControlCommandIdentifier.LISTENING_MODE)?.firstOrNull()?.toInt()
-        tile.state = if (available) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
-        tile.label = getString(when (mode) {
+        val mode = dongle?.mode ?: device?.state?.value?.listeningMode
+        val label = getString(when (mode) {
             NoiseControlMode.OFF.ordinal + 1 -> R.string.off
             NoiseControlMode.TRANSPARENCY.ordinal + 1 -> R.string.transparency
             NoiseControlMode.ADAPTIVE.ordinal + 1 -> R.string.adaptive
             NoiseControlMode.NOISE_CANCELLATION.ordinal + 1 -> R.string.noise_cancellation
             else -> R.string.noise_control
         })
-        tile.subtitle = dongle?.metadata?.name ?: device?.metadata?.value?.name?.ifBlank { "AirPods" }
+        val subtitle = dongle?.metadata?.name ?: device?.metadata?.value?.name?.ifBlank { "AirPods" }
             ?: getString(R.string.takeover_disconnected)
-        tile.icon = Icon.createWithResource(this, when (mode) {
+        val icon = when (mode) {
             NoiseControlMode.OFF.ordinal + 1, NoiseControlMode.NOISE_CANCELLATION.ordinal + 1 -> R.drawable.ic_noise_cancellation
             NoiseControlMode.TRANSPARENCY.ordinal + 1 -> R.drawable.ic_transparency
             NoiseControlMode.ADAPTIVE.ordinal + 1 -> R.drawable.ic_adaptive
             else -> R.drawable.ic_airpods
-        })
-        runCatching { tile.updateTile() }.onFailure { Log.w("AirPodsQSService", "Cannot update tile", it) }
+        }
+        // Keep click ownership current even when a replacement pair looks identical.
+        val content = TileContent(available, label, subtitle, icon)
+        if (published == content) return
+        tile.state = if (available) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
+        tile.label = label
+        tile.subtitle = subtitle
+        tile.icon = Icon.createWithResource(this, icon)
+        runCatching { tile.updateTile() }
+            .onSuccess { published = content }
+            .onFailure { Log.w("AirPodsQSService", "Cannot update tile", it) }
     }
 }

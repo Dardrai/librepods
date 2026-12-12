@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.CustomEq
@@ -40,6 +42,24 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class EqualizerLiveControlsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun appleResetTracksReplacedBands() = resetTracksRevisions(DesignSystem.Apple)
+    @Test fun materialResetTracksReplacedBands() = resetTracksRevisions(DesignSystem.Material)
+
+    private fun resetTracksRevisions(design: DesignSystem) {
+        val revision = mutableStateOf(1L)
+        compose.setContent { LibrePodsTheme(designSystem = design) {
+            val low = if (revision.value == 2L) 70 else 50
+            EqualizerScreen(AppleUiState(state = AppleState(customEq = CustomEq(2, low, 50, 50))),
+                null, {}, { _, _, _ -> }, editorRevision = revision.value)
+        } }
+        compose.onNodeWithText("Reset").assertIsNotEnabled()
+        compose.runOnIdle { revision.value = 2L }
+        compose.onNodeWithText("Reset").assertIsEnabled()
+        compose.runOnIdle { revision.value = 3L }
+        compose.onNodeWithText("Reset").assertIsNotEnabled()
+    }
+
     @Test fun initialAndIncomingReportsNeverWrite() {
         val current = mutableStateOf(AppleUiState(state = AppleState(customEq = CustomEq(2, 50, 50, 50))))
         val changes = mutableListOf<Triple<Int, Int, Int>>()

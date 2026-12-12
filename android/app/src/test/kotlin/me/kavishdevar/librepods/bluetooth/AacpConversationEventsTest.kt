@@ -4,6 +4,10 @@ import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
+import android.os.Looper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -19,6 +23,15 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
+import me.kavishdevar.librepods.database.app.AppSettingsEntity
+import me.kavishdevar.librepods.database.app.AppStateEntity
+import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
+import me.kavishdevar.librepods.repository.AppDataRepository
+import me.kavishdevar.librepods.repository.HeartRateRepository
+import me.kavishdevar.librepods.repository.RecordingRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +44,69 @@ import org.robolectric.shadow.api.Shadow
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class, shadows = [ProtocolReportSocketShadow::class])
 class AacpConversationEventsTest {
+    @Test fun eqDiscoverySurvivesHistoryRolloverButEndsWithTheConnection() = withTransport { device, socket ->
+        assertFalse(device.state.value.customEqReported)
+        device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, 0x63, 0, 5, 0, 1, 2, 70, 50, 50), socket)
+        assertTrue(device.state.value.customEqReported)
+        repeat(256) { device.aacp.processPacket(modeReport(2 + it % 2), socket) }
+        assertTrue(device.state.value.aacpPackets.none {
+            it is me.kavishdevar.librepods.core.bluetooth.aacp.packet.CustomEqPacket
+        })
+        assertTrue(device.state.value.customEqReported)
+        device.aacp.disconnect()
+        assertFalse(device.state.value.customEqReported)
+    }
+
+    @Test fun uiWritesNeverBlockMainAndAdaptiveBurstKeepsFinalValue() = withTransport { device, socket ->
+        val app = mock(AppDataRepository::class.java)
+        `when`(app.state).thenReturn(MutableStateFlow(AppStateEntity()))
+        `when`(app.settings).thenReturn(MutableStateFlow(AppSettingsEntity()))
+        val viewModel = AppleViewModel(device, app, mock(RecordingRepository::class.java), mock(HeartRateRepository::class.java))
+        val mode = ControlCommandIdentifier.LISTENING_MODE
+        val strength = ControlCommandIdentifier.AUTO_ANC_STRENGTH
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val writtenOnMain = AtomicBoolean()
+        val output = Shadow.extract<ProtocolReportSocketShadow>(socket).output
+        output.beforeWrite = {
+            writtenOnMain.set(Looper.myLooper() === Looper.getMainLooper())
+            entered.countDown()
+            release.await(3, TimeUnit.SECONDS)
+        }
+        try {
+            assertTrue(viewModel.setListeningModeFromUi(4))
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertFalse(writtenOnMain.get())
+            for (value in 51..95) assertTrue(viewModel.setControlCommand(strength, value))
+            assertEquals(0, output.bytes.size())
+        } finally { release.countDown() }
+        runBlocking { withTimeout(3_000) {
+            while (output.bytes.size() < 22) kotlinx.coroutines.delay(10)
+        } }
+        assertEquals(listOf(mode.value to 4, strength.value to 95),
+            output.bytes.toByteArray().toList().chunked(11).map { it[6] to it[7].toInt() })
+    }
+
+    @Test fun queuedEditsCannotWriteToAReplacementSocket() = withTransport { device, socket ->
+        val replacement = socket()
+        val oldScope = AACPManager::class.java.getDeclaredField("connectionScope").apply { isAccessible = true }
+            .get(device.aacp) as CoroutineScope
+        try {
+            synchronized(socket) {
+                assertTrue(device.aacp.queueUiControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, byteArrayOf(52)))
+                bind(device.aacp, replacement)
+            }
+            assertTrue(device.aacp.queueUiControl(ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(3)))
+            runBlocking { withTimeout(3_000) {
+                oldScope.coroutineContext[Job]!!.children.toList().forEach { it.join() }
+                while (Shadow.extract<ProtocolReportSocketShadow>(replacement).output.bytes.size() < 11)
+                    kotlinx.coroutines.delay(10)
+            } }
+            assertEquals(0, Shadow.extract<ProtocolReportSocketShadow>(socket).output.bytes.size())
+            assertEquals(11, Shadow.extract<ProtocolReportSocketShadow>(replacement).output.bytes.size())
+        } finally { oldScope.cancel(); replacement.close() }
+    }
+
     @Test fun delayedSliderCrossingEchoesStayQuietAndLaterPhysicalModesHaveFreshOrigins() = withTransport { device, socket ->
         val id = ControlCommandIdentifier.LISTENING_MODE
         device.aacp.processPacket(modeReport(2), socket)

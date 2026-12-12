@@ -154,7 +154,7 @@ internal fun resistAdaptiveExit(offset: Float, start: Float, end: Float): Float 
 fun NoiseControlSettings(
     modifier: Modifier = Modifier,
     showOffListeningMode: Boolean,
-    noiseControlModeValue: Int,
+    noiseControlModeValue: Int?,
     onNoiseControlModeChanged: (Int) -> Unit,
     adaptiveStrength: Int = 0,
     onAdaptiveStrengthChanged: (Int) -> Unit,
@@ -165,6 +165,12 @@ fun NoiseControlSettings(
     modeIconSize: Dp = 32.dp,
     surfaceBackdrop: Backdrop? = null
 ) {
+    if (noiseControlModeValue == null || noiseControlModeValue !in 1..4) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.listening_mode_reading), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
     val haptics = LocalHapticFeedback.current
     var dragFeedbackMode by remember { mutableStateOf<Int?>(null) }
     var dragStrengthFeedbackSent by remember { mutableStateOf(false) }

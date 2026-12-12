@@ -99,7 +99,7 @@ class AppleDevice(
     override val connectionNumber = _connectionNumber.asStateFlow()
 
     fun loadInitialState(state: AppleState, settings: AppleSettings, metadata: AppleMetadata) {
-        _state.value = state.copy(aacpPackets = retainedPacketHistory(state.aacpPackets),
+        _state.value = state.scopeAudioRoute(null).copy(aacpPackets = retainedPacketHistory(state.aacpPackets),
             controlSession = 0, accommodationsRequest = AccommodationsRequestState(), accommodationsAudiogramSource = null,
             transparencyReadStatus = SettingsReadStatus.WAITING, hearingAidReadStatus = SettingsReadStatus.WAITING,
             loudSoundReductionReadStatus = SettingsReadStatus.WAITING,
@@ -110,7 +110,7 @@ class AppleDevice(
         _metadata.value = metadata
     }
 
-    private val caseBatteryComponents = mutableMapOf<BatteryComponent, Battery>()
+    private val nearbyBatteryComponents = mutableMapOf<BatteryComponent, Battery>()
 
     internal fun onBatteryHealthReported(reading: BatteryHealthReading) {
         val receivedAt = System.currentTimeMillis()
@@ -128,7 +128,7 @@ class AppleDevice(
         synchronized(aacp) {
             val keepLive = connectionState.value == ConnectionState.CONNECTED && aacp.captureAudioSocket() != null
             val now = System.currentTimeMillis()
-            var caseComponents = emptySet<BatteryComponent>()
+            var accepted = emptySet<Battery>()
             _state.update { state ->
                 val fresh = if (caseObservedAt == null) batteries else batteries.filter { incoming ->
                     state.battery.none { it.component == incoming.component && it.observedAt != null && it.observedAt > caseObservedAt }
@@ -139,19 +139,19 @@ class AppleDevice(
                         state.battery.none { old ->
                             old.component == incoming.component && old.level in 0..100 &&
                                 old.status != BatteryStatus.UNKNOWN && old.isLive(now) &&
-                                (allowNewerCase || caseBatteryComponents[old.component] !== old) &&
+                                (allowNewerCase || nearbyBatteryComponents[old.component] !== old) &&
                                 // The case reports independently of the connected earbuds over BLE.
                                 (!allowNewerCase || incoming.component != BatteryComponent.CASE || incoming.observedAt!! <= old.observedAt!!)
                         }
                 }.toSet()
                 val merged = mergeBatteryReports(state.battery, reported, settings.value.cacheDisconnectedComponentBattery)
-                if (!allowNewerCase) caseComponents = reported.map { it.component }.toSet()
+                accepted = reported
                 state.copy(battery = merged)
             }
             // StateFlow retains the old object on an equal update; track the published instances.
-            caseComponents.forEach { component ->
-                _state.value.battery.firstOrNull { it.component == component && it.present }?.let {
-                    caseBatteryComponents[component] = it
+            accepted.forEach { report ->
+                _state.value.battery.firstOrNull { it == report && it.present }?.let {
+                    nearbyBatteryComponents[it.component] = it
                 }
             }
             _connectionState.update {
@@ -165,10 +165,11 @@ class AppleDevice(
         synchronized(aacp) {
             val connected = connectionState.value == ConnectionState.CONNECTED
             _state.update { state -> state.copy(battery = state.battery.map {
-                if (it.present && !it.isLive(now) && (!connected || caseBatteryComponents[it.component] === it))
+                val stale = it.present && !it.isLive(now)
+                if (stale && (!connected || nearbyBatteryComponents[it.component] === it))
                     it.copy(status = BatteryStatus.DISCONNECTED, present = false) else it
             }.toSet()) }
-            caseBatteryComponents.entries.removeAll { entry -> _state.value.battery.none { it === entry.value } }
+            nearbyBatteryComponents.entries.removeAll { entry -> _state.value.battery.none { it === entry.value } }
             if (!connected && _state.value.battery.none { it.isLive(now) })
                 _connectionState.update { if (it == ConnectionState.AVAILABLE) ConnectionState.DISCONNECTED else it }
         }
@@ -189,7 +190,7 @@ class AppleDevice(
         transform: (AppleState) -> AppleState
     ) {
         _state.update { current ->
-            val next = transform(current)
+            val next = transform(current).scopeAudioRoute(current.controlSession)
             val freshPme = current.hearingModes.pmeRevision != next.hearingModes.pmeRevision
             val superseded = current.controlSession == next.controlSession &&
                 (freshPme ||
@@ -339,9 +340,12 @@ class AppleDevice(
         _connectionState.update { ConnectionState.DISCONNECTED }
     }
 
+    /** Release the app's control sessions and delegated buttons while keeping Android's audio route. */
+    fun releaseControl() = disconnectControl(temporaryFirmwareLoss = false, clearStemDelegation = true)
+
     override fun disconnect() {
         onExplicitDisconnect?.invoke()
-        disconnectControl(temporaryFirmwareLoss = false, clearStemDelegation = true)
+        releaseControl()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
             try {
                 bluetoothDevice.disconnect()

@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -84,6 +85,7 @@ import me.kavishdevar.librepods.core.devices.ChargeToFullOutcome
 import me.kavishdevar.librepods.core.devices.ChargeToFullResult
 import me.kavishdevar.librepods.core.devices.chargeToFullAvailability
 import me.kavishdevar.librepods.core.devices.cachedControlStates
+import me.kavishdevar.librepods.core.devices.withAudioRoute
 import me.kavishdevar.librepods.core.devices.withControlReport
 import me.kavishdevar.librepods.core.devices.withControlRequest
 import me.kavishdevar.librepods.core.devices.mergeBatteryReports
@@ -115,7 +117,9 @@ class AACPManager(private val device: AppleDevice,
     @Volatile private var socket: BluetoothSocket? = null
     private class PendingConnect(val socket: BluetoothSocket, val preserveNearbyBattery: Boolean) { var cancelled = false }
     @Volatile private var pendingConnect: PendingConnect? = null
-    private var connectionScope: CoroutineScope? = null
+    @Volatile private var connectionScope: CoroutineScope? = null
+    private val uiLock = Any()
+    private var uiWriter: UiWriter? = null
     private val connectLock = java.util.concurrent.locks.ReentrantLock()
     private val connectionEpoch = AtomicLong()
     private var hostClockEpoch: Long? = null
@@ -670,7 +674,7 @@ class AACPManager(private val device: AppleDevice,
                     pendingConnect = null
                     hostClockEpoch = null
                     settingsStartup = null
-                    device.updateState { it.copy(capabilities = emptySet(), hearingModes = hearingStateAfterRefresh(hearingRefresh), controlSession = requestEpoch + 1, accommodationsRequest = accommodationsStateAfterRefresh(hearingRefresh), budRoleRaw = emptyList(), caseInfo = null,
+                    device.updateState { it.copy(capabilities = emptySet(), customEqReported = false, hearingModes = hearingStateAfterRefresh(hearingRefresh), controlSession = requestEpoch + 1, accommodationsRequest = accommodationsStateAfterRefresh(hearingRefresh), budRoleRaw = emptyList(), caseInfo = null,
                         liveFirmwareMetadata = null, hearingAidData = byteArrayOf(), transparencyData = byteArrayOf(),
                         hearingAidReadStatus = SettingsReadStatus.WAITING, transparencyReadStatus = SettingsReadStatus.WAITING,
                         loudSoundReductionReadStatus = SettingsReadStatus.WAITING) }
@@ -985,10 +989,7 @@ class AACPManager(private val device: AppleDevice,
 
                     publishForTransport(this, sourceSocket, ::captureAudioSocket) {
                         device.updateState {
-                            it.copy(
-                                audioSource = packet.audioSource,
-                                aacpPackets = it.aacpPackets + packet
-                            )
+                            it.withAudioRoute(source = packet.audioSource).copy(aacpPackets = it.aacpPackets + packet)
                         }
                     }
                 } catch (e: Exception) {
@@ -1002,10 +1003,7 @@ class AACPManager(private val device: AppleDevice,
 
                     publishForTransport(this, sourceSocket, ::captureAudioSocket) {
                         device.updateState {
-                            it.copy (
-                                connectedDevices = packet.connectedDevices,
-                                aacpPackets = it.aacpPackets + packet
-                            )
+                            it.withAudioRoute(hosts = packet.connectedDevices).copy(aacpPackets = it.aacpPackets + packet)
                         }
                     }
                 } catch (e: Exception) {
@@ -1019,6 +1017,7 @@ class AACPManager(private val device: AppleDevice,
                 val nearby = parseNearbyUiRequest(packet, connected)
                 if (routing == null && nearby == null) return
                 publishForTransport(this, sourceSocket, ::captureAudioSocket) {
+                    if (routing != null) device.updateState { it.withAudioRoute(request = routing) }
                     connectionScope?.launch(start = CoroutineStart.UNDISPATCHED) {
                         if (routing != null) device.emitEvent(AppleEvent.OwnershipToFalseRequest(
                             sender = routing.sender.value, reverseTapped = routing.reverseTapped))
@@ -1068,7 +1067,7 @@ class AACPManager(private val device: AppleDevice,
                     val customEq = customEqPacket.customEq
 
                     publishForTransport(this, sourceSocket, ::captureAudioSocket) {
-                        device.updateState { it.copy(customEq = customEq,
+                        device.updateState { it.copy(customEq = customEq, customEqReported = true,
                             requestedCustomEq = it.requestedCustomEq?.takeUnless { request -> request == customEq },
                             aacpPackets = it.aacpPackets + customEqPacket) }
                         if (device.state.value.requestedCustomEq == null) { eqTimeout?.cancel(); eqTimeout = null }
@@ -1116,6 +1115,60 @@ class AACPManager(private val device: AppleDevice,
                     Log.d(TAG, "Unhandled messageOpcode received: ${opcode.toHexString()}")
             }
         }
+    }
+
+    /** One ordered writer for the list, device screens and island. Never lock the socket on Main. */
+    private inner class UiWriter(val socket: BluetoothSocket, val scope: CoroutineScope, val session: Long) {
+        private val pending = linkedMapOf<ControlCommandIdentifier, ByteArray>()
+        private val wake = Channel<Unit>(Channel.CONFLATED)
+
+        fun current() = scope.isActive && connectionScope === scope &&
+            captureAudioSocket() === socket && device.state.value.controlSession == session
+
+        // Called with uiLock. Each setting has at most one replaceable unsent value.
+        fun enqueue(id: ControlCommandIdentifier, bytes: ByteArray) {
+            if (id == ControlCommandIdentifier.LISTENING_MODE && bytes.first().toInt() != 4)
+                pending.remove(ControlCommandIdentifier.AUTO_ANC_STRENGTH)
+            pending.remove(id)
+            pending[id] = bytes.copyOf()
+            wake.trySend(Unit)
+        }
+
+        init {
+            scope.launch(Dispatchers.IO) {
+                while (wake.receiveCatching().isSuccess) {
+                    while (current()) {
+                        val id = synchronized(uiLock) { pending.keys.firstOrNull() } ?: break
+                        // Keep the latest drag value, including the final one after the finger lifts.
+                        if (id == ControlCommandIdentifier.AUTO_ANC_STRENGTH) delay(100)
+                        val bytes = synchronized(uiLock) {
+                            if (pending.keys.firstOrNull() == id) pending.remove(id) else null
+                        }
+                        if (bytes != null) sendControlCommand(id.value, bytes,
+                            quietListeningMode = id == ControlCommandIdentifier.LISTENING_MODE,
+                            expectedSocket = socket, isValid = ::current)
+                    }
+                    if (!current()) break
+                }
+            }
+        }
+    }
+
+    /** True means queued for this connection, not acknowledged by the accessory. */
+    fun queueUiControl(id: ControlCommandIdentifier, bytes: ByteArray): Boolean {
+        if (bytes.size !in 1..4) return false
+        if (id == ControlCommandIdentifier.LISTENING_MODE && bytes[0].toInt() !in 1..4) return false
+        if (id == ControlCommandIdentifier.AUTO_ANC_STRENGTH && bytes[0].toInt() !in 0..100) return false
+        val scope = connectionScope ?: return false
+        val owner = captureAudioSocket() ?: return false
+        val session = device.state.value.controlSession
+        synchronized(uiLock) {
+            if (scope !== connectionScope || !scope.isActive) return false
+            if (captureAudioSocket() !== owner || session != device.state.value.controlSession) return false
+            val writer = uiWriter?.takeIf { it.current() } ?: UiWriter(owner, scope, session).also { uiWriter = it }
+            writer.enqueue(id, bytes)
+        }
+        return true
     }
 
     fun sendControlCommand(identifier: Byte, value: ByteArray, quietListeningMode: Boolean = false,
@@ -1561,6 +1614,7 @@ class AACPManager(private val device: AppleDevice,
             device.att.disconnect()
             connectionScope?.cancel()
             connectionScope = null
+            synchronized(uiLock) { uiWriter = null }
             controlTimeouts.values.forEach { it.cancel() }
             controlTimeouts.clear()
             listeningModeWrites.clear()
@@ -1574,7 +1628,7 @@ class AACPManager(private val device: AppleDevice,
                     quietListeningModeReport = null,
                     controlStates = if (preserveControlState)
                         it.cachedControlStates(device.settings.value, device.metadata.value.modelNumber) else emptyMap(),
-                    requestedControls = emptyMap(), liveControlReports = emptySet(), requestedCustomEq = null,
+                    requestedControls = emptyMap(), liveControlReports = emptySet(), requestedCustomEq = null, customEqReported = false,
                     aacpPackets = emptyList(), liveFirmwareMetadata = null,
                     hearingModes = hearingStateAfterRefresh(hearingRefresh), controlSession = 0, accommodationsRequest = accommodationsStateAfterRefresh(hearingRefresh), hearingAidData = byteArrayOf(), transparencyData = byteArrayOf(),
                     hearingAidReadStatus = SettingsReadStatus.WAITING, transparencyReadStatus = SettingsReadStatus.WAITING,

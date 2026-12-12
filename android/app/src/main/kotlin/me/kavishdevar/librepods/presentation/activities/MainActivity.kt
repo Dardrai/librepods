@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -183,6 +185,9 @@ fun Main(
 ) {
     val context = LocalContext.current
     val librepodsService = remember { mutableStateOf<LibrePodsService?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        librepodsService.value?.refreshCallPermissions()
+    }
 
     val navigationState = remember(appDataRepository) {
         appDataRepository.state.map { it.navigationState() }.distinctUntilChanged()

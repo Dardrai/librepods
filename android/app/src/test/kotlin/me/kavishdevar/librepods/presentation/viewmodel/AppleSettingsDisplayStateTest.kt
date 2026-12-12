@@ -67,11 +67,14 @@ class AppleSettingsDisplayStateTest {
     @Test fun equalizerDiscoveryUsesReceivedPacketsWithoutRefreshingForEachPacketValue() {
         val eq = CustomEq(1, 50, 50, 50)
         val sent = initial.copy(state = initial.state.copy(aacpPackets = listOf(CustomEqPacket(eq, PacketDestination.DEVICE))))
-        val received = initial.copy(state = initial.state.copy(aacpPackets = listOf(CustomEqPacket(eq, PacketDestination.HOST))))
+        val received = initial.copy(state = initial.state.copy(customEqReported = true,
+            aacpPackets = listOf(CustomEqPacket(eq, PacketDestination.HOST))))
         val repeated = received.copy(state = received.state.copy(aacpPackets = listOf(CustomEqPacket(eq.copy(low = 51), PacketDestination.HOST))))
         assertTrue(sameAppleSettingsDisplay(initial, sent))
         assertFalse("The EQ menu's discovery fallback must appear", sameAppleSettingsDisplay(initial, received))
         assertTrue("EQ values belong to the equalizer screen", sameAppleSettingsDisplay(received, repeated))
+        assertTrue("History rollover cannot revoke support",
+            sameAppleSettingsDisplay(received, received.copy(state = received.state.copy(aacpPackets = emptyList()))))
         assertFalse("Dropping discovery on a fresh session must update the menu", sameAppleSettingsDisplay(received, initial))
     }
 

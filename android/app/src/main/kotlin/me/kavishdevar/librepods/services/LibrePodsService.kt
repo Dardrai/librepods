@@ -18,7 +18,6 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
 import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -29,7 +28,6 @@ import android.media.AudioManager
 import android.media.AudioDeviceInfo
 import android.media.AudioDeviceCallback
 import android.media.AudioAttributes
-import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -103,6 +101,7 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
+import me.kavishdevar.librepods.core.devices.listeningMode
 import me.kavishdevar.librepods.core.devices.effectiveEarDetection
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
@@ -313,9 +312,11 @@ class LibrePodsService: Service() {
         if (headGestureOwner === device && !canControlCall(device)) retireHeadGestures(device)
     }
     @Volatile private var telephonyCallState = TelephonyManager.CALL_STATE_IDLE
+    private var registeredTelephony: TelephonyManager? = null
 
     private val telephonyCallback = object: TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
+            if (destroying) return
             telephonyCallState = state
             refreshStemContexts()
             dongleControls.callStateChanged(state != TelephonyManager.CALL_STATE_IDLE)
@@ -427,19 +428,37 @@ class LibrePodsService: Service() {
             localMac = null // TODO: smart routing. MAC_ADDRESS message gives host mac?
         )
 
-        if (
-            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-        ) {
-            val telephonyManager = getSystemService(TelephonyManager::class.java)
-
-            telephonyManager.registerTelephonyCallback(
-                mainExecutor,
-                telephonyCallback
-            )
-        }
-
+        refreshCallPermissions()
         startForegroundNotification()
+    }
+
+    /** Boot can start the service before onboarding grants phone permissions. Called on the main thread. */
+    internal fun refreshCallPermissions() {
+        if (destroying) return
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+            if (registeredTelephony != null) {
+                unregisterCallListener()
+                telephonyCallback.onCallStateChanged(TelephonyManager.CALL_STATE_IDLE)
+            }
+            return
+        }
+        if (registeredTelephony != null) return
+        val manager = getSystemService(TelephonyManager::class.java) ?: return
+        try {
+            manager.registerTelephonyCallback(mainExecutor, telephonyCallback)
+            registeredTelephony = manager
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Phone permission changed before registration", error)
+        } catch (error: UnsupportedOperationException) {
+            Log.w(TAG, "Phone call monitoring is unavailable", error)
+        }
+    }
+
+    private fun unregisterCallListener() {
+        val manager = registeredTelephony ?: return
+        registeredTelephony = null
+        runCatching { manager.unregisterTelephonyCallback(telephonyCallback) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -447,6 +466,7 @@ class LibrePodsService: Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        refreshCallPermissions()
         when (intent?.action) {
             STOP_MICROPHONE -> audioControllers.values.forEach { it.stop() }
             STOP_COMMUNICATION -> communicationControllers.values.forEach { it.setEnabled(false) }
@@ -478,7 +498,7 @@ class LibrePodsService: Service() {
                         device is AppleDevice && devices.value[device.macAddress] === device &&
                         device.connectionState.value == ConnectionState.CONNECTED) {
                         Log.i(TAG, "Setting ANC mode to $ancMode for device ${device.macAddress.toRedactedString()}")
-                        device.setControlCommand(ControlCommandIdentifier.LISTENING_MODE, ancMode)
+                        device.aacp.queueUiControl(ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(ancMode.toByte()))
                     } else {
                         Log.w(TAG, "Requested ANC device is unavailable")
                     }
@@ -491,6 +511,8 @@ class LibrePodsService: Service() {
 
     override fun onDestroy() {
         destroying = true
+        unregisterCallListener()
+        BatteryWidget.publish(this, emptySet())
         dongleControls.close()
         audioBridge.close()
         if (Build.VERSION.SDK_INT >= 37) {
@@ -510,11 +532,10 @@ class LibrePodsService: Service() {
         microphonePermissionMonitor?.cancel()
         audioDevices.keys.toList().forEach(::detachExperimentalAudio)
         deviceJobs.values.flatten().forEach { it.cancel() }
-        devices.value.values.forEach { it.disconnect() }
+        devices.value.values.filterIsInstance<AppleDevice>().forEach(AppleDevice::releaseControl)
         nearbyPairing?.close()
         islandWindow.close()
         islandWindow.clearPairingOpening()
-        runCatching { getSystemService(TelephonyManager::class.java).unregisterTelephonyCallback(telephonyCallback) }
         serviceScope.cancel()
         getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(nativeAudioCallback)
         getSystemService(AudioManager::class.java).removeOnModeChangedListener(audioModeListener)
@@ -960,10 +981,12 @@ class LibrePodsService: Service() {
     private suspend fun onDeviceConnected(bluetoothDevice: BluetoothDevice) {
         if (!hasNearbyDevicesPermissions(this)) { stopSelf(); return }
         try {
-            // Passive attachment requires an existing local audio output.
-            if (destroying || dongleControls.inhibitsAutomaticNative() || !hasNativeAudioOutput(bluetoothDevice)) return
+            // Android can report bonding and service discovery before publishing the audio route.
+            // Register the identified pair now so the audio callback can find it later.
+            if (destroying) return
             val device = createDevice(bluetoothDevice) ?: return
-            if (destroying || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED ||
+            if (destroying || dongleControls.inhibitsAutomaticNative() || !hasNativeAudioOutput(bluetoothDevice)) return
+            if (device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED ||
                 device.connectionState.value in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING)) return
             if (device is AppleDevice) withContext(Dispatchers.Main.immediate) {
                 if (!destroying && devices.value[device.macAddress] === device) attachExperimentalAudio(device)
@@ -1043,7 +1066,9 @@ class LibrePodsService: Service() {
                     }
                     BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                         val changed = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        if (changed != null && changed.bondState == BluetoothDevice.BOND_NONE) {
+                        if (changed != null && changed.bondState == BluetoothDevice.BOND_BONDED) {
+                            serviceScope.launch(Dispatchers.IO) { onDeviceConnected(changed) }
+                        } else if (changed != null && changed.bondState == BluetoothDevice.BOND_NONE) {
                             nearbyPairing?.updatePairingBattery(changed, emptySet())
                             val address = MacAddress(changed.address)
                             bluetoothVolumeSync.forget(address.value)
@@ -1051,6 +1076,7 @@ class LibrePodsService: Service() {
                             onDeviceDisconnected(address)
                             deviceJobs.remove(address)?.forEach { it.cancel() }
                             _devices.update { it - address }
+                            updateWidgets()
                             firmwareNotifications.forget(address)
                             updateConnectedAudioOutputs()
                             batteryTracker.forget(address)
@@ -1247,6 +1273,7 @@ class LibrePodsService: Service() {
                                     if (!destroying && devices.value[address] === device) {
                                         islandWindow.updatePairedBattery(device)
                                         islandWindow.updateAdaptiveStrength(device)
+                                        updateWidgets()
                                     }
                                 }
                             })
@@ -1270,9 +1297,7 @@ class LibrePodsService: Service() {
 
         return serviceScope.launch(Dispatchers.IO) {
             appDataRepository.settings.collect { settings ->
-                if (oldAppSettings.bleReportDelay != settings.bleReportDelay || oldAppSettings.bleScanMode != settings.bleScanMode) {
-                    bleScan.start()
-                }
+                if (oldAppSettings.bleScanMode != settings.bleScanMode) bleScan.start()
                 islandWindow.updateSettings(settings)
                 if (oldAppSettings.nightMode != settings.nightMode) nearbyPairing?.refreshTheme()
                 oldAppSettings = settings
@@ -1759,15 +1784,14 @@ class LibrePodsService: Service() {
                         },
 
                         showOffListeningMode = state.offListeningModeAvailable(device.settings.value, metadata),
-                        noiseControlModeValue = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
-                            ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt() ?: 3,
-                        onNoiseControlModeChanged = { device.setListeningModeFromUi(it) },
+                        noiseControlModeValue = state.listeningMode ?: 0,
+                        onNoiseControlModeChanged = {
+                            device.aacp.queueUiControl(ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(it.toByte()))
+                        },
                         adaptiveStrength = state.controlStates[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.getOrNull(0)?.toInt() ?: 50,
                         requestedAdaptiveStrength = state.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]?.firstOrNull()?.toInt(),
                         onAdaptiveStrengthChanged = {
-                            device.setControlCommand(
-                                ControlCommandIdentifier.AUTO_ANC_STRENGTH, it
-                            )
+                            device.aacp.queueUiControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, byteArrayOf(it.toByte()))
                         }
                     )
                 }
@@ -1931,92 +1955,12 @@ class LibrePodsService: Service() {
         }
     }
 
-    fun updateWidgets() {
-        // TODO: Room
-        val widgetMobileBatteryEnabled = getSharedPreferences(
-            "settings",
-            MODE_PRIVATE
-        ).getBoolean("show_phone_battery_in_widget", false)
-
-        val appWidgetManager = AppWidgetManager.getInstance(this)
-        val componentName = ComponentName(this, BatteryWidget::class.java)
-        val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
-
-        val remoteViews = RemoteViews(packageName, R.layout.battery_widget).also { it ->
-            val openActivityIntent = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            it.setOnClickPendingIntent(R.id.battery_widget, openActivityIntent)
-
-            // TODO: device-specific widgets
-            val device =
-                devices.value.values.firstOrNull { it is AppleDevice && it.connectionState.value == ConnectionState.CONNECTED } as? AppleDevice
-
-            val leftBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.LEFT }
-            val rightBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.RIGHT }
-            val caseBattery =
-                device?.state?.value?.battery?.find { it.component == BatteryComponent.CASE }
-
-            it.setTextViewText(R.id.left_battery_widget, leftBattery?.let {
-                "${it.level}%"
-            } ?: "")
-            it.setProgressBar(
-                R.id.left_battery_progress, 100, leftBattery?.level ?: 0, false
-            )
-            it.setViewVisibility(
-                R.id.left_charging_icon,
-                if (leftBattery?.status?.isChargingOrManaged == true) View.VISIBLE else View.GONE
-            )
-
-            it.setTextViewText(R.id.right_battery_widget, rightBattery?.let {
-                "${it.level}%"
-            } ?: "")
-            it.setProgressBar(
-                R.id.right_battery_progress, 100, rightBattery?.level ?: 0, false
-            )
-            it.setViewVisibility(
-                R.id.right_charging_icon,
-                if (rightBattery?.status?.isChargingOrManaged == true) View.VISIBLE else View.GONE
-            )
-
-            it.setTextViewText(R.id.case_battery_widget, caseBattery?.let {
-                "${it.level}%"
-            } ?: "")
-            it.setProgressBar(
-                R.id.case_battery_progress, 100, caseBattery?.level ?: 0, false
-            )
-            it.setViewVisibility(
-                R.id.case_charging_icon,
-                if (caseBattery?.status?.isChargingOrManaged == true) View.VISIBLE else View.GONE
-            )
-
-            it.setViewVisibility(
-                R.id.phone_battery_widget_container,
-                if (widgetMobileBatteryEnabled) View.VISIBLE else View.GONE
-            )
-            if (widgetMobileBatteryEnabled) {
-                val batteryManager = getSystemService(BatteryManager::class.java)
-                val batteryLevel =
-                    batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                val charging =
-                    batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS) == BatteryManager.BATTERY_STATUS_CHARGING
-                it.setTextViewText(
-                    R.id.phone_battery_widget, "$batteryLevel%"
-                )
-                it.setViewVisibility(
-                    R.id.phone_charging_icon, if (charging) View.VISIBLE else View.GONE
-                )
-                it.setProgressBar(
-                    R.id.phone_battery_progress, 100, batteryLevel, false
-                )
-            }
-        }
-        appWidgetManager.updateAppWidget(widgetIds, remoteViews)
+    private fun updateWidgets() {
+        if (destroying) return
+        val device = devices.value.values.firstOrNull {
+            it is AppleDevice && it.connectionState.value == ConnectionState.CONNECTED
+        } as? AppleDevice
+        BatteryWidget.publish(this, device?.state?.value?.battery.orEmpty())
     }
 
     @Synchronized private fun clearHeartRateAlert(device: AppleDevice? = null) {

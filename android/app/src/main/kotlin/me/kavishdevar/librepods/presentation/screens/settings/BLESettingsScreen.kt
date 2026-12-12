@@ -10,24 +10,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.debounce
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItemOrientation
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
-import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
-import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun BLESettingsScreenRoute(
@@ -45,12 +38,6 @@ fun BLESettingsScreenRoute(
                 it.copy(bleScanMode = scanMode)
             }
         },
-        reportDelay = settings.bleReportDelay,
-        onReportDelayChanged = { reportDelay ->
-            viewModel.updateSettings {
-                it.copy(bleReportDelay = reportDelay)
-            }
-        },
     )
 }
 
@@ -59,8 +46,6 @@ fun BLESettingsScreen(
     navigateBack: (() -> Unit)? = null,
     scanMode: Int,
     onScanModeChanged: (Int) -> Unit,
-    reportDelay: Long,
-    onReportDelayChanged: (Long) -> Unit,
 ) {
     val scrollState = rememberScrollState()
 
@@ -105,25 +90,6 @@ fun BLESettingsScreen(
                     selected = scanMode == 2
                 )
             }
-
-            val sliderValue = remember { mutableFloatStateOf(reportDelay.toFloat()) }
-
-            LaunchedEffect(sliderValue) {
-                snapshotFlow { sliderValue.floatValue }
-                    .debounce(1.seconds)
-                    .collect { newValue ->
-                        onReportDelayChanged(newValue.toLong())
-                    }
-            }
-
-            StyledSlider(
-                label = stringResource(R.string.ble_report_delay),
-                value = sliderValue.floatValue,
-                onValueChange = { sliderValue.floatValue = it },
-                valueRange = 0f..1000f,
-                description = sliderValue.floatValue.toString() + "ms",
-                independent = true // i thought I got rid of all this lol
-            )
 
             Spacer(modifier = Modifier.height(bottomPadding))
         }

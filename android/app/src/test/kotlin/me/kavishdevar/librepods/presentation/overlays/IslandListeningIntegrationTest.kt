@@ -60,11 +60,20 @@ class IslandListeningIntegrationTest {
         assertNull(getter(window, "getRequestedAdaptiveStrength"))
     }
 
-    @Test fun acceptedWritesImmediatelySharePendingModeAndStrengthWithoutReplacingReports() = withWindow { window, device ->
+    @Test fun acceptedWritesSharePendingModeAndStrengthWithoutReplacingReports() = withWindow { window, device ->
         device.loadInitialState(device.state.value.copy(controlStates = device.state.value.controlStates +
             (ControlCommandIdentifier.AUTO_ANC_STRENGTH to byteArrayOf(25))), device.settings.value, device.metadata.value)
         val socket = Shadow.newInstanceOf(BluetoothSocket::class.java).apply { connect() }
         AACPManager::class.java.getDeclaredField("socket").apply { isAccessible = true }.set(device.aacp, socket)
+        AACPManager::class.java.getDeclaredField("connectionScope").apply { isAccessible = true }
+            .set(device.aacp, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
+        fun awaitWrite(id: ControlCommandIdentifier) {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(2_000) {
+                while (id !in device.state.value.requestedControls) kotlinx.coroutines.delay(10)
+            } }
+            // The service normally observes requested controls and refreshes the island.
+            window.updateAdaptiveStrength(device)
+        }
         try {
             window.showPairedLid(device)
             @Suppress("UNCHECKED_CAST")
@@ -72,9 +81,11 @@ class IslandListeningIntegrationTest {
             @Suppress("UNCHECKED_CAST")
             val strength = field(window, "onAdaptiveStrengthChanged") as (Int) -> Unit
             mode(4)
+            awaitWrite(ControlCommandIdentifier.LISTENING_MODE)
             assertEquals(4, getter(window, "getNoiseControlModeValue"))
             assertEquals(snapshot(device).mode, getter(window, "getNoiseControlModeValue"))
             strength(72)
+            awaitWrite(ControlCommandIdentifier.AUTO_ANC_STRENGTH)
             assertEquals(72, getter(window, "getRequestedAdaptiveStrength"))
             assertEquals(72, snapshot(device).state.requestedControls[ControlCommandIdentifier.AUTO_ANC_STRENGTH]!!.single().toInt())
             assertEquals(3, device.state.value.controlStates[ControlCommandIdentifier.LISTENING_MODE]!!.single().toInt())
