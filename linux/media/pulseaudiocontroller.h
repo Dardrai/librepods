@@ -15,13 +15,20 @@ public:
 
     bool initialize();
     QString getDefaultSink();
-    int getSinkVolume(const QString &sinkName);
-    bool setSinkVolume(const QString &sinkName, int volumePercent);
+    void lowerForConversation(const QString &deviceAddress);
+    void restoreAfterConversation();
     bool setCardProfile(const QString &cardName, const QString &profileName);
     QString getCardNameForDevice(const QString &macAddress);
     bool isProfileAvailable(const QString &cardName, const QString &profileName);
 
 private:
+    QString conversationSink;
+    uint32_t conversationIndex = PA_INVALID_INDEX;
+    pa_cvolume originalVolume{};
+    pa_cvolume loweredVolume{};
+    uint32_t getSinkVolume(const QString &name, pa_cvolume &volume);
+    bool setSinkVolume(uint32_t index, const pa_cvolume &volume);
+
     pa_threaded_mainloop *m_mainloop;
     pa_context *m_context;
     bool m_initialized;

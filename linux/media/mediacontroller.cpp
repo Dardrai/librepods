@@ -97,7 +97,7 @@ void MediaController::followMediaChanges() {
 bool MediaController::isActiveOutputDeviceAirPods() {
   QString defaultSink = m_pulseAudio->getDefaultSink();
   LOG_DEBUG("Default sink: " << defaultSink);
-  return defaultSink.contains(connectedDeviceMacAddress);
+  return !connectedDeviceMacAddress.isEmpty() && defaultSink.contains(connectedDeviceMacAddress, Qt::CaseInsensitive);
 }
 
 void MediaController::handleConversationalAwareness(const QByteArray &data) {
@@ -106,46 +106,11 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
         return;
     }
 
-    uint8_t flag = (uint8_t)data[9];
-
-    switch (flag) {
-    case 0x01:
-        LOG_INFO("Conversational awareness event: voice detected");
-
-        if (initialVolume == -1 && isActiveOutputDeviceAirPods()) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            initialVolume = m_pulseAudio->getSinkVolume(sink);
-            LOG_DEBUG("Initial volume saved: " << initialVolume << "%");
-        }
-
-        if (initialVolume != -1) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            int target = initialVolume * 0.20;
-            m_pulseAudio->setSinkVolume(sink, target);
-            LOG_INFO("Volume lowered to " << target << "%");
-        }
-        break;
-
-    case 0x08:
-        LOG_INFO("Conversational awareness disabled");
-        initialVolume = -1;
-        break;
-
-    case 0x09:
-        LOG_INFO("Conversational awareness enabled");
-        break;
-
-    default:
-        LOG_INFO("Conversational awareness event: voice ended");
-
-        if (initialVolume != -1 && isActiveOutputDeviceAirPods()) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            m_pulseAudio->setSinkVolume(sink, initialVolume);
-            LOG_INFO("Volume restored to " << initialVolume << "%");
-            initialVolume = -1;
-        }
-        break;
-    }
+    const auto flag = static_cast<uint8_t>(data[9]);
+    if (flag == 0x01)
+        m_pulseAudio->lowerForConversation(connectedDeviceMacAddress);
+    else if (flag != 0x09) // End of speech or feature disabled.
+        endConversation();
 }
 
 
@@ -230,6 +195,7 @@ void MediaController::activateA2dpProfile() {
 }
 
 void MediaController::removeAudioOutputDevice() {
+  endConversation();
   if (connectedDeviceMacAddress.isEmpty() || m_deviceOutputName.isEmpty()) {
     LOG_WARN("Connected device MAC address or output name is empty, cannot remove audio output device");
     return;
@@ -242,6 +208,7 @@ void MediaController::removeAudioOutputDevice() {
 }
 
 void MediaController::setConnectedDeviceMacAddress(const QString &macAddress) {
+  if (connectedDeviceMacAddress != macAddress) endConversation();
   connectedDeviceMacAddress = macAddress;
   m_deviceOutputName = getAudioDeviceName();
   m_cachedA2dpProfile.clear();

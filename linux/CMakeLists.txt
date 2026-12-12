@@ -90,6 +90,18 @@ install(TARGETS librepods-ctl
 
 target_include_directories(librepods PRIVATE ${PULSEAUDIO_INCLUDE_DIRS})
 
+if(BUILD_TESTING)
+    enable_testing()
+    qt_add_executable(conversation-volume-test
+        tests/conversation-volume.cpp media/mediacontroller.cpp
+        media/pulseaudiocontroller.cpp media/playerstatuswatcher.cpp)
+    target_include_directories(conversation-volume-test PRIVATE . ${PULSEAUDIO_INCLUDE_DIRS})
+    target_link_libraries(conversation-volume-test PRIVATE Qt6::DBus Qt6::Widgets ${PULSEAUDIO_LIBRARIES})
+    add_test(NAME conversation-volume COMMAND bash
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/with-test-audio.sh $<TARGET_FILE:conversation-volume-test>)
+    set_tests_properties(conversation-volume PROPERTIES TIMEOUT 20)
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS librepods
     BUNDLE DESTINATION .

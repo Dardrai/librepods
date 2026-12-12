@@ -35,6 +35,7 @@ public:
   void followMediaChanges();
   bool isActiveOutputDeviceAirPods();
   void handleConversationalAwareness(const QByteArray &data);
+  void endConversation() { m_pulseAudio->restoreAfterConversation(); }
   void activateA2dpProfile();
   void removeAudioOutputDevice();
   void setConnectedDeviceMacAddress(const QString &macAddress);
@@ -58,7 +59,6 @@ private:
   QStringList getPlayingMediaPlayers();
 
   QStringList pausedByAppServices;
-  int initialVolume = -1;
   QString connectedDeviceMacAddress;
   EarDetectionBehavior earDetectionBehavior = PauseWhenOneRemoved;
   QString m_deviceOutputName;

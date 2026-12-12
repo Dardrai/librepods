@@ -9,6 +9,9 @@ PulseAudioController::PulseAudioController(QObject *parent)
 
 PulseAudioController::~PulseAudioController()
 {
+    restoreAfterConversation();
+    if (m_mainloop)
+        pa_threaded_mainloop_stop(m_mainloop);
     if (m_context)
     {
         pa_context_disconnect(m_context);
@@ -16,7 +19,6 @@ PulseAudioController::~PulseAudioController()
     }
     if (m_mainloop)
     {
-        pa_threaded_mainloop_stop(m_mainloop);
         pa_threaded_mainloop_free(m_mainloop);
     }
 }
@@ -67,6 +69,16 @@ bool PulseAudioController::initialize()
         pa_threaded_mainloop_wait(m_mainloop);
     }
 
+    // Pulse callbacks hold the mainloop lock. Query the route on the Qt thread.
+    pa_context_set_subscribe_callback(m_context, [](pa_context *, pa_subscription_event_type_t, uint32_t, void *data) {
+        auto *audio = static_cast<PulseAudioController *>(data);
+        QMetaObject::invokeMethod(audio, [audio] {
+            if (!audio->conversationSink.isEmpty() && audio->conversationSink != audio->getDefaultSink())
+                audio->restoreAfterConversation();
+        }, Qt::QueuedConnection);
+    }, this);
+    if (auto *op = pa_context_subscribe(m_context, PA_SUBSCRIPTION_MASK_SERVER, nullptr, nullptr))
+        pa_operation_unref(op);
     pa_threaded_mainloop_unlock(m_mainloop);
     m_initialized = true;
     LOG_INFO("PulseAudio controller initialized");
@@ -110,66 +122,81 @@ QString PulseAudioController::getDefaultSink()
     return data.sinkName;
 }
 
-int PulseAudioController::getSinkVolume(const QString &sinkName)
+uint32_t PulseAudioController::getSinkVolume(const QString &name, pa_cvolume &volume)
 {
-    if (!m_initialized) return -1;
+    struct Result {
+        pa_threaded_mainloop *loop;
+        pa_cvolume &volume;
+        uint32_t index = PA_INVALID_INDEX;
+    } result{m_mainloop, volume};
 
-    struct CallbackData {
-        int volume;
-        QString targetSink;
-        pa_threaded_mainloop *mainloop;
-    } data;
-    data.volume = -1;
-    data.targetSink = sinkName;
-    data.mainloop = m_mainloop;
-
-    auto callback = [](pa_context *c, const pa_sink_info *info, int eol, void *userdata) {
-        CallbackData *d = static_cast<CallbackData*>(userdata);
-        if (eol > 0)
-        {
-            pa_threaded_mainloop_signal(d->mainloop, 0);
-            return;
+    auto read = [](pa_context *, const pa_sink_info *info, int eol, void *data) {
+        auto &result = *static_cast<Result *>(data);
+        if (info) {
+            result.index = info->index;
+            result.volume = info->volume;
         }
-        if (info && QString::fromUtf8(info->name) == d->targetSink)
-        {
-            d->volume = (pa_cvolume_avg(&info->volume) * 100) / PA_VOLUME_NORM;
-            pa_threaded_mainloop_signal(d->mainloop, 0);
-        }
+        // A removed device returns a negative end marker.
+        if (eol != 0) pa_threaded_mainloop_signal(result.loop, 0);
     };
-
     pa_threaded_mainloop_lock(m_mainloop);
-    pa_operation *op = pa_context_get_sink_info_by_name(m_context, sinkName.toUtf8().constData(), callback, &data);
-    if (op)
-    {
-        waitForOperation(op);
-        pa_operation_unref(op);
-    }
-    pa_threaded_mainloop_unlock(m_mainloop);
-
-    return data.volume;
-}
-
-bool PulseAudioController::setSinkVolume(const QString &sinkName, int volumePercent)
-{
-    if (!m_initialized) return false;
-
-    pa_cvolume volume;
-    pa_cvolume_set(&volume, 2, (volumePercent * PA_VOLUME_NORM) / 100);
-
-    pa_threaded_mainloop_lock(m_mainloop);
-    
-    auto successCallback = [](pa_context *c, int success, void *userdata) {
-        pa_threaded_mainloop *mainloop = static_cast<pa_threaded_mainloop*>(userdata);
-        pa_threaded_mainloop_signal(mainloop, 0);
-    };
-    
-    pa_operation *op = pa_context_set_sink_volume_by_name(m_context, sinkName.toUtf8().constData(), &volume, successCallback, m_mainloop);
-
-    bool success = waitForOperation(op);
+    auto *op = pa_context_get_sink_info_by_name(m_context, name.toUtf8().constData(), read, &result);
+    const bool done = waitForOperation(op);
     if (op) pa_operation_unref(op);
     pa_threaded_mainloop_unlock(m_mainloop);
+    return done ? result.index : PA_INVALID_INDEX;
+}
 
-    return success;
+bool PulseAudioController::setSinkVolume(uint32_t index, const pa_cvolume &volume)
+{
+    struct Result {
+        pa_threaded_mainloop *loop;
+        bool success = false;
+    } result{m_mainloop};
+
+    auto complete = [](pa_context *, int success, void *data) {
+        auto &result = *static_cast<Result *>(data);
+        result.success = success != 0;
+        pa_threaded_mainloop_signal(result.loop, 0);
+    };
+    pa_threaded_mainloop_lock(m_mainloop);
+    auto *op = pa_context_set_sink_volume_by_index(m_context, index, &volume, complete, &result);
+    const bool done = waitForOperation(op);
+    if (op) pa_operation_unref(op);
+    pa_threaded_mainloop_unlock(m_mainloop);
+    return done && result.success;
+}
+
+void PulseAudioController::lowerForConversation(const QString &deviceAddress)
+{
+    const QString sink = getDefaultSink();
+    if (!conversationSink.isEmpty()) {
+        if (conversationSink != sink) restoreAfterConversation();
+        return;
+    }
+    if (deviceAddress.isEmpty() || !sink.startsWith("bluez") ||
+        !sink.contains(deviceAddress, Qt::CaseInsensitive)) return;
+
+    const auto index = getSinkVolume(sink, originalVolume);
+    if (index == PA_INVALID_INDEX) return;
+    loweredVolume = originalVolume;
+    for (int i = 0; i < loweredVolume.channels; ++i)
+        loweredVolume.values[i] /= 5;
+    if (setSinkVolume(index, loweredVolume)) {
+        conversationSink = sink;
+        conversationIndex = index;
+    }
+}
+
+void PulseAudioController::restoreAfterConversation()
+{
+    if (conversationSink.isEmpty()) return;
+    pa_cvolume current{};
+    const auto index = getSinkVolume(conversationSink, current);
+    conversationSink.clear();
+    // A replacement output or the user's own volume change takes precedence.
+    if (index == conversationIndex && pa_cvolume_equal(&current, &loweredVolume))
+        setSinkVolume(index, originalVolume);
 }
 
 bool PulseAudioController::setCardProfile(const QString &cardName, const QString &profileName)

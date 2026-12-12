@@ -74,6 +74,9 @@ public:
 
         // Initialize MediaController and connect signals
         mediaController = new MediaController(this);
+        connect(m_deviceInfo, &DeviceInfo::conversationalAwarenessChanged, mediaController, [this](bool enabled) {
+            if (!enabled) mediaController->endConversation();
+        });
         connect(mediaController, &MediaController::mediaStateChanged, this, &AirPodsTrayApp::handleMediaStateChange);
         mediaController->followMediaChanges();
 
@@ -507,6 +510,7 @@ private slots:
     {
         LOG_INFO("Device disconnected: " << address.toString());
         if (!m_socketAddress.isNull() && address != m_socketAddress) return;
+        mediaController->setConnectedDeviceMacAddress({});
         if (socket)
         {
             LOG_WARN("Socket is still open, closing it");
