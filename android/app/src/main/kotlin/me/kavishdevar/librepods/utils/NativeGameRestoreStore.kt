@@ -25,10 +25,12 @@ internal class NativeGameRestoreStore(private val legacyFile: File) {
         migrated
     }
 
-    fun remember(record: NativeGameRestoreRecord): Boolean = synchronized(lock) {
+    fun remember(record: NativeGameRestoreRecord, replacing: NativeGameRestoreRecord? = null): Boolean = synchronized(lock) {
         require(record.valid)
         val previous = load(record.peer)
-        if (previous != null) return@synchronized previous == record
+        // A resumed stream may inherit the exact outstanding normal-buffer
+        // obligation. Never delete the old record before its successor is durable.
+        if (previous != replacing) return@synchronized replacing == null && previous == record
         write(fileFor(record.peer), record)
     }
 

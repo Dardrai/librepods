@@ -1152,6 +1152,7 @@ void nonblocking_pcm_recovery_cases() {
     const auto calls_before_expiry = encoder_status().pcm_read_calls;
     send_at(1265000); // Entry is within 60 ms; completion of the normal read is not.
     assert(reads == normal + 1 && try_reads == tries && encoder_status().packets == before + 1);
+    assert(encoder_status().pcm_shortage_expirations == 1 && encoder_status().pcm_shortage_expired_aus == 5);
     assert(encoder_status().pcm_read_calls == calls_before_expiry + 1);
     pcm_read_delay_us = 0;
     send_at(1280000);
@@ -1238,6 +1239,77 @@ void nonblocking_pcm_recovery_cases() {
     }
     encoder->cleanup(); defaults();
     assert(allocations.empty());
+}
+
+void receiver_refill_cases() {
+    using Phase = EncoderClockPhase;
+    const uint8_t target[] = {1,2,3,4,5,6};
+    // The coordinator chooses the drift. Exercise its provisional zero-report
+    // budget and the measured shortfalls after 21 ms and 13 ms reports.
+    enum class Feed { Buffered, Backpressure, PrimerOnly };
+    auto refill = [&](unsigned drift_ms, Feed feed) {
+        defaults(); monotonic_now = 1000000; start();
+        ProducerModel source;
+        producer_model = &source;
+        // The extra 120 ms is queued PCM, never a faster source. Without it
+        // the four silent primers leave just 40 ms to borrow at 48 kHz.
+        const unsigned prefill_us = feed == Feed::PrimerOnly ? 0 : 120000;
+        unsigned slot = 0;
+        auto deliver = [&] {
+            source.produce_until(prefill_us + slot * 10000);
+            tick(slot++);
+            assert(source.encoded == source.consumed);
+        };
+        const auto first = timestamps.size();
+        for (unsigned i = 0; i < 60; ++i) deliver();
+        assert(encoder_status().primer_aus == 4 && !encoder_status().primer_remaining);
+        const auto generation = encoder_status().generation;
+        const auto serial = encoder_clock_begin(target, 6, generation, 9, drift_ms);
+        assert(serial);
+        deliver(); // The first accepted AU starts the clock at normal cadence.
+        auto clock = encoder_clock_status();
+        assert(clock.phase == Phase::Active && clock.effective_interval_tenths == 9);
+        const auto reserve = source.resident(), anchor = source.encoded;
+        for (unsigned i = 0; i < 180 && clock.phase == Phase::Active; ++i) {
+            if (feed == Feed::Backpressure && i == 9) {
+                assert(source.encoded > anchor);
+                encoder->queue_length(12);
+                encoder->queue_length(0);
+            } else deliver();
+            clock = encoder_clock_status();
+        }
+        assert(clock.serial == serial && clock.encoder_generation == generation);
+        assert(clock.effective_interval_tenths == 10);
+        assert(clock.actual_frames == source.encoded - anchor);
+        assert(clock.signed_progress_frames == int64_t(reserve) - int64_t(source.resident()));
+        if (feed == Feed::Buffered) {
+            assert(clock.phase == Phase::Completed);
+            // An exact 10 ms host timer gains one AU every nine callbacks.
+            const unsigned extra_aus = (drift_ms + 9) / 10;
+            assert(clock.signed_progress_frames == int64_t(extra_aus) * 480);
+            assert(monotonic_now - clock.started_us == extra_aus * 90000);
+        } else {
+            assert(clock.phase == Phase::Cancelled && clock.signed_progress_frames < int64_t(drift_ms) * 48);
+            assert(clock.stop_reason == (feed == Feed::Backpressure ?
+                    EncoderClockStopReason::QueueFull : EncoderClockStopReason::Underflow));
+            if (feed == Feed::PrimerOnly) assert(!source.resident() && clock.signed_progress_frames == 40 * 48);
+        }
+        const auto settled = source.resident();
+        for (unsigned i = 0; i < 50; ++i) {
+            deliver();
+            assert(source.resident() == settled);
+        }
+        const auto status = encoder_status();
+        assert(status.active && !status.host_discards && !status.underflows && !status.feeding_resets);
+        for (size_t i = first; i < timestamps.size(); ++i) {
+            assert(timestamps[i] == (i - first) * 480);
+            assert((((payloads[i][0] & 15) << 8) | payloads[i][1]) == int((i - first) & 4095));
+        }
+        encoder->cleanup(); defaults();
+    };
+    for (unsigned ms : {150U, 129U, 137U}) refill(ms, Feed::Buffered);
+    refill(150, Feed::Backpressure);
+    refill(150, Feed::PrimerOnly);
 }
 
 void clock_catch_up_cases() {
@@ -1402,6 +1474,7 @@ int main(int argc, char** argv) {
     assert(eld::encoder_prepare(host) && eld::encoder_ready());
     if (test_pcm_recovery) {
         eld::nonblocking_pcm_recovery_cases();
+        eld::receiver_refill_cases();
 #if LIBREPODS_RTP_TRIAL
         // The shipping Pixel adapter binds this optional reader. Repeat the
         // trial classifications with its independent ordinary-read fence.

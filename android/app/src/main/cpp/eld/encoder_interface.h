@@ -121,6 +121,10 @@ struct EncoderStatus {
     // Generic catch-up stopped finding available PCM/work budget for 60 ms.
     // Retiring that deadline preserves partial PCM and the ordinary-read phase.
     uint64_t pcm_catch_up_expirations;
+    // Separate from generic catch-up. Count missed source deadlines retired
+    // without repayment, not samples discarded or known to be in the FMQ.
+    uint64_t pcm_shortage_expirations;
+    uint64_t pcm_shortage_expired_aus;
     // Since the latest feeding start; these clear on init or successful reset/flush.
     uint64_t feeding_read_calls;
     uint64_t feeding_read_bytes;
@@ -195,7 +199,14 @@ uint64_t encoder_clock_begin_checked(const uint8_t* peer, size_t size, uint64_t 
                                      uint32_t interval_tenths, uint32_t drift_ms,
                                      EncoderClockAdmission* admission, bool pace_drain = false);
 bool encoder_clock_cancel(uint64_t serial);
-EncoderClockStatus encoder_clock_status(bool refresh = true);
+// Optional read under the same lock as the clock. The active encoder can
+// differ from the owner of the last (already completed) clock adjustment.
+struct EncoderShortageRead {
+    uint64_t generation;
+    const uint8_t (&peer)[6];
+    int64_t expired_aus = -1;
+};
+EncoderClockStatus encoder_clock_status(bool refresh = true, EncoderShortageRead* shortage = nullptr);
 // A validated selected-ELD HAL setup can fail before encoder.init is reached.
 // Record that failure against the actual native source peer for ordinary-codec recovery.
 void encoder_fail_route();

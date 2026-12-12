@@ -8,12 +8,22 @@ flush operation and confirmed restoration required for the native switch.
 ## Direct Bluetooth setup
 
 Start playing through the AirPods and enable **Game Mode** under **Audio**
-in their settings. The receiver target ranges from 15 to 60 ms and defaults
-to 60 ms. A receiver target, an AVDTP delay report and acoustic end-to-end
+in their settings. The receiver target ranges from 15 to 60 ms. Standard
+builds default to 60 ms and keep an explicit setting saved for each pair.
+A receiver target, an AVDTP delay report and acoustic end-to-end
 latency are distinct measurements. The app confirms the current route and
 a fresh post-request report before declaring Game Mode active.
 
-While Game Mode is active, changing the receiver target keeps the current
+Each receiver write uses the stream identity and delay-report serial from
+the last native check before transmission. The report must have a newer
+serial and arrive after the write on that same stream. A pause can keep the
+Bluetooth channel open while replacing the encoder or starting a new stream.
+The first report after that Start cannot confirm a 150 ms restore sent while
+stopped. If that restore remains unconfirmed, LibrePods keeps it pending for
+the same AirPods and retries on a verified playing route. Only the original
+active stream can use the original controller hold for clock adjustment.
+
+During healthy playback, changing the receiver target keeps the current
 Bluetooth connection, controller settings and sender clock. On supported
 Pixels, **Automatic buffer adjustment** uses the slider as a minimum. It may
 raise the target up to 60 ms after a measured gap submitting AAC-ELD packets
@@ -21,6 +31,46 @@ to the Bluetooth controller and lower it by 5 ms after each minute of steady
 sending. The requested target and timing feedback are shown below the setting.
 The phone can measure packet submissions, while the AirPods' playback after a
 hitch still needs a listening check.
+
+### Returning to Game Mode
+
+On the direct Pixel path, a fresh Bluetooth Start, a late attachment to a
+playing stream, or a return from another host calls for normal buffering
+first. A player pause that leaves the same stream running does not by itself
+trigger a refill. A remote media takeover needs a routing request and a
+matching media report for a connected host in the current control session.
+The two reports can arrive in either order. Calls and microphone use block
+Game Mode work.
+
+1. Wait for the current stream to run for at least 500 ms. Verify the
+   controller hold and request 150 ms on this stream. A previous stream's
+   report cannot authorize a clock change.
+2. Measure the shortfall using the fresh reply. For example, a 21 ms reply
+   calls for 129 ms of refill. The encoder schedules 10 ms of audio every
+   9 ms for the finite correction, then returns to 10 ms. The app waits for
+   completion from the matching clock request. A full buffer needs no refill.
+3. Allow at least 500 ms to settle and check timing again before writing the
+   selected Game Mode target. Wait for its own fresh positive reply. A high
+   estimate does not slow the sender to drain the recovered buffer.
+
+A fresh zero within the first 500 ms after a normal-buffer write permits
+one provisional refill and a second measurement on the same live stream.
+The same rule applies when turning Game Mode off under a valid hold. A
+cached zero, a missing reply or a second zero cannot authorize that refill.
+If the retry fails, the app releases local resources and keeps the outstanding
+restore for the same AirPods. **Restart Audio** remains a manual fallback
+after local cleanup finishes.
+
+The v6 native status adds a count of expired 10 ms source slots. During
+Game Mode, three lost slots since the current baseline or a fresh zero on
+a live target change can trigger one normal-buffer repair per controller
+hold. Late work that catches up does not count as lost audio. Older status
+versions provide no loss count. This recovery uses the live stream and
+leaves the encoder, RTP numbering and the user's selected target intact.
+The handoff and timing tests exercise the sequence in software. Listening
+on the Pixel is still needed to check the audible result.
+
+### Radio policy and motion
 
 On the supported Pixel 10 Pro XL, Game Mode also selects the Bluetooth
 controller's low-latency policy (`0xF3`) for the active AirPods connection.
@@ -1176,17 +1226,17 @@ measured.
 
 ## Bounded transition contract and vectors
 
-These are integration requirements derived from the current Windows policy,
-not proof of a complete native Android transition. The pure
+The original integration requirements came from the Windows policy. The pure
 `NativeGameModePolicy` tests admission, owner/fresh-report guards and clock math.
 The private SDK37 coordinator uses it and binds its actual AACP writer to the
 original socket/control session and a fresh native Hold proof. The Note8's
 `ControllerFlushUnavailable` continues to reject admission. Bind every pending
 operation to the peer, media/control generations and explicit user intent.
 Apply only after all adapters are ready, Delay Reporting is negotiated, any
-recent positive report is at least the selected target, Start has settled for 500 ms and no SCO/microphone
-or competing route operation is pending. Do not invent a delay for an unknown
-report or import Windows' previously-held zero-delay exception without evidence.
+recent positive report is at least the selected Game Mode target, Start has
+settled for 500 ms and no SCO/microphone or competing route operation is pending.
+The 150 ms refill can start on a warm stream with a low estimate. Its own
+post-write measurement controls the refill as described above.
 
 Judge the two-second post-write deadline by when the report arrived.
 Use a ten-second independent clock
@@ -1210,7 +1260,7 @@ transmission, response arrival and completed coordination are separate results.
 | Fresh report 280 tenths after target 60 | Windows calculation: interval multiplier `0.9`, drift 22 ms; use this post-write report, not the older 1500-tenths report. |
 | Fresh report 900 tenths during explicit restore to 150 | Interval multiplier `0.9`, drift 60 ms. The target-150 exception does not subtract 10 ms. |
 | Report from another peer/media generation; or clock completion from another clock generation | Ignore as confirmation and retire/cancel stale work; never publish active success. |
-| No fresh valid report within two seconds; clock expiry; or transition deadline | Fail the transition, cancel the local rate adjustment and attempt only owned restoration. No automatic retry loop. |
+| Missing reply, clock expiry or transition deadline | A normal prefill may remeasure once within the transition deadline. On failure release the local hold and retain any unconfirmed receiver restore. |
 | Off, pause, microphone/SCO demand or route loss after target may have been sent | Cancel further application, normalize the local clock, and retain an explicit original-peer restoration obligation until completed or marked unresolved. A disconnect is not remote restoration proof. |
 | Restore sent on a replacement route without confirmation | Turning Game Mode back on after the report deadline can retry once on the verified route. Other pairs keep their own restore state. |
 | Saved preference is read without an active eligible route | Do not claim active Game Mode or send a target from UI hydration. Wait for real current-session admission. |
@@ -1222,19 +1272,15 @@ because the stock callback finished after that write. Reentrant newer reports
 cannot be overwritten by the older callback's eventual completion.
 
 The finite clock calculation truncates the report's tenths to whole milliseconds.
-For the 15 ms target, a valid report above target keeps normal cadence with zero
-clock work. That return precedes the 500 ms finite-work cap; a valid high report
-alone must not force restoration on this no-work path. Report validity,
-ownership and post-write freshness are still required. Other targets and the
-150 ms restoration retain the existing finite-work cap and calculation below.
-Let `difference = abs(report_ms - target_ms)`. Subtract 10 ms only when the
-difference exceeds 10 and the target is not 150. Use interval multiplier `1.1`
-when the report is above target, `0.9` when below, or `1.0` when equal. For example,
-`1500 -> 60` gives `1.1 / 80 ms`, `1499 -> 100` gives `1.1 / 39 ms`,
-`1100 -> 100` gives `1.1 / 10 ms`, and `1110 -> 100` gives `1.1 / 1 ms`.
-These are the tested NTPods calculation, not permission to approximate the source
-clock by sleeping Java audio callbacks. A hook must measure completed versus
-nominal submitted samples and report bounded completion.
+For every Game Mode target from 15 to 60 ms, a valid report at or above
+target keeps normal cadence with zero clock work. For a shortfall above
+10 ms, subtract 10 ms from the correction. A smaller shortfall uses the
+full difference. Thus `1500 -> 60` keeps a 10 ms cadence and `280 -> 60`
+uses a 9 ms cadence for 22 ms of correction. The 150 ms normal refill uses
+the entire shortfall and never drains an overfull buffer. An explicit Off
+transition can also correct an overshoot at an 11 ms cadence. Actual clock
+work is limited to 500 ms. The native sender measures submitted samples
+against nominal progress and reports completion.
 
 ## Source references and acceptance boundary
 

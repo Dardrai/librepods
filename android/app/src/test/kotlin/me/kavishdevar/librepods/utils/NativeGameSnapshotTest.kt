@@ -101,6 +101,18 @@ class NativeGameSnapshotTest {
         assertNull(NativeGameSnapshot.parse(source))
     }
 
+    @Test fun expiredSourceTimeIsOptionalAndSeparateFromTheObservedSubmissionGap() {
+        val source = snapshot().copyOf(92).apply { this[0] = 6; this[91] = 13 }
+        assertEquals(13L, NativeGameSnapshot.parse(source)!!.expiredSourceUnits)
+        assertNull(NativeGameSnapshot.parse(source)!!.senderGapEndUs)
+        assertNull(NativeGameSnapshot.parse(source.copyOf(91)))
+        assertNull(NativeGameSnapshot.parse(source.copyOf(91).apply { this[0] = 5 })!!.expiredSourceUnits)
+        source[91] = -1
+        assertNull(NativeGameSnapshot.parse(source)!!.expiredSourceUnits)
+        source[91] = -2
+        assertNull(NativeGameSnapshot.parse(source))
+    }
+
     @Test fun negativeClockProgressIsPermittedAndInputIsCopied() {
         val source = snapshot().apply { this[47] = -480; this[76] = -480 }
         val parsed = NativeGameSnapshot.parse(source)!!

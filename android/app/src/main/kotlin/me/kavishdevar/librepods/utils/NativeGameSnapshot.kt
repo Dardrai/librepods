@@ -65,6 +65,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val shortMotionPublished get() = values.getOrNull(87) == 1L
     val senderGapEndUs get() = if (values.getOrNull(90) == 1L) values[88] else null
     val senderGapUs get() = values.getOrElse(89) { 0L }
+    val expiredSourceUnits get() = values.getOrNull(91)?.takeIf { it >= 0 }
     val packetBaselineKnown get() = values.size >= 86 && values[79] == 1L
     val packetBaseline get() = if (values.size >= 86) values[80].toInt() else 0
     val packetCurrent get() = if (values.size >= 86) values[81].toInt() else 0
@@ -112,7 +113,8 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
         "requestAclHandle=$requestAclHandle aclHandle=$aclHandle " +
         "packetBaselineKnown=$packetBaselineKnown packetReady=${values.getOrNull(84)} packetError=${values.getOrNull(85)} " +
         "packetOwnerRetired=$packetOwnerRetired " +
-        "globalClockPhase=${values[43]} globalClockSerial=${values[44]} globalClockInterval=${values[45]}"
+        "globalClockPhase=${values[43]} globalClockSerial=${values[44]} globalClockInterval=${values[45]} " +
+        "expiredSourceUnits=$expiredSourceUnits"
 
     companion object {
         private fun validPacketPolicy(input: LongArray) =
@@ -126,14 +128,23 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
                 3L -> 88
                 4L -> 90
                 5L -> 91
+                6L -> 92
                 else -> return null
             }
             if (input.size != size || input[61] != 1L) return null
             if (size >= 86 && !validPacketPolicy(input)) return null
             if (size >= 88 && (input[86] !in 0L..1L || input[87] !in 0L..1L)) return null
             if (size >= 90 && ((input[88] == 0L) != (input[89] == 0L) || input[89] in 1L..14_999L)) return null
-            if (size == 91 && (input[90] !in 0L..1L || (input[90] == 0L && input[88] != 0L))) return null
-            if (input.indices.any { it != 47 && it != 76 && input[it] < 0 }) return null
+            if (size >= 91) {
+                if (input[90] !in 0L..1L || (input[90] == 0L && input[88] != 0L)) return null
+            }
+            if (input.indices.any { index ->
+                when (index) {
+                    47, 76 -> false // Signed clock offsets.
+                    91 -> input[index] < -1 // A missing source counter is -1.
+                    else -> input[index] < 0
+                }
+            }) return null
             if (listOf(1, 2, 9, 11, 13, 14, 56, 57).any { input[it] !in 0L..1L } ||
                 input[3] !in 0L..11L || input[4] !in 1L..3L || input[7] !in 0L..7L ||
                 input[10] !in 0L..2047L || input[12] !in 0L..2047L ||

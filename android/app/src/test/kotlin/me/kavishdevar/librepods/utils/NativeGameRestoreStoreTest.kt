@@ -32,6 +32,19 @@ class NativeGameRestoreStoreTest {
         assertNull(NativeGameRestoreStore(file).load(record.peer))
     }
 
+    @Test fun onlyTheExactPendingRestoreCanMoveToANewStart() {
+        val file = File(folder.root, "restore")
+        val store = NativeGameRestoreStore(file)
+        val next = record.copy(serial = 13, encoder = 21, startedNs = 2_000_000L)
+        assertFalse(store.remember(next, record))
+        assertTrue(store.remember(record))
+        assertFalse(store.remember(next.copy(peer = record.peer.reversed()), record))
+        assertFalse(store.remember(next, record.copy(lease = 1)))
+        assertTrue(store.remember(next, record))
+        store.forget(record)
+        assertEquals(next, NativeGameRestoreStore(file).load(record.peer))
+    }
+
     @Test fun aLegacyRecordMigratesWithoutBlockingAnotherPair() {
         val file = File(folder.root, "restore")
         val scoped = File(folder.root, "restore-010203040506")

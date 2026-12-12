@@ -36,6 +36,8 @@ class NativeGameModePolicyTest {
     }
     @Test fun onlyFreshSameOwnerDelayReportsWithinTheDeadlineCanDriveTheClock() {
         assertFalse(NativeGameModePolicy.freshReport(owner,4,host,2,1400,1600))
+        assertFalse(NativeGameModePolicy.freshReport(owner,4,host,3,1400,1600))
+        assertFalse(NativeGameModePolicy.freshRestoreReport(owner,4,host,3,1400,1600))
         assertTrue(NativeGameModePolicy.freshReport(owner,4,host,1,1400,1600))
         assertFalse(NativeGameModePolicy.freshReport(owner,4,host,1,1600,1700))
         assertTrue(NativeGameModePolicy.freshReport(owner,4,host,1,1400,3401))
@@ -61,7 +63,7 @@ class NativeGameModePolicyTest {
     @Test fun clockUsesPostWriteReportAndTheExplicit150RestoreException() {
         assertEquals(NativeGameModePolicy.Clock(9,22),NativeGameModePolicy.clock(280,60))
         assertEquals(NativeGameModePolicy.Clock(9,60),NativeGameModePolicy.clock(900,150))
-        assertEquals(NativeGameModePolicy.Clock(11,80),NativeGameModePolicy.clock(1500,60))
+        assertEquals(NativeGameModePolicy.Clock(10,0),NativeGameModePolicy.clock(1500,60))
         assertEquals(NativeGameModePolicy.Clock(10,0),NativeGameModePolicy.clock(1500,150))
         assertNull(NativeGameModePolicy.clock(65535,60))
         assertNull(NativeGameModePolicy.clock(1500,14))
@@ -73,20 +75,18 @@ class NativeGameModePolicyTest {
         assertFalse(NativeGameModePolicy.canApply(owner, 4, baseline.copy(delayTenths = 449), 1500, targetMs = 45))
         assertEquals(NativeGameModePolicy.Clock(9, 7), NativeGameModePolicy.clock(280, 45))
     }
-    @Test fun onlyTheFifteenMillisecondTargetSkipsTheSenderDrain() {
-        for (delay in listOf(150, 160, 1210, 1360, 1480, 5259, 5260, 65534))
-            assertEquals(NativeGameModePolicy.Clock(10, 0), NativeGameModePolicy.clock(delay, 15))
-        assertEquals(NativeGameModePolicy.Clock(9, 1), NativeGameModePolicy.clock(140, 15))
-        assertEquals(NativeGameModePolicy.Clock(11, 113), NativeGameModePolicy.clock(1480, 25))
+    @Test fun allGameTargetsPreserveTheRefillAndOnlyCorrectShortfalls() {
+        for (target in NativeGameModePolicy.TARGET_RANGE_MS) {
+            for (delay in listOf(target * 10, 1210, 1360, 1480, 5259, 5260, 65534))
+                assertEquals(NativeGameModePolicy.Clock(10, 0), NativeGameModePolicy.clock(delay, target))
+            assertEquals(NativeGameModePolicy.Clock(9, 1), NativeGameModePolicy.clock(target * 10 - 10, target))
+        }
         assertEquals(NativeGameModePolicy.Clock(11, 125), NativeGameModePolicy.clock(2750, 150))
         for (invalid in listOf(0, 65535, -1))
             assertNull(NativeGameModePolicy.clock(invalid, 15))
-        // The 500 ms cap still bounds finite work at every other target and on restore.
-        assertEquals(NativeGameModePolicy.Clock(11, 500), NativeGameModePolicy.clock(5700, 60))
-        assertNull(NativeGameModePolicy.clock(5710, 60))
+        // The 500 ms cap still bounds finite work on explicit restore.
         assertEquals(NativeGameModePolicy.Clock(11, 500), NativeGameModePolicy.clock(6500, 150))
         assertNull(NativeGameModePolicy.clock(6510, 150))
-        assertNull(NativeGameModePolicy.clock(65534, 25))
     }
     @Test fun anOldLowReportCanReenterButCannotConfirmTheNewReceiverTarget() {
         val low = host.copy(delayTenths = 150, delayReceivedMs = 1500, delayReceivedNs = 1_500_000_000L)

@@ -80,6 +80,17 @@ finite adjustment and preserves partial PCM and the ordinary-read fence. A
 large ready backlog is not expired merely because it takes several four-AU
 callbacks to drain. No samples are discarded to make timing appear recovered.
 
+For a shortage, the first complete ordinary read must arrive within 60 ms
+of the first missed slot to qualify for catch-up. The recovery window ends
+60 ms after the last missed slot. This gives the producer time to return the
+missing blocks after regular delivery resumes. A full four-unit burst with
+work left can use one final 10 ms interval. Empty reads never extend the
+deadline. Once it expires the sender resumes ordinary scheduling and keeps
+any partial samples. The dump counts expired shortages in
+`shortage_expirations` and the outstanding 10 ms units in
+`shortage_expired_aus`. Flag `0x2000` marks the callback. These counts describe
+scheduling debt, which can include samples the source never supplied.
+
 The existing early-callback tolerance can finish an already admitted native
 slot. It cannot consume a future 9/11 ms media deadline. Incomplete optional
 reads increment `pcm_recovery_deferrals` (`recovery_deferrals` in the dump),

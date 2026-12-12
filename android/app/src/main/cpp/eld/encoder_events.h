@@ -21,6 +21,7 @@ enum class EncoderEventFlag : uint32_t {
     EncoderFailure = 1U << 10,
     EmptyOutput = 1U << 11,
     InvalidClock = 1U << 12,
+    ShortageExpired = 1U << 13,
 };
 inline constexpr uint32_t encoder_event_bit(EncoderEventFlag flag) {
     return static_cast<uint32_t>(flag);

@@ -30,9 +30,12 @@ internal object NativeGameModePolicy {
         expected.peer.size == 6 && expected.peer.all { it in 0..255 } && expected.peer.any { it != 0 }
     private fun ready(host: Host) = host.reporting && host.encoderReady && host.flushReady &&
         host.clockReady && !host.scoOrMicrophone
+    const val SETTLE_MS = 500L
+    fun warm(expected: Owner, session: Long, host: Host, nowMs: Long) =
+        owns(expected, session, host) && ready(host) && host.streaming &&
+            nowMs >= host.startedMs && nowMs - host.startedMs >= SETTLE_MS
     fun canApply(expected: Owner, session: Long, host: Host, nowMs: Long, targetMs: Int = DEFAULT_TARGET_MS) =
-        owns(expected, session, host) &&
-        ready(host) && host.streaming && nowMs >= host.startedMs && nowMs - host.startedMs >= 500 &&
+        warm(expected, session, host, nowMs) &&
         // Zero timing can survive a prior stream/app. The owned target still needs a fresh valid report before activation.
         canTarget(host, targetMs, nowMs)
     fun canTarget(host: Host, targetMs: Int, nowMs: Long): Boolean {
@@ -46,9 +49,13 @@ internal object NativeGameModePolicy {
     // Cleanup keeps its original owner even after Stop/SCO makes application inadmissible.
     fun canRestore(expected: Owner, session: Long, host: Host) = owns(expected, session, host)
     private fun reportInWindow(host: Host, beforeSerial: Long, sentMs: Long, sentNs: Long, nowMs: Long) =
-        host.delaySerial > 0 && host.delaySerial != beforeSerial && host.delayReceivedMs in sentMs..nowMs &&
+        host.delaySerial > 0 && host.delaySerial > beforeSerial && host.delayReceivedMs in sentMs..nowMs &&
             // The native receipt can arrive on time while the controller is between polls.
             host.delayReceivedNs >= sentNs && host.delayReceivedNs - sentNs <= REPORT_WINDOW_MS * 1_000_000
+
+    fun freshZero(expected: Owner, host: Host, beforeSerial: Long, write: GameTargetWrite, nowMs: Long) =
+        host.delayTenths == 0 && warm(expected, expected.controlSession, host, nowMs) &&
+            reportInWindow(host, beforeSerial, write.observedAfterMs, write.observedAfterNs, nowMs)
 
     fun freshRestoreReport(expected: Owner, session: Long, host: Host, beforeSerial: Long, sentMs: Long, nowMs: Long,
         sentNs: Long = sentMs * 1_000_000) =
@@ -61,9 +68,9 @@ internal object NativeGameModePolicy {
     fun clock(reportTenths: Int, targetMs: Int): Clock? {
         if (reportTenths !in 1..65534 || (targetMs !in TARGET_RANGE_MS && targetMs != RESTORE_TARGET_MS)) return null
         val report = reportTenths / 10
-        // This profile deliberately keeps sender cadence unchanged while the buds
-        // settle. A valid high report is not a request for finite source-clock work.
-        if (targetMs == 15 && report > targetMs) return Clock(10, 0)
+        // As on the Pico, don't undo a full normal refill by slowing the
+        // sender as soon as the user-selected Game Mode target is confirmed.
+        if (targetMs in TARGET_RANGE_MS && report > targetMs) return Clock(10, 0)
         var difference = kotlin.math.abs(report - targetMs)
         if (difference > 10 && targetMs != RESTORE_TARGET_MS) difference -= 10
         // Bound actual clock work, not the hypothetical drift on the no-work path.

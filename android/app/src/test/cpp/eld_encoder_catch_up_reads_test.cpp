@@ -156,6 +156,59 @@ void elapsed_budget_cases() {
     assert(reads == normal + 1 && try_reads == tries && eld::encoder_status().pcm_budget_deferrals == 1);
 }
 
+void delayed_shortage_cases() {
+    // No implicit prefill. The first regular block can return before the
+    // delayed blocks, which still belong to the same ordered 48 kHz feed.
+    for (unsigned misses : {1U, 3U, 4U, 5U, 6U}) {
+        for (unsigned lag = 0; lag <= 5; ++lag) {
+            ProducerModel source;
+            begin_case();
+            producer_model = &source;
+            for (unsigned i = 0; i < misses; ++i) tick(21 + i);
+            unsigned blocks = 0;
+            for (unsigned i = 0; i < 12; ++i) {
+                blocks += 1 + (i == lag ? misses : 0);
+                source.produce_until(uint64_t(blocks - 1) * 10000);
+                const auto normal = reads, extra = try_reads;
+                tick(21 + misses + i);
+                assert(reads == normal + 1 && try_reads <= extra + 3);
+                assert(source.consumed == source.encoded);
+            }
+            const auto status = eld::encoder_status();
+            assert(status.underflows == misses && status.burst_max <= 4 && !status.host_discards);
+            assert(source.resident() == 0 && source.encoded == blocks * 480);
+            assert(status.packets == 21 + blocks && status.pcm_shortage_expirations == 0);
+            for (size_t i = 21; i < timestamps.size(); ++i)
+                assert(timestamps[i] == timestamps[i - 1] + 480);
+            producer_model = nullptr;
+        }
+    }
+
+    // An ordinary read admitted 1 ms early still owns its nominal deadline.
+    begin_case(); pcm_available = 0; send_at(1209000);
+    const auto normal = reads, extra = try_reads;
+    pcm_available = 2 * kTestPcmBytes;
+    tick(21);
+    assert(reads == normal && try_reads == extra);
+    tick(22);
+    assert(reads == normal + 1 && try_reads == extra + 1 && pcm_available == 0);
+    assert(eld::encoder_status().packets == 23);
+
+    // A cancelled adjustment leaves media due 1 ms before or after native
+    // PCM. Repay this slot without spending the following slot 9 ms early.
+    for (unsigned interval : {9U, 11U}) {
+        begin_case();
+        const auto serial = eld::encoder_clock_begin(target_peer, 6, eld::encoder_status().generation, interval, 100);
+        assert(serial); tick(21);
+        assert(eld::encoder_clock_cancel(serial));
+        pcm_available = 0; tick(22);
+        pcm_available = 3 * kTestPcmBytes; tick(23);
+        assert(eld::encoder_status().packets == 24 && pcm_available == kTestPcmBytes);
+        tick(24);
+        assert(eld::encoder_status().packets == 25 && pcm_available == 0);
+    }
+}
+
 void retirement_and_starvation_cases() {
     begin_case(); pcm_available = kTestPcmBytes; tick(23);
     const auto normal = reads, tries = try_reads;
@@ -298,8 +351,82 @@ bool flagged(const eld::EncoderEvent& event, eld::EncoderEventFlag flag) {
     return (event.flags & eld::encoder_event_bit(flag)) != 0;
 }
 
+void clock_shortage_read_cases() {
+    begin_case();
+    const auto generation = eld::encoder_status().generation;
+    eld::EncoderShortageRead current{generation, target_peer};
+    auto expired = [](eld::EncoderShortageRead& read) {
+        eld::encoder_clock_status(true, &read);
+        return read.expired_aus;
+    };
+    assert(expired(current) == 0);
+    pcm_available = 0; tick(21);
+    assert(expired(current) == 0); // One pending source slot can still be repaid.
+    pcm_available = 2 * kTestPcmBytes; tick(22);
+    assert(!pcm_available && expired(current) == 0);
+
+    for (unsigned i = 23; i <= 29; ++i) tick(i);
+    pcm_available = 8 * kTestPcmBytes; tick(30);
+    assert(expired(current) == 7); // Seven expired slots, one expiry event.
+    const uint8_t other[]{1, 2, 3, 4, 5, 7};
+    eld::EncoderShortageRead wrong_peer{generation, other};
+    assert(expired(wrong_peer) == -1);
+    for (auto restart : {encoder->reset, encoder->flush}) {
+        restart();
+        assert(expired(current) == -1); // Feeding resets retire the old generation.
+        current.generation = eld::encoder_status().generation;
+        assert(expired(current) == 7); // The cumulative counter survives until init.
+    }
+
+    start();
+    assert(expired(current) == -1); // Same peer, replaced encoder.
+    eld::EncoderShortageRead replacement{eld::encoder_status().generation, target_peer};
+    assert(expired(replacement) == 0);
+    encoder->cleanup();
+    replacement.generation = eld::encoder_status().generation;
+    assert(expired(replacement) == -1); // Even a matching inactive sender has no evidence.
+}
+
 void diagnostic_event_cases() {
     using Flag = eld::EncoderEventFlag;
+    // A one-millisecond phase offset after cancelling a clock adjustment
+    // must not turn a single missed PCM slot into two expired audio units.
+    for (unsigned interval : {9U, 11U}) {
+        begin_case();
+        const auto serial = eld::encoder_clock_begin(target_peer, 6, eld::encoder_status().generation, interval, 100);
+        assert(serial); tick(21);
+        assert(eld::encoder_clock_cancel(serial));
+        pcm_available = 0; tick(22);
+        for (unsigned i = 23; i <= 31; ++i) {
+            pcm_available = kTestPcmBytes; tick(i);
+        }
+        const auto status = eld::encoder_status();
+        assert(status.pcm_shortage_expirations == 1 && status.pcm_shortage_expired_aus == 1);
+    }
+    // A feed delivering only the regular block must expire once. Count just
+    // the still-unpaid units, even if part of the backlog arrived at the cap.
+    for (unsigned returned : {0U, 3U}) {
+        begin_case(); pcm_available = 0;
+        for (unsigned i = 21; i <= 25; ++i) tick(i);
+        for (unsigned i = 26; i <= 34; ++i) {
+            pcm_available = (1 + (i == 31 ? returned : 0)) * kTestPcmBytes;
+            const auto tries = try_reads;
+            tick(i);
+            assert(try_reads == tries + (i == 31 && returned ? 3 : unsigned(i <= (returned ? 32U : 31U))));
+        }
+        const auto status = eld::encoder_status();
+        assert(status.pcm_shortage_expirations == 1 && status.pcm_shortage_expired_aus == 5 - returned);
+        assert(status.underflows == 5 && status.pcm_catch_up_expirations == 0);
+        assert(flagged(newest_event(), Flag::ShortageExpired));
+    }
+    // Seven misses exceed the original admission bound. Do not start a
+    // recovery burst just because the next callback finds a full FIFO.
+    begin_case(); pcm_available = 0;
+    for (unsigned i = 21; i <= 27; ++i) tick(i);
+    pcm_available = 8 * kTestPcmBytes; tick(28);
+    assert(pcm_available == 7 * kTestPcmBytes && eld::encoder_status().pcm_shortage_expired_aus == 7);
+    assert(flagged(newest_event(), Flag::ShortageExpired));
+
     // Empty-output streaks can reset and return to the same value inside one
     // callback. Record the actual occurrence, not the net change in that streak.
     begin_case(); empty_encodes = 1; tick(21);
@@ -424,8 +551,10 @@ int main() {
     generic_backlog_cases();
     ordered_partial_cases();
     elapsed_budget_cases();
+    delayed_shortage_cases();
     retirement_and_starvation_cases();
     pair_and_clock_cases();
+    clock_shortage_read_cases();
     diagnostic_event_cases();
     encoder->cleanup(); defaults();
     assert(allocations.empty());

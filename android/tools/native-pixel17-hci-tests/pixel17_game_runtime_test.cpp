@@ -49,7 +49,7 @@ Pixel17HciOwner expected() {
 }
 }
 namespace eld {
-EncoderClockStatus encoder_clock_status(bool) {
+EncoderClockStatus encoder_clock_status(bool, EncoderShortageRead*) {
     // Reentrant pure snapshot proves callers never retain RuntimeMutex while
     // entering the real encoder's independent mutex.
     (void)pixel17_game_status();
@@ -112,6 +112,7 @@ int main(int argc,char** argv) {
         return pixel17_game_submit(op,42,expected(),(clock_us+5000000)*1000);
     };
     assert(pixel17_game_status().supported);
+    assert(pixel17_game_status().version == 6);
     assert(pixel17_game_refresh()); loop.run(); assert(refreshes==1);
     if(priority) {
         const auto serial=submit(Pixel17GameOperation::Prepare); assert(serial); loop.run();

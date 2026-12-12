@@ -690,7 +690,7 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(clock.stop_media_age_us),clock.stop_host_queue_length,
         static_cast<long long>(clock.signed_progress_frames));
     dprintf(fd,"  Feeding: resets_since_init=%llu primer_aus_since_init=%llu primer_remaining=%u read_calls_since_reset=%llu pcm_bytes_since_reset=%llu\n"
-        "  PCM read results since init: zero=%llu short_nonzero=%llu recovery_deferrals=%llu budget_deferrals=%llu catch_up_expirations=%llu\n"
+        "  PCM read results since init: zero=%llu short_nonzero=%llu recovery_deferrals=%llu budget_deferrals=%llu catch_up_expirations=%llu shortage_expirations=%llu shortage_expired_aus=%llu\n"
         "  PCM read duration counts since init (us <100,<500,<1000,<5000,<10000,<20000,>=20000; valid clocks only): %llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
         static_cast<unsigned long long>(status.feeding_resets),static_cast<unsigned long long>(status.primer_aus),
         status.primer_remaining,static_cast<unsigned long long>(status.feeding_read_calls),
@@ -699,6 +699,8 @@ void debug_codec(const void* codec,int fd) {
         static_cast<unsigned long long>(status.pcm_recovery_deferrals),
         static_cast<unsigned long long>(status.pcm_budget_deferrals),
         static_cast<unsigned long long>(status.pcm_catch_up_expirations),
+        static_cast<unsigned long long>(status.pcm_shortage_expirations),
+        static_cast<unsigned long long>(status.pcm_shortage_expired_aus),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[0]),static_cast<unsigned long long>(status.pcm_read_duration_counts[1]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[2]),static_cast<unsigned long long>(status.pcm_read_duration_counts[3]),
         static_cast<unsigned long long>(status.pcm_read_duration_counts[4]),static_cast<unsigned long long>(status.pcm_read_duration_counts[5]),
@@ -724,7 +726,7 @@ void debug_codec(const void* codec,int fd) {
     const auto events = encoder_events();
     dprintf(fd,"  Recent callback anomalies: callbacks=%llu spans=%zu overwritten_spans=%llu (CLOCK_BOOTTIME us; oldest first)\n"
         "    flags(hex): 1=underflow 2=recovery_deferred 4=work_budget 8=catch_up_expired 10=queue_full 20=host_discard "
-        "40=read_ge_10ms 80=work_ge_10ms 100=late 200=deadline_rebased 400=encoder_failed 800=empty_output 1000=invalid_clock\n",
+        "40=read_ge_10ms 80=work_ge_10ms 100=late 200=deadline_rebased 400=encoder_failed 800=empty_output 1000=invalid_clock 2000=shortage_expired\n",
         static_cast<unsigned long long>(events.anomalous_callbacks),events.count,
         static_cast<unsigned long long>(events.overwritten_spans));
     for(size_t i=0;i<events.count;++i) {

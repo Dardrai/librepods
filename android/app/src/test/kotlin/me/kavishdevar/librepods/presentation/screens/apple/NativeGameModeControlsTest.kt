@@ -14,14 +14,18 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.presentation.components.apple.audioSettingsSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.utils.NativeGameModeController.Issue
 import me.kavishdevar.librepods.utils.NativeGameModeController.State
+import me.kavishdevar.librepods.utils.NativeGameModePolicy
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,11 +70,12 @@ class NativeGameModeControlsTest {
     @Test fun darkThemePreservesGuardedOffAction() = controls(true)
 
     @Test fun appleThemeShowsAndCommitsTheReceiverTarget() {
-        val target = mutableStateOf(25)
+        assumeFalse(BuildConfig.GAME_RECEIVER_TARGET_LOCKED)
+        val target = mutableStateOf<Int?>(25)
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Apple, darkTheme = false) {
                 val audio = audioSettingsSection(false, false, false, false, false, {}, false, {}, false, {}, {},
-                    gameModeVisible = true, gameModeTargetMs = target.value,
+                    gameModeVisible = true, gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(target.value),
                     onGameModeTargetChanged = { target.value = it })
                 LazyColumn { audio?.let { styledListSection(it) } }
             }
@@ -80,6 +85,9 @@ class NativeGameModeControlsTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(35f) }
         compose.onNodeWithText("Receiver target · 35 ms").assertExists()
         compose.runOnIdle { assertEquals(35, target.value) }
+        compose.runOnIdle { target.value = null }
+        compose.onNodeWithText("Receiver target · ${BuildConfig.GAME_RECEIVER_TARGET_MS} ms").assertExists()
+        compose.runOnIdle { assertNull(target.value) }
     }
 
     @Test fun supportedAttemptFailureIsDistinctFromUnavailableAndRestoration() {

@@ -29,7 +29,17 @@ internal data class NativeGameRestoreRecord(val server: String, val serial: Long
     fun ready(value: GameNativeReceipt) = matches(value) && receiverReady(value) && value.restored &&
         value.clockSettled && value.clockPhase !in 2..3
 
-    fun canRestoreReceiver(value: GameNativeReceipt) = ready(value) ||
+    // The app may have exited after submitting a successor Prepare but before
+    // atomically moving this record. Only a newer, fully idle request for this
+    // very channel and newer Start can retire the old serial. It conveys no
+    // authority to change the old controller or acknowledge a receiver write.
+    private fun settledSuccessor(value: GameNativeReceipt) =
+        value.server == server && value.serial > serial && value.startedNs > startedNs &&
+            value.host.mediaGeneration == media && value.mediaCid == cid && value.acl == acl &&
+            value.encoderGeneration >= encoder && value.host.peer == peer && value.nativeIdle &&
+            (value.restored || value.noControllerMutation) && receiverReady(value) && from(value) != null
+
+    fun canRestoreReceiver(value: GameNativeReceipt) = ready(value) || settledSuccessor(value) ||
         (NativeGameTransportRules.validNonce(value.server) && retiredBy(value) && value.routeValid &&
             value.host.peer == peer && value.host.mediaGeneration > 0 && value.encoderGeneration > 0 &&
             value.acl in 0..0xeff && value.mediaCid in 0x40..0xfffe && value.startedNs > 0 &&

@@ -233,11 +233,12 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderPeer(JNIEnv* env, 
 }
 
 namespace {
-// Version 5 replaces encoder gaps with ACL submission gaps and marks observer availability.
+// Version 6 appends expired 10 ms source slots for the current encoder, or -1.
 jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
     const auto s = eld::pixel17_game_status();
-    const auto c = eld::encoder_clock_status();
     const auto& h = s.host;
+    eld::EncoderShortageRead shortage{h.encoder_generation, h.peer};
+    const auto c = eld::encoder_clock_status(true, h.route_valid && h.encoder_ready ? &shortage : nullptr);
     const auto gap = eld::pixel17_media_gap(h);
     jlong values[] = {
         s.version, s.supported, s.busy, static_cast<jlong>(s.phase), static_cast<jlong>(s.operation),
@@ -268,13 +269,14 @@ jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
         s.packets.known,s.packets.baseline,s.packets.current,s.packets.pending,s.packets.dirty,
         s.packets.ready,static_cast<jlong>(s.packets.error),
         s.keep_flush_baseline,eld::pixel17_short_motion_published(),
-        static_cast<jlong>(gap.end_us), static_cast<jlong>(gap.duration_us), eld::pixel17_media_timing_available()
+        static_cast<jlong>(gap.end_us), static_cast<jlong>(gap.duration_us), eld::pixel17_media_timing_available(),
+        static_cast<jlong>(shortage.expired_aus)
     };
     for (size_t i = 0; i < 6; ++i) {
         values[18+i] = s.owner.peer[i]; values[36+i] = h.peer[i]; values[65+i] = s.clock.peer[i];
     }
     constexpr jsize count = sizeof(values)/sizeof(*values);
-    static_assert(count == 91);
+    static_assert(count == 92);
     auto out = env->NewLongArray(count);
     if (out) env->SetLongArrayRegion(out, 0, count, values);
     return out;
