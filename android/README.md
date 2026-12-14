@@ -1,271 +1,263 @@
 # LibrePods for Android
 
-**[Download Android APK](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
+**[Download the signed APK](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
+· [Release notes and checksums](https://github.com/Ripthulhu/librepods/releases/latest)
 
-[Latest published release, notes, checksums and encoder source](https://github.com/Ripthulhu/librepods/releases/latest)
-
-This fork uses the Android rewrite. Apple is the default design and Material is
-available in Settings. For development builds and hardware test history, see
-[Pixel fork on the Android rewrite](PIXEL-REWRITE.md).
+[Connect](#installation) · [Controls](#airpods-controls) · [Game Mode](#native-aac-eld-game-mode-and-spatial-audio) · [Firmware](#airpods-firmware-updates) · [Hearing settings](#hearing-settings) · [Build](#development-builds)
 
 ## Installation
 
-### Install the APK
+1. On Android 13 or later, download and open **LibrePods.apk**. If Android
+   prompts you, allow installation from the app that opened the file.
+2. Open LibrePods and grant **Nearby devices**. Allow notifications for
+   background status. Display over other apps enables nearby pairing cards
+   and the Dynamic Island.
+3. Pair your AirPods in Android Bluetooth settings, then open them in
+   LibrePods. You can also open the case near the phone and follow the pairing
+   card. For a pair connected elsewhere, tap **Connect** to switch to this phone.
 
-LibrePods requires Android 13 or later. Update an existing fork install in
-place to keep its app settings. Android requires the same signing certificate
-and an equal or higher version code. Use the signed release APK for updates to
-a signed fork installation.
+Using a Pico dongle? Choose **Settings → Pico dongle** instead. Bluetooth
+controls work without root or Shizuku. USB controls may need root if Android
+already owns the control interface. Choose the audio output separately.
+See [Pico setup and controls](DONGLE.md).
 
-Pair directly with Android, or use the [Pico dongle guide](DONGLE.md) for a
-compatible USB or Bluetooth dongle.
+To **update LibrePods**, install the new APK over the old one.
+Android requires the same signing certificate and an equal or higher version
+code. If signatures differ, check which build you have before uninstalling.
+Uninstalling deletes settings and any local hearing backup.
 
 ### Direct Bluetooth compatibility
 
-The rootless compatibility check accepts these configurations:
+A phone can play music through its AirPods even when its Bluetooth stack
+blocks the separate connection LibrePods uses for controls. The app
+recognizes these builds for direct control without root.
 
-- Android 17 or later.
-- OnePlus, Oppo and Realme on Android 16 or later.
-- Google Pixel on Android 16 with a build ID beginning `CP1A`. Keep Android and
-  Google Play system updates current so the Bluetooth stack has its fixes.
+| Android version | Phones |
+| --- | --- |
+| 17 or later | All manufacturers pass the app’s compatibility check. |
+| 16 | OnePlus, Oppo and Realme, plus Google Pixels with a build ID starting with `CP1A`. |
 
-These are app compatibility checks. Individual models, OS builds and AirPods
-firmware can still behave differently. The fork's recent direct Bluetooth
-testing has focused on Pixel 10 Pro XL and AirPods Pro 3.
-
-Older Bluetooth stacks may need root and an Xposed framework for the
-[Fluoride connection workaround](https://issuetracker.google.com/issues/371713238).
-Shizuku can grant access to the app's selected Bluetooth operations on compatible
-stacks. Loading a hook into Bluetooth is a separate root/Xposed setup. Android 17
-also has an optional [native Device ID module](tools/bluetooth-identity-module/README.md)
-for Apple identity experiments.
+Individual builds and AirPods firmware can still differ. Check Android and
+Google Play system updates first. Older stacks may need root and an Xposed
+framework for the Bluetooth connection workaround. Recent direct testing
+focused on Pixel 10 Pro XL and AirPods Pro 3.
 
 ### Bluetooth access with root or Shizuku
 
-1. Open LibrePods and allow Nearby devices. Allow notifications for background
-   status and display over other apps for nearby pairing and the Dynamic Island.
-2. Open **Settings → Bluetooth access**. Use the app's root option on rooted
-   phones, or start Shizuku using wireless debugging and authorize LibrePods
-   there. Start Shizuku again if it stops after a reboot. KernelSU users need
-   **SU compatibility** enabled and LibrePods allowed under Superuser.
-3. For a new pair, open the case close to the phone. Follow the pairing card
-   until the case light flashes white, then tap **Connect**. Authorized root or
-   Shizuku can confirm the selected pairing. Android's confirmation dialog is
-   the fallback.
-4. For an already paired set connected elsewhere, tap **Connect** on the
-   nearby island to take it over. Opening the case shows nearby status and
-   leaves audio ownership with the current host.
+If pairing or reconnection needs help, open **Settings → Bluetooth access**.
 
-LibrePods uses Android's Bluetooth audio route for ordinary playback. The
-root or Shizuku grant helps with selected-pair consent, profile reconnects,
-app-owned playback controls, and volume recovery. The root helper is scoped to
-LibrePods and shuts down after its last client leaves.
+- On a rooted phone, choose root and grant LibrePods access. KernelSU users
+  need **SU compatibility** and the LibrePods permission under Superuser.
+- With Shizuku, start it using wireless debugging and authorize LibrePods.
+  Start Shizuku again if it stops after a reboot.
 
-### As a system app (root module)
-
-The inherited upstream root module grants system Bluetooth permissions for
-battery reporting and some system UI integrations. It is separate from the
-app's root helper and Android 17 Device ID module. See the
-[upstream background](../docs/UPSTREAM.md) for the original installation notes.
+This access helps confirm pairing, reconnect profiles, control playback
+and recover volume. Features that load code into Android’s Bluetooth process
+also require root and the appropriate Xposed module.
 
 ## AirPods controls
 
-- **Listening modes and Quick Settings.** The AirPods tile opens the slider and
-  your selected live toggles. Configure them in **Settings → Quick Settings**.
-  The Apple theme uses glass on supported Android versions. The slider remains
-  legible when system blur is unavailable. Adjusting the on-screen slider
-  leaves the Dynamic Island quiet. Stem-initiated mode changes can still show it.
-  The visibility editor uses an opaque sheet with a fixed **Done** button and
-  a scrolling grouped list, so the settings page underneath stays out of the text.
-- **Battery, ear detection and Conversation Awareness.** Availability depends
-  on the AirPods and connection. The island can show battery reports from a
-  case opening before the phone connects. Changes made automatically by
-  Conversation Awareness stay quiet in the island.
-- **Stem controls.** Open **Stem controls** for press/hold assignments,
-  app-specific rules, camera control and, on AirPods Pro 3, screen scrolling
-  with stem swipes. Custom controls work through the current AirPods control
-  connection without music playing, including when media is paused or routed
-  to the phone speaker. Camera and scrolling actions require LibrePods
-  Accessibility and the appropriate foreground app; calls and another host's
-  confirmed ownership still suspend custom actions. Keeping recognition active
-  outside the ear is separate [firmware research](../docs/airpods-pro3-9b47/off-ear-controls.md),
-  not an implemented override. See the [control contract](PROTOCOL.md#stem-controls-without-media-playback).
-- **Temporary full charge.** On directly connected AirPods Pro 3 running 9B47,
-  open **Battery Health → Charging settings → Charge to Full Now**. With
-  Optimized Charge Limit enabled, it requests a four-hour exception while
-  preserving that setting. The app shows the requested expiry and lets you
-  retry. Physical charging and return to normal policy still need validation;
-  the button reports a request, not confirmed accessory acceptance. See the
-  [temporary charging protocol](PROTOCOL.md#temporary-full-charge).
-- **Headphone Accommodations and hearing settings.** Custom Transparency, Loud
-  Sound Reduction, Hearing Aid and Media Assist have separate model and
-  current-session checks. An accepted write alone cannot establish that the
-  earbuds processed the audio. See [Android ATT access](PROTOCOL.md#android-att-access)
-  and [Headphone Accommodations](PROTOCOL.md#headphone-accommodations).
-- **Recorder and calls.** Recorder retains its experimental high-quality
-  microphone test. Standard calls use Android's Bluetooth route by default.
-  Supported rooted Android 17 setups may offer the opt-in **High-Quality Calls**
-  control. See the [call-routing preview and validation limits](HQ-COMMUNICATION.md).
-- **Off listening mode.** Enable **Allow Off** in the AirPods settings first
-  if Off does not appear on supported firmware. If Android still displays an
-  old Bluetooth name after LibrePods confirms a rename, re-pairing can
-  refresh Android's cached name.
+Available controls depend on the pair, firmware and connection. The app
+opens with the Apple theme. You can switch to Material in **Settings**.
 
-### AirPods firmware updates
+| To change | Where to look |
+| --- | --- |
+| Listening modes | Open the AirPods tile. Choose its toggles in **Settings → Quick Settings**. If Off is missing, check **Allow Off** in the AirPods settings. |
+| Battery display | The battery page marks saved readings **Last seen**. The notification and widget show live readings only. A reported 0% means empty. |
+| Ear detection | Enable automatic pause to resume the same player after reinsertion. Changing the audio route or disabling ear detection cancels the pending resume. |
+| Stem actions | **Stem controls** assigns presses and holds by app. Camera actions and AirPods Pro 3 swipe scrolling need LibrePods Accessibility and a supported foreground app. |
 
-Open **AirPods settings → About → Firmware update → Check for firmware updates** to check Apple's
-catalog for your model. Installing an update requires AirPods Pro 3 paired directly to a
-phone that supports the Bluetooth control connection. The updater itself does not require root.
+[Custom stem controls](PROTOCOL.md#stem-controls-without-media-playback)
+work with playback paused. Calls and confirmed playback ownership by
+another host suspend them. LibrePods reapplies saved controls on reconnect
+or when the other bud takes over.
 
-LibrePods can also check in the background while your AirPods are connected. Tap the
-notification to open their firmware page. You can manage these alerts in
-**Settings → About → Firmware update notifications**.
+### Conversation Awareness
 
-Each check reads Apple's production catalog and selects the newest release for that model.
-Later Pro 3 releases can use the same updater while their packages use the supported format
-and report the catalog build on the components they update. LibrePods checks that the build
-inside the download matches the catalog.
+On a direct connection, enable **Audio → Conversation Awareness** and open
+**While speaking**. Choose **Pause Music** to leave media volume unchanged,
+or set separate levels for the start of speech and the rest of the conversation.
 
-1. Pause playback, connect the case to power, put both buds inside and keep the lid open. Choose **Install**
-   to update eligible components. If both buds are current and the case is behind, choose
-   **Update charging case only**. The buds relay the case update over Bluetooth.
-2. A case-only update checks the connection to Apple's signing server before the transfer.
-   When LibrePods prompts you to close the lid, close it once and leave the powered case
-   near the phone. Leave the lid as it is during transfer or reconnection.
-3. After the case responds to the install request, leave it powered with both buds inside
-   and the lid closed. After about 15 minutes, reopen the lid, reconnect and choose
-   **Read installed versions**. The case is confirmed when it reports the target build.
-   If it still reports the earlier build, leave it charging and check again later.
+**Relative volume** uses your volume when you begin speaking. With it off,
+both levels are limits based on Android’s maximum volume. Zero means silence.
+If you adjust the volume yourself, LibrePods keeps your change.
 
-LibrePods downloads the stock package from Apple after you choose to install it, verifies
-the catalog checksum and serves the requested data from memory. If the case requests a
-personalized signing ticket, LibrePods sends its signing information to Apple. A transfer
-can continue when you leave the Firmware update screen or when the other bud becomes primary.
+### Temporary full charge
 
-In an Android test, both buds went from 8B34 to 9B47. A separate A3122 case-only run
-transferred the firmware in about 21 minutes. The case went from 8B41 to 9B47,
-which it reported on the first recheck about 11 minutes after accepting the install.
+On directly connected AirPods Pro 3 running 9B47 with Optimized Charge Limit
+enabled, choose **Battery Health → Charging settings → Charge to Full Now**.
+This [requests a four-hour exception](PROTOCOL.md#temporary-full-charge)
+and preserves the limit. The screen shows the requested expiry. Open the
+case near your phone for new battery readings. The case does not confirm
+whether it accepted the request.
 
-### Native AAC-ELD, Game Mode and spatial audio
+## Native AAC-ELD, Game Mode and spatial audio
 
-Native AAC-ELD/PCM32 and Game Mode are experimental on supported rooted Pixel
-Bluetooth builds. AAC-ELD requires the [Xposed hook and codec opt-in](AAC-ELD-XPOSED.md).
-To use Game Mode, connect the AirPods directly, start media playback, and open
-**AirPods settings → Audio → Game Mode**. The **Receiver target** is a buffer
-request. The supported range is 15–60 ms, with 60 ms as the default. The
-GitHub build uses the tested Game Mode settings on the supported Pixel 10
-Pro XL Bluetooth stack. AirPods Pro 3 running 9B47 can use short motion
-reports when head tracking is enabled. See [target validation and recovery](GAME-MODE.md).
+These experimental features require a supported rooted Pixel build.
+For direct Bluetooth playback, follow the [Xposed and AAC-ELD setup](AAC-ELD-XPOSED.md).
+After an update to the Bluetooth hook, restart Bluetooth and reconnect the
+AirPods. Changes to `system_server` hooks require a phone restart.
 
-After installing an APK that changes the native Bluetooth hook or its tuning,
-restart Bluetooth and reconnect the AirPods. Android can keep the earlier hook
-loaded across an app update, causing Game Mode to fail before the target
-request. Features hooked into `system_server` require a phone restart.
+1. With the microphone idle, start music through the directly paired AirPods.
+2. Open **AirPods settings → Audio → Game Mode**. Leave **Receiver target**
+   at the default **60 ms** for the first check. This sets the requested
+   receiver buffer. Total playback latency also includes the rest of the
+   audio path.
+3. Choose 15–60 ms for this pair. Lower settings can introduce glitches.
+   **Automatic buffer adjustment** treats your setting as a minimum and
+   can raise the request to 60 ms if the phone falls behind.
 
-On supported rooted Android 17 builds, AirPods Pro 3 can use native spatial
-audio and calibrated head tracking with compatible media. The APK contains the
-calibrated motion service and an ARM64 client for the
-[separate Pixel Dolby decoder](app/src/main/cpp/spatial/README.md). Install that
-decoder to use its route. A companion app signed with the same key can request
-calibrated motion while Spatial Audio and Head Tracking are enabled.
+**Waiting for audio timing** means LibrePods needs a fresh report from the
+current stream. If audio becomes distorted, turn Game Mode off to restore
+normal buffering. If distortion persists during active AAC-ELD playback,
+**Debug → Recover AAC-ELD audio** briefly restarts the stream. See
+[Game Mode timing and recovery](GAME-MODE.md).
 
-### Troubleshooting
+For spatial audio on supported Android 17 builds, enable **Spatial Audio**
+and **Head Tracking** with compatible media. On AirPods Pro 3 running 9B47,
+check **New timestamps** in the motion viewer to see how often the sensor
+time advances. Repeated reports can make the input rate look higher.
+The [Pixel Dolby decoder](app/src/main/cpp/spatial/README.md) is a separate
+installation for that route.
 
-- If direct rootless connection fails, check Android updates and the Shizuku
-  grant. Pair normally in Android Bluetooth settings if the pop-up is unavailable.
-- If an Xposed feature is missing, check LibrePods' scope in LSPosed or Vector
-  and confirm the Bluetooth hook has loaded. Restart Bluetooth after changing
-  the hook and restart the phone for changes to system-server hooks.
-- For Game Mode, start audio through the selected AirPods and end any active
-  microphone session. After an update, reload the hook as described above.
-  The **Waiting for audio timing** state means the app still needs an eligible
-  timing report. Lower targets can be less stable on the same connection.
+Calls use Android’s Bluetooth route by default. Some rooted Android 17
+builds also offer [High-Quality Calls](HQ-COMMUNICATION.md) under
+**Microphone Mode**.
+
+## AirPods firmware updates
+
+For directly paired AirPods Pro 3, open **AirPods settings → About → Firmware
+update → Check for firmware updates**. The updater uses the direct control
+connection and needs no additional root permission. Manage background
+alerts under **Settings → About → Firmware update notifications**.
+
+1. Pause playback, plug the case into power, put both buds inside and start
+   with the lid open. Keep the case near the phone.
+2. Choose **Install**. If only the case is behind, choose **Update charging
+   case only**. Case updates are experimental. Close the lid when prompted
+   and leave it closed during transfer and reconnection.
+3. After the case accepts the install request, leave it powered with both buds
+   inside for about 15 minutes. Open the lid, reconnect and tap **Read installed
+   versions**. Check each component against the target. If the case still
+   reports the old build, let it charge longer and check again before retrying.
+
+LibrePods checks Apple’s catalog for your model. Once you choose to install,
+it downloads the package from Apple and verifies its checksum and build.
+If the case requests a signing ticket, the app sends its signing identifiers
+and nonce to Apple.
+
+## Hearing settings
+
+Availability of Custom Transparency, Loud Sound Reduction, Hearing Aid,
+Media Assist and [Headphone Accommodations](PROTOCOL.md#headphone-accommodations)
+depends on the model and [Bluetooth access](PROTOCOL.md#android-att-access)
+for the current connection. Some settings may be read-only.
+
+### Back up hearing settings
+
+For AirPods Pro 3 running 9B47 with a saved fitting, connect directly to
+this phone. Pause playback, calls, microphone use, head tracking and heart rate.
+
+1. Choose **Hearing Aid → Back up hearing settings**. LibrePods saves the
+   original once in a plain binary file in app storage. **Clearing storage
+   or uninstalling LibrePods deletes it.**
+2. Reconnect and choose **Compare with AirPods** to read the current settings
+   without changing them.
+3. If you want to restore the saved settings, review the differences first.
+   Take both buds out of your ears and keep them connected outside the case.
+   Choose **Restore from backup**. Reconnect and compare again afterward,
+   especially if interrupted.
+
+The [backup](PROTOCOL.md#hearing-profile-backup) covers the fitting and
+adjustments, Custom Transparency, Hearing Aid, the shared assistance setting,
+call and media flags, and reported curves. Check the screen for stem gain
+availability. Enrollment and regional support are checks only. Hidden curves
+and Apple Health history are outside the backup.
+
+### Preview an audiogram
+
+Open **Hearing Aid → Import audiogram**. Choose a file, enter values manually
+or try the example. **Compare with AirPods** shows current values in parentheses
+when available. Closing the preview discards the draft without changing
+your AirPods.
+
+**Edit AirPods hearing thresholds** is a separate live editor. Tapping
+**Done** or leaving a changed field sends that edit to the buds. If a
+restore needs verification, reconnect and compare before editing.
+
+<details>
+<summary>Audiogram JSON format and example</summary>
+
+Use UTF-8 JSON up to 64 KiB. Each ear requires numeric thresholds from −10
+through 90 dB HL at 250, 500, 1000, 2000, 4000 and 8000 Hz. The preview
+estimates missing 3000 or 6000 Hz points by averaging the adjacent values
+in that ear and marks each estimate with an asterisk.
+
+```json
+{
+  "unit": "dB HL",
+  "left": {"250": -5, "500": 5, "1000": 10, "2000": 15, "4000": 30, "8000": 25},
+  "right": {"250": 10, "500": 15, "1000": 15, "2000": 20, "3000": 25, "4000": 35, "8000": 45}
+}
+```
+
+</details>
+
+### Monitor ambient noise
+
+On directly paired AirPods Pro 3 with firmware 9B47, **Debug → Live signals
+→ Noise** starts by listening for [ambient noise reports](PROTOCOL.md#spl0-ambient-noise).
+For the 20-second check, wear both buds and pause playback, calls, microphone
+use, head tracking and heart rate. It temporarily enters hearing-test mode,
+which may change how your surroundings sound. It plays no tones.
+
+Allow about five seconds for the first room estimate. Stay on the screen for
+the final mode and profile checks. The room estimate clears if readings stop.
 
 ## Development builds
 
-From `android/`, run:
+Use JDK 21 to launch Gradle. The checked-in daemon configuration selects
+JDK 25. Match [Android CI](../.github/workflows/ci-android.yml) with Android
+API 37, Build-Tools 36.0.0 and NDK 30.0.14904198. From the repository root,
+run the following commands. On Windows, use `gradlew.bat`.
 
 ```sh
+cd android
 ./gradlew :app:verifyPixel
+./gradlew :app:collectReleaseArtifacts
 ```
 
-Use JDK 21 to launch Gradle. The checked-in daemon configuration selects JDK
-25. Match the [Android CI toolchain](../.github/workflows/ci-android.yml), which
-installs Android API 37, Build-Tools 36.0.0 and NDK 30.0.14904198. On Windows,
-use `gradlew.bat`. The verification task runs app and core unit tests, Android
-lint, Detekt and both APK builds.
+`verifyPixel` runs app and core unit tests, Android lint, Detekt and both APK
+builds. `collectReleaseArtifacts` copies the APKs into `release/` at the
+repository root. [version.properties](version.properties) supplies the app
+version and version code. See [UI testing](UI-RENDERING.md) and the
+[protocol reference](PROTOCOL.md) for implementation details.
 
-`./gradlew :app:collectReleaseArtifacts` copies the APKs to `release/` at the
-repository root. The default preview name and Android version code are defined
-in [version.properties](version.properties), shared by Gradle and CI. The
-release task uses the fork key configured in untracked `android/local.properties`
-via `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and
-`RELEASE_KEY_PASSWORD`. A build without that configuration produces an unsigned
-release APK.
+### Signing and publishing
 
-The [Android workflow](https://github.com/Ripthulhu/librepods/actions/workflows/ci-android.yml)
-publishes `apk-debug` artifacts on successful builds. Trusted builds from the
-fork's `main` or release tags on `main` history use the established signing key.
-Pull requests and other untrusted refs use a development certificate. A manual
-signed build requires the current `main` commit.
+Local release APKs are unsigned unless you configure `RELEASE_STORE_FILE`,
+`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`
+in untracked `android/local.properties`. Keep your keystore and credentials
+out of version control.
 
-Successful pushes to `main` publish signed preview releases with unique
-`v<app-version>-<commit>` tags. For an explicit tag, dispatch the workflow on
-`main` with `publish_release` and `release_tag`, or push a `v*` or `pixel-*`
-tag from `main` history. Publishing requires matching
-`android/release-notes/<app-version>.md` and the existing GitHub signing
-secrets, including `RELEASE_KEYSTORE_FILE` for the base64-encoded keystore.
+The [Android workflow](../.github/workflows/ci-android.yml) publishes signed
+previews from `main` using version-specific notes in `android/release-notes/`.
+The signed APK comes with `SHA256SUMS`, `aac-eld-source.tar.gz` and
+`aac-eld-source.json`. Both build types compile the pinned encoder from
+source. See [encoder licensing and notices](tools/native-owned-fdk-tests/README.md#build-and-license-boundary).
 
-Debug and Release compile the optimized, pinned AAC-ELD/PCM32 encoder from
-source. CI verifies the packaged build contract and notices. Released APKs
-include the codec notices and are accompanied by `aac-eld-source.tar.gz`,
-`aac-eld-source.json` and `SHA256SUMS`. See the
-[encoder license boundary](tools/native-owned-fdk-tests/README.md#build-and-license-boundary).
-GitHub Releases is this fork's Android distribution channel.
+The public APK excludes the private hearing bench and the Acoustic Seal Test
+sound. The seal test appears only on Android 16 or later in builds supplied
+with the matching sound file.
 
-The [UI navigation and rendering notes](UI-RENDERING.md) describe page ownership,
-back handling, settings observers and the regression checks for blank transitions.
-Rendered test images verify content and appearance; they do not measure a phone's
-frame times.
+### Focused checks
 
-### Static analysis
+- `./gradlew :core:detektMain :app:detektMain` runs the production code checks
+  defined in `config/detekt/detekt.yml`. Reports go to each module’s
+  `build/reports/detekt/`.
+- `./gradlew :core:lintDebug :app:lintDebug` writes Android lint reports
+  to each module’s `build/reports/lint-results-debug.*`.
 
-- `./gradlew :core:detektMain :app:detektMain` runs Detekt on production code.
-  Rules are in `config/detekt/detekt.yml` and reports are under
-  `<module>/build/reports/detekt/`.
-- `./gradlew :core:lintDebug :app:lintDebug` runs Android lint. Reports are
-  written to `<module>/build/reports/lint-results-debug.*`.
-
-The existing baselines are `<module>/detekt-baseline-debug.xml` and
-`<module>/lint-baseline.xml`. Fix new findings. Regenerate the baselines after
-fixing an existing entry and verify that the fixed entry disappears. Record
-deliberate baseline changes for tool upgrades or imported code separately.
-
-```sh
-./gradlew :core:detektBaselineMain :app:detektBaselineMain
-./gradlew :core:updateLintBaseline :app:updateLintBaseline
-```
-
-Detailed packet, call and sensor logging is opt-in. A targeted debug build can
-enable the relevant tag with `adb shell setprop log.tag.LibrePodsCallAudio DEBUG`
-and restore it to `INFO` afterward. Native hook tracing requires an explicit
-CMake build with `-DLIBREPODS_NATIVE_TRACE=ON`.
-
-## Screenshots
-
-<details>
-<summary>Upstream screenshots and demo</summary>
-
-These screenshots show upstream builds. Use the setup and feature notes above
-for this fork's current availability.
-
-|                                                                                 |                                            |                                                                      |
-| ------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------- |
-| ![Settings 1](./imgs/settings-1.png)                                            | ![Settings 2](./imgs/settings-2.png)       | ![Head Tracking and Gestures](./imgs/head-tracking-and-gestures.png) |
-| ![Long Press Configuration](./imgs/long-press.png)                              | ![Customizations 1](./imgs/customizations-1.png)                                | ![accessibility](./imgs/accessibility.png) |
-| ![transparency](./imgs/transparency.png)                                        | ![hearing-aid](./imgs/hearing-aid.png)     | ![hearing-test](./imgs/hearing-test.png)   |
-| ![hearing-aid-adjustments](./imgs/hearing-aid-adjustments.png)                  | ![Battery Notification and QS Tile for NC Mode](./imgs/notification-and-qs.png) | ![Widget](./imgs/widget.png)               |
-
-[Upstream demo video](https://github.com/user-attachments/assets/43911243-0576-4093-8c55-89c1db5ea533)
-
-</details>
+Review changes to the Detekt and lint baselines separately from code fixes.
+Detailed packet, call and sensor logging is opt-in. Native hook tracing
+requires a CMake build with `-DLIBREPODS_NATIVE_TRACE=ON`.

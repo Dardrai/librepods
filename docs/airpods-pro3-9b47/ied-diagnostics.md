@@ -3,8 +3,9 @@
 This reference extends the [stem-input protocol](stem-input.md) with the supplied
 Pro 3 / 9B47 firmware and two Probe 0.1.8 captures. It establishes a live IED
 state stream, a current-state query, an optical/acceleration statistics report,
-and an internal processor-ring snapshot. These are research protocol results;
-they do not add these features to the LibrePods application.
+and an internal processor-ring snapshot. The Android preview exposes a
+read-only view of the current state and matching incoming state messages.
+Optical collection and processor snapshots remain research results.
 
 ## Evidence and provider binding
 
@@ -77,6 +78,61 @@ also establishes native SET `D9 state`. It applies a raw state's source rows
 without disabling normal classification or adding a persistent override. GET
 readback is not proof of sustained sensor activation, and this IED enum cannot
 be substituted for Neo's mapped state when restoring an off-ear experiment.
+
+### Reading the active provider in LibrePods
+
+Open **Live signals → Stem sensors → In-ear detection** on a direct
+Pro 3 / 9B47 connection with the expanded catalog. The viewer requires one
+matching IED descriptor at the verified driver and relay location. The ear
+label comes from the current primary role. A location number alone cannot
+identify left or right.
+
+With media, calls, microphone, motion and heart rate idle, tap **Read
+current state** for a single feature GET. Only a matching D9 reply within
+1.2 seconds can complete the pending request. A new provider or a change
+of primary retires the reading. The manual result shows its age and does
+not increase the input-report count. The viewer never sends a D9 setter,
+starts collection or turns on driver forwarding. The existing raw stem
+test is a separate action. These readings have no effect on automatic
+playback, audio routing or wear detection.
+
+On 13 December 2026 the signed Android preview read the active **right**
+AirPod as `IN_EAR` (1). After both buds were placed on the table, two
+separate reads of that same bud returned `IN_EAR_DETECT` (2) followed by
+`TABLETOP` (3). Wearing only the left bud switched the primary from right
+to left. LibrePods cleared the old result, retained 20 distinct services
+and a new read returned `IN_EAR` (1) for the left bud. These are app
+observations during a guided check, separate from the archived Probe runs.
+The catalog label changed from WX 1 to WX 3. It does not identify the
+message type of a particular feature reply.
+
+The app neither changed forwarding settings nor requested an IED
+collection. The raw stem counter stayed at zero. No spontaneous state
+changes were seen in the viewer. This confirms standalone reads on this
+pair. The test did not read back the firmware forwarding gate, time
+physical transitions, or obtain independent readings for both ears at
+the same time. A transient detecting state is insufficient to decide
+whether to pause playback.
+
+### Passive comparison with forwarding off
+
+On 13 December 2026 the In-ear tab checked the bound driver's feature
+82 with a GET. The driver returned 0 before removal and again on the
+20-service catalog while both buds rested on a table. During removal
+and reinsertion, the Pixel received 12 ordinary AACP 06 notifications,
+including eight repeats. No WX field 7 inputs reached the viewer and it
+sent zero D9 requests. This was a single pair and observation window.
+An invalidated binding or a gap during a primary switch is outside its
+coverage.
+
+In a separate comparison, **Follow wear events** used 06 notifications
+to trigger one read after a burst. Nine D9 requests received nine replies.
+The left primary returned `IN_EAR_DETECT` on the table and a later
+independent manual read confirmed that state. It then returned `IN_EAR`
+on insertion while the right remained out. No unrequested detailed
+report was observed. The ordinary pair statuses cover both buds, while
+the detailed read is only for the current primary. A quiet sensor can
+change between observations. Never infer the fine state from a repeat.
 
 ## Automatic IED state messages
 

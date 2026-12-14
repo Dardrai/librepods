@@ -11,9 +11,9 @@ The read-only inspector and v5 AAudio probe remain unchanged.
 PowerShell7, JDK, SDK37/build-tools36, installed NDK and WSLgcc; no downloads/APK/key.
 
 ```powershell
-./build.ps1 -AndroidSdk 'C:/Users/dylan/AppData/Local/Android/Sdk' `
-    -AndroidNdk 'C:/Users/dylan/AppData/Local/Android/Sdk/ndk/28.2.13676358' `
-    -JavaHome 'C:/Program Files/Android/Android Studio/jbr' `
+./build.ps1 -AndroidSdk $env:ANDROID_HOME `
+    -AndroidNdk $env:ANDROID_NDK_HOME `
+    -JavaHome $env:JAVA_HOME `
     -OutputDirectory '<new private output directory>'
 ```
 

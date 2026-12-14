@@ -1,63 +1,23 @@
 # AirPods Pro 3 / 9B47 protocol research
 
-This reference records the firmware and host analysis, standalone Android Probe
-experiments, and marked AirPods Pro 3 captures, with firmware corrections
-through **12 December 2026**. It describes the evidence needed to implement and investigate these
-protocols. Probe behavior is separate from LibrePods runtime support: adding this
-documentation does not add a raw-stem feature to the LibrePods application.
+This collection covers a specific firmware revision. It combines packet
+captures, host code, firmware analysis and offline replay. See
+[evidence levels](#evidence-levels) for the limits of each method.
+For current LibrePods behavior, start with the
+[Android protocol reference](../../android/PROTOCOL.md).
 
-Start with the [UTP carrier, local completion and graph-stage follow-up](audio-utp-carrier-and-completion.md)
-for the selected type4/service16 correction envelope, actual local capacity/error
-completion producers, and the committed `pwrd` graph stage. Its
-[10-fixture bundle](evidence/audio-utp-carrier-completion-20261212/README.md)
-reaches the lower L2CAP input and the next LRS configuration-removal boundary;
-peer identity, live delivery and complete LP closure remain unresolved.
-The preceding [correction channel, completion credit and PLL-disable follow-up](audio-channel-credit-and-pll-disable.md)
-for the installed channel6 transport queue, status-independent boolean credit
-rearm and the actual PLL behind `audp`. Its
-[10-fixture bundle](evidence/audio-channel-credit-disable-20261212/README.md)
-advances the graph to `pmgr` while keeping final wire delivery and complete
-resource shutdown unresolved. The preceding
-[LRS reset, PLL preparation and notification follow-up](audio-reset-pll-notifications.md)
-covers the completed LRS child reset, actual correction-pair encoding and the
-upper notification queue. Its
-[22-fixture bundle](evidence/audio-reset-pll-notifications-20261212/README.md)
-preserves the original boundaries advanced by the later pass.
-The preceding [LRS service and periodic-update follow-up](audio-service-and-periodic-update.md) is the baseline
-for the shared lower LRS object, actual service-disable effects, the complete
-ordinary PI dispatch, and current Android protocol-contract corrections. Its
-[evidence bundle](evidence/audio-service-periodic-20261212/README.md) contains
-15 firmware fixtures and a separate pinned source audit of logical closure,
-optional MTIC retention and the remaining histogram-provenance gap. The preceding
-[audio teardown and completion-ordering follow-up](audio-teardown-and-ordering.md)
-covers retained completion versus a newer local update, matched A2DP/HFP context
-retirement, and last-LP graph state and resource votes. Its
-[19-fixture evidence bundle](evidence/audio-teardown-ordering-20261212/README.md)
-separates the selected local ordering from production reachability, internal
-notifications from their undelivered consumers, and component idle from physical
-resource shutdown. The preceding
-[audio target and restart follow-up](audio-start-and-targets.md)
-covers ReceiveBuffer's active-target route and unequal range checks, installed
-START policy/grant paths, retained-event delivery after local restart, and
-additional last-client completion gates. The preceding
-[audio ingress and recovery follow-up](audio-ingress-and-recovery.md) covers
-actual AVDTP receive callbacks, workloop enable/pending semantics, selected
-completion subscribers and ReceiveBuffer's controller gap-monitor consumer.
-The preceding [audio recovery follow-up](audio-recovery.md) covers the installed
-diagnostic recorder, disable-completion propagation, delayed tracker events
-and selected internal target-update routing.
-The preceding [audio lifecycle follow-up](audio-lifecycle.md) covers installed
-stream callers, state-dependent tracker retention, cancellation/completion
-failure boundaries and DSP client-state aggregation. The preceding
-[clock and sensor follow-up](clock-and-sensor-followup.md) covers tracker limits,
-PLL arithmetic and encoding edge, ULLA receiver identities and SCM timestamp
-provenance. The earlier
-[11 December correction pass](protocol-corrections.md) covers the receiver
-target's width/range, mode-dependent audio telemetry, newly named Neo classifiers
-and the distinction between host control names and local setters.
-Earlier app audits remain tied to their stated commits; the current
-[Android protocol contract](../../android/PROTOCOL.md) records implemented
-camera actions, custom stem controls and charging behavior.
+| Question | Application behavior | Supporting research |
+| --- | --- | --- |
+| Why do only five sensor services appear? | [Service discovery](../protocol/sensors.md#discovery) | [Fast Connect and primary changes](capture-findings.md) |
+| What does a stem report mean? | [Inputs and gestures](../../android/PROTOCOL.md#stem-controls-without-media-playback) | [Raw and classified input](stem-input.md) |
+| How can I tell if a bud is in an ear? | [Sensor readings](../protocol/sensors.md) | [In-ear detection](ied-diagnostics.md) |
+| What happens after a pause or handoff? | [Game Mode recovery](../../android/GAME-MODE.md) | [Receiver lifecycle](audio-lifecycle.md) and [buffer targets](audio-start-and-targets.md) |
+| What can a playback report prove? | [Telemetry](../protocol/telemetry.md) | [Report transport](audio-transport.md) and [activation](audio-enablement.md) |
+| How does Charge to Full work? | [Case controls](../protocol/case.md) | [Charging override](charging-override.md) |
+
+The [implementation opportunities](implementation-opportunities.md) analysis
+compares an earlier Android revision. Use the linked application guides
+above to check what the current build implements.
 
 ## Reading guide
 

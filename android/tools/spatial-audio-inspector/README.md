@@ -11,8 +11,8 @@ The v5 native AAudio probe remains separate and unchanged.
 PowerShell7, an installed JDK and Android SDK; no downloads or signing keys.
 
 ```powershell
-./build.ps1 -AndroidSdk 'C:/Users/dylan/AppData/Local/Android/Sdk' `
-    -JavaHome 'C:/Program Files/Android/Android Studio/jbr' `
+./build.ps1 -AndroidSdk $env:ANDROID_HOME `
+    -JavaHome $env:JAVA_HOME `
     -OutputDirectory '<new private output directory>'
 ```
 

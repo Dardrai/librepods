@@ -1,57 +1,47 @@
-# LibrePods for Android
+# LibrePods
 
-AirPods controls with an Apple-style interface, an optional Material theme, and
-Pico dongle integration. This is the Android-focused
-[Ripthulhu fork](https://github.com/Ripthulhu/librepods) of
-[LibrePods](https://github.com/librepods-org/librepods).
+Control your AirPods from Android or Linux. See the charge of each bud and
+the case, switch listening modes, and choose what happens when you speak or
+take an AirPod out.
 
-## Download
+**[Download LibrePods.apk](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
+· [Release notes and checksums](https://github.com/Ripthulhu/librepods/releases/latest)
+· [Linux setup](linux/README.md)
 
-**[Download Android APK](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
+## Get connected
 
-[Current release: notes, checksums and encoder source](https://github.com/Ripthulhu/librepods/releases/latest)
-
-Requires Android 13 or later. Direct Bluetooth compatibility depends on the
-phone's Bluetooth stack. Install a newer build signed with the same fork
-certificate over your existing installation to keep its settings.
-
-[Installation and device compatibility](android/README.md#installation)
-
-## Connect your AirPods
-
-| Connection | Setup |
+| Setup | Where to start |
 | --- | --- |
-| Phone Bluetooth | Pair directly with Android. Root or Shizuku can help with pairing and reconnecting. Supported rooted Pixel builds can also use experimental native AAC-ELD and Game Mode. See [Bluetooth access](android/README.md#bluetooth-access-with-root-or-shizuku). |
-| Pico dongle | Use a compatible dongle for audio and manage its settings from LibrePods. Control access depends on the USB or Bluetooth connection and firmware. See the [dongle guide](android/DONGLE.md). |
+| Android 13 or later | [Install the APK](android/README.md#installation), allow Nearby devices and pair your AirPods in Bluetooth settings. [Check direct control support](android/README.md#direct-bluetooth-compatibility) for your phone. |
+| Android with a Pico dongle | Choose **Settings → Pico dongle** to [manage a compatible board](android/DONGLE.md) over USB or Bluetooth. Select audio output separately. |
+| Linux desktop | [Build the Qt app](linux/README.md) for tray controls and a command-line listening mode switch. |
 
-Listening modes, battery status, ear detection and supported AirPods settings
-share the same interface. Feature availability depends on the AirPods model,
-firmware and selected connection. Owners of directly paired AirPods Pro 3 can
-[check and install firmware updates](android/README.md#airpods-firmware-updates).
+## What you can do on Android
 
-For the inherited desktop app, see the [Linux guide](linux/README.md).
+- [Customize the Quick Settings tile and stem controls](android/README.md#airpods-controls).
+  Choose whether Conversation Awareness pauses music or lowers its volume.
+- On AirPods Pro 3, [update the earbuds and charging case](android/README.md#airpods-firmware-updates),
+  request a full charge or [back up hearing settings](android/README.md#back-up-hearing-settings).
+- On supported rooted Pixels, [try Game Mode and head tracking](android/README.md#native-aac-eld-game-mode-and-spatial-audio)
+  with the experimental AAC-ELD encoder.
+
+Available controls depend on the AirPods model, firmware and connection.
+Recent testing focused on AirPods Pro 3 and the Pixel 10 Pro XL.
 
 ## Development
 
-- [Build, signing and CI instructions](android/README.md#development-builds)
-- [GitHub Actions and check reports](https://github.com/Ripthulhu/librepods/actions/workflows/ci-android.yml)
-- [Fork history and known limitations](android/PIXEL-REWRITE.md)
-- [Android protocol contracts](android/PROTOCOL.md) and [AACP opcode index](docs/opcodes.md)
-- [AirPods Pro 3 / 9B47 protocol research](docs/airpods-pro3-9b47/README.md):
-  raw stem negotiation, touch/force/swipe layouts, capture evidence and host-feature findings
-
-Normal Android builds compile the AAC-ELD/PCM32 encoder from pinned source.
-Trusted GitHub builds use the established fork signing key. Releases include
-the APK, encoder source and checksums.
+[Build the Android app](android/README.md#development-builds) ·
+[Protocol reference](android/PROTOCOL.md) ·
+[AACP opcode index](docs/opcodes.md) ·
+[AirPods Pro 3 research](docs/airpods-pro3-9b47/README.md)
 
 ## Credits and licenses
 
+This is Ripthulhu’s independent fork of [LibrePods](https://github.com/librepods-org/librepods).
 Copyright (C) 2025 LibrePods contributors. LibrePods is licensed under
-[GPL-3.0-or-later](LICENSE); existing third-party licenses also apply. See the
-[encoder license boundary](android/tools/native-owned-fdk-tests/README.md#build-and-license-boundary).
+[GPL-3.0-or-later](LICENSE). Third-party licenses also apply. Review the
+[encoder licensing notes](android/tools/native-owned-fdk-tests/README.md#build-and-license-boundary)
+before distributing a build.
 
-The [earlier README and upstream background](docs/UPSTREAM.md) preserve the
-original project information, supporter and contributor acknowledgments, Linux
-information, license text and trademark notices. This fork is independent of
-the upstream maintainers. AirPods and Apple trademarks belong to Apple Inc.;
-the project is not affiliated with or endorsed by Apple.
+Apple and AirPods are trademarks of Apple Inc. This project is independent
+of Apple and has no Apple endorsement.

@@ -59,7 +59,7 @@ PowerShell 7 on Windows, an installed Android NDK, and local WSL `g++` are requi
 No dependency downloads. Use a new output directory outside this source folder.
 
 ```powershell
-./build.ps1 -AndroidNdk 'C:/Users/dylan/AppData/Local/Android/Sdk/ndk/28.2.13676358' `
+./build.ps1 -AndroidNdk $env:ANDROID_NDK_HOME `
     -OutputDirectory '<new private output directory>'
 ```
 

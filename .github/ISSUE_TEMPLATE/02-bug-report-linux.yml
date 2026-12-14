@@ -10,17 +10,8 @@ body:
   - type: input
     id: app-version
     attributes:
-      label: App version
-      placeholder: "linux-v0.1.0, or linux-rust commit abc1234"
-    validations:
-      required: true
-  - type: dropdown
-    id: variant
-    attributes:
-      label: Variant
-      options:
-        - Rust rewrite (`linux-rust` branch)
-        - QT version (NOT MAINTAINED! issues will be closed)
+      label: Qt app revision
+      description: Give the commit from `git rev-parse --short HEAD` or the GitHub Actions run link.
     validations:
       required: true
   - type: input
@@ -40,11 +31,10 @@ body:
   - type: dropdown
     id: install-method
     attributes:
-      label: Install method (only official sources)
+      label: Install method
       options:
-        - Built from source (`nix` or otherwise)
-        - Pre-built binary
-        - AppImage
+        - Built from source
+        - GitHub Actions artifact
         - Other
     validations:
       required: true
@@ -76,7 +66,7 @@ body:
     id: logs
     attributes:
       label: Logs and stderr
-      description: Run the app from a terminal with `--debug` and paste the output.
+      description: Include relevant terminal output only. Remove device identifiers and personal data before posting.
   - type: textarea
     id: extra
     attributes:

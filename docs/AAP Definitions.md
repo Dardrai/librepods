@@ -1,410 +1,132 @@
-# AACP captures from AirPods Pro 2 (USB-C), firmware 7A305
+# AirPods Pro 2 packet examples
 
-AACP runs over Classic Bluetooth L2CAP PSM `0x1001` (4097). These captures
-describe the recorded model and firmware. See the [AACP opcode index](opcodes.md)
-and [Android protocol contracts](../android/PROTOCOL.md) for current handling.
+These are captures from AirPods Pro 2 (USB-C) on firmware 7A305. The setup
+messages were observed with PacketLogger on an Intel Mac running macOS
+Sequoia 15.0.1. All packet bytes below are hexadecimal.
 
-# Handshake
-This packet is necessary to establish a connection with the AirPods. Or else, the AirPods will not respond to any packets.
+For implementation, use the [Android protocol reference](../android/PROTOCOL.md),
+[opcode index](opcodes.md) and [control identifiers](control_commands.md).
+The examples show a single host and firmware combination. Discover the
+available controls and sensor services on each connection.
 
-```plaintext
+## Handshake
+
+The host opens Classic Bluetooth L2CAP PSM `0x1001` (4097) and requests service 4.
+
+```text
 00 00 04 00 01 00 02 00 00 00 00 00 00 00 00 00
 ```
 
-# Setting specific features for AirPods Pro 2
+After acceptance, this Mac announced its capabilities with opcode `0x004D`.
+The captured mask is specific to this setup.
 
-> *may work for airpods 4 anc also, not tested*
-
-Since apple likes to wall off some features behind specific OS versions, and apple silicon devices, some packets are necessary to enable these features.
-
-I captured the following packet only accidentally, because Apple being Apple decided to hide *this* and *the handshake* from packetlogger, but sometimes it shows up.
-
-*Captured using PacketLogger on an Intel Mac running macOS Sequoia 15.0.1*
-```plaintext
-04 00 04 00 4d 00 ff 00 00 00 00 00 00 00
+```text
+04 00 04 00 4D 00 FF 00 00 00 00 00 00 00
 ```
 
-This packet enables conversational awareness when playing audio. (CA works without this packet only when no audio is playing)
+## Requesting notifications
 
-It also enables the Adaptive Transparency feature. (We can set Adaptive Transparency, but it doesn't respond with the same packet See [Noise Cancellation](#changing-noise-control))
+The first subscription came from the Mac. The second mask also elicited
+reports on this pair. Neither mask identifies which controls a model implements.
 
-# Requesting notifications
-
-This packet is necessary to receive notifications from the AirPods like ear detection, noise control mode, conversational awareness, battery status, etc.
-
-*Captured using PacketLogger on an Intel Mac running macOS Sequoia 15.0.1*
-```plaintext
+```text
 04 00 04 00 0F 00 FF FF FE FF
-```
-
-This packet also works.
-
-```plaintext
 04 00 04 00 0F 00 FF FF FF FF
 ```
 
-# Notifications
-
 ## Battery
 
-AirPods occasionally send battery status packets. The packet format is as follows:
+Opcode `0x0004` carries a count followed by that many five-byte records.
+Validate the length before decoding. In this example, the count is three.
 
-```plaintext
-04 00 04 00 04 00 [battery count] ([component] 01 [level] [status] 01) times the battery count
+```text
+04 00 04 00 04 00 03
+02 01 64 02 01
+04 01 63 01 01
+08 01 11 02 01
 ```
 
-| Components | Byte value |
-|------------|------------|
-| Case       | 08         |
-| Left       | 04         |
-| Right      | 02         |
+| Component | Level | Status |
+| --- | --- | --- |
+| `02` right | `64` = 100% | `02` discharging or idle |
+| `04` left | `63` = 99% | `01` charging |
+| `08` case | `11` = 17% | `02` discharging or idle |
 
-| Status       | Byte value |
-|------------- |------------|
-| Unknown      | 00         |
-| Charging     | 01         |
-| Not charging | 02         |
-| Disconnected | 04         |
-| Optimized charging | 05   |
+Both the second and fifth bytes of each record are `01` here. Keep unknown
+status values distinct from a zero charge. For newer charging behavior, see
+[case and charging](protocol/case.md).
 
+## Ear detection
 
-Example packet from AirPods Pro 2
-
-```plaintext
-04 00 04 00 04 00 03 02 01 64 02 01 04 01 63 01 01 08 01 11 02 01
+```text
+04 00 04 00 06 00 [primary] [secondary]
 ```
 
-| Byte      | Interpretation                     |
-|-----------|------------------------------------|
-| 7th byte  | Battery Count - 3                  |
-| 8th byte  | Battery type - Right               |
-| 9th byte  | Spacer, value = 0x01               |
-| 10th byte | Battery level 100%                 |
-| 11th byte | Battery status - Not charging      |
-| 12th byte | Battery component end value = 0x01 |
-| 13th byte | Battery type - Left                |
-| 14th byte | Spacer, value = 0x01               |
-| 15th byte | Battery level 99%                  |
-| 16th byte | Battery status - Charging          |
-| 17th byte | Battery component end value = 0x01 |
-| 18th byte | Battery type - Case                |
-| 19th byte | Spacer, value = 0x01               |
-| 20th byte | Battery level 17%                  |
-| 21st byte | Battery status - Not charging      |
-| 22nd byte | Battery component end value = 0x01 |
+Each slot reports `00` in ear, `01` out of ear or `02` in case.
+A primary change can reverse the slot order. Use the current
+[role report](../android/PROTOCOL.md#primary-bud-and-coordinated-handover)
+before labeling either slot left or right.
 
-## Noise Control
+## Controls
 
-The AirPods Pro 2 send noise control packets when the noise control mode is changed (either by a stem long press or by the connected device, see [Changing noise control](#changing-noise-control)). The packet format is as follows:
+These examples share the same envelope. Read the control identifier
+after opcode `0x0009` before interpreting the value.
 
-```plaintext
-04 00 04 00 09 00 0D [mode] 00 00 00
+```text
+04 00 04 00 09 00 [control] [value] 00 00 00
 ```
 
-| Noise Control Mode    | Byte value |
-|-----------------------|------------|
-| Off                   | 01         |
-| Noise Cancellation    | 02         |
-| Transparency          | 03         |
-| Adaptive Transparency | 04         |
+| Control | Value on this pair |
+| --- | --- |
+| `0D` current listening mode | `01` Off, `02` ANC, `03` Transparency, `04` Adaptive |
+| `1A` modes in the press-and-hold cycle | Combine bits `01` Off, `02` ANC, `04` Transparency, `08` Adaptive |
+| `28` Conversation Awareness preference | `01` enabled, `02` disabled |
+| `2E` Adaptive Audio strength | 0–100 decimal |
 
-## Ear Detection
+For example, `1A 06` puts ANC and Transparency in the rotation.
+`0D 03` switches directly to Transparency. See [press and hold](../android/PROTOCOL.md#press-and-hold)
+for the current validation rules.
 
-AirPods send ear detection packets when the ear detection status changes. The packet format is as follows:
-```plaintext
-04 00 04 00 06 00 [primary pod] [secondary pod]
+## Conversation Awareness
+
+```text
+04 00 04 00 4B 00 02 00 01 [stage]
 ```
 
-If primary is removed, mic will be changed and the secondary will be the new primary, so the primary will be the one in the ear, and the packet will be sent again.
+The activity stage changes during speech. It does not report whether the
+feature is enabled. See [stage handling](../android/PROTOCOL.md#conversation-awareness)
+for how Android decides when to pause, lower volume and restore it.
 
-| Pod Status | Byte value |
-|------------|------------|
-| In Ear     | 00         |
-| Out of Ear | 01         |
-| In Case    | 02         |
+## Device information and rename
 
-## Conversational Awareness
+The [information report](device-info.md) contains serial numbers. Remove
+those before sharing a capture. A rename message carries a little-endian
+16-bit length in UTF-8 bytes.
 
-AirPods send conversational awareness packets when the person wearing them starts speaking. The packet format is as follows:
-
-```plaintext
-04 00 04 00 4B 00 02 00 01 [level]
-```
-
-| Level Byte Value    | Meaning                                                 |
-|---------------------|---------------------------------------------------------|
-| 01/02               | Person Started Speaking; greatly reduce volume          |
-| 03                  | Person Stopped Speaking; increase volume back to normal |
-| Intermediate values | Intermediate volume levels                              |
-| 08/09               | Normal Volume                                           |
-### Reading Conversational Awareness State
-
-After requesting notifications, the AirPods send a packet indicating the current state of Conversational Awareness (CA). This packet is only sent once after notifications are requested, not when the CA state is changed.
-
-The packet format is:
-
-```plaintext
-04 00 04 00 09 00 28 [status] 00 00 00
-```
-
-- `[status]` is a single byte at offset 7 (zero-based), immediately after the header.
-    - `0x01` — Conversational Awareness is **enabled**
-    - `0x02` — Conversational Awareness is **disabled**
-    - Any other value — Unknown/undetermined state
-
-**Example:**
-```plaintext
-04 00 04 00 09 00 28 01 00 00 00
-```
-Here, `01` at the 8th byte (offset 7) means CA is enabled.
-
-## Metadata
-
-This packet contains device information like name, model number, etc. The packet format is:
-
-```plaintext
-04 00 04 00 1d [strings...]
-```
-
-The strings are null-terminated UTF-8 strings in the following order:
-
-1. Bluetooth advertising name (varies in length)
-2. Model number 
-3. Manufacturer
-4. Serial number
-5. Firmware version
-6. Firmware version 2 (the exact same as before??)
-7. Software version   (1.0.0 why would we need it?)
-8. App identifier     (com.apple.accessory.updater.app.71 what?)
-9. Serial number 1
-10. Serial number 2
-11. Unknown numeric value
-12. Encrypted data
-13. Additional encrypted data
-
-Example packet:
-```plaintext
-040004001d0002d5000400416972506f64732050726f004133303438004170706c6520496e632e0051584e524848595850360036312e313836383034303030323030303030302e323731330036312e313836383034303030323030303030302e3237313300312e302e3000636f6d2e6170706c652e6163636573736f72792e757064617465722e6170702e3731004859394c5432454632364a59004833504c5748444a32364b3000363335373533360089312a6567a5400f84a3ca234947efd40b90d78436ae5946748d70273e66066a2589300035333935303630363400```
-
-The packet contains device identification and version information followed by some encrypted data whose format is not known.
-```
-
-# Writing to the AirPods
-
-## Changing Noise Control
-
-We can send a packet to change the noise control mode. The packet format is as follows:
-
-```plaintext
-04 00 04 00 09 00 0D [mode] 00 00 00
-```
-
-| Noise Control Mode    | Byte value |
-|-----------------------|------------|
-| Off                   | 01         |
-| Noise Cancellation    | 02         |
-| Transparency          | 03         |
-| Adaptive Transparency | 04         |
-
-The airpods will respond with the same packet after the mode has been changed.
-
-> But if your airpods support Adaptive Transparency, and you haven't sent that [special packet](#setting-specific-features-for-airpods-pro-2) to enable it, the airpods will respond with the same packet but with a different mode (like 0x02).
-
-## Renaming AirPods
-
-The name length counts UTF-8 bytes and is encoded as a little-endian 16-bit
-integer. See [Device name](../android/PROTOCOL.md#device-name) for the current
-validation and confirmation flow.
-
-```plaintext
+```text
 04 00 04 00 1A 00 01 [length lo] [length hi] [UTF-8 name]
 ```
 
-## Toggle case charging sounds
+Confirm the name with a new report as described under
+[device name](../android/PROTOCOL.md#device-name).
 
-> *This feature is only for cases with a speaker, i.e. the AirPods Pro 2 and the new AirPods 4. Tested only on AirPods Pro 2*
+## Other channels
 
-We can send a packet to toggle if sounds should be played when the case is connected to a charger. The packet format is as follows:
+A case-sound write in this capture began with `12 3A 00 01 00 08` followed
+by `00` for On or `01` for Off. The first three bytes belong to ATT and include
+a connection-specific handle. [Discover the handle](../android/PROTOCOL.md#android-att-access)
+before use. The [hearing records](protocol/hearing.md) guide covers the
+separate accommodations and transparency formats.
 
-```plaintext
-12 3A 00 01 00 08 [setting]
-```
+## Head tracking
 
-| Byte Value | Sound |
-|------------|-------|
-| 00         | On    |
-| 01         | Off   |
+The captured start and stop messages used opcode `0x0017`.
 
-## Toggle Conversational Awareness
-
-> *This feature is only for AirPods Pro 2 and the new AirPods 4 with ANC. Tested only on AirPods Pro 2*
-
-We can send a packet to toggle Conversational Awareness. If enabled, the AirPods will switch to Transparency mode when the person wearing them starts speaking (and sends packet for notifying the device to reduce volume). The packet format is as follows:
-
-```plaintext
-04 00 04 00 09 00 28 [setting] 00 00 00
-```
-
-| Byte Value | C.A. |
-|------------|------|
-| 01         | On   |
-| 02         | Off  |
-
-## Adaptive Audio Noise
-
-> *This feature is only for AirPods Pro 2 and the new AirPods 4 with ANC. Tested only on AirPods Pro 2*
-
-The new firmware `7A305` for app2 has a new feature called Adaptive Audio Noise. This allows us to control how much noise is passed through the AirPods when the noise control mode is set to Adaptive. The packet format is as follows:
-
-```plaintext
-04 00 04 00 09 00 2E [level] 00 00 00
-```
-
-The level can be any value between 0 and 100, 0 to allow maximum noise (i.e. minimum noise filtering), and 100 to filter out more noise.
-
-> This feature is only effective when the noise control mode is set to Adaptive.
-
-*I find it quite funny how I have greater control over the noise control on the AirPods on non-Apple devices than on Apple devices, becuase on Apple Devices, there are just 3 options More Noise (0), Midway through (50), and Less Noise (100), but here I can set any value between 0 and 100.*
-
-## Accessiblity Settings
-
-## Headphone Accomodation
-```
-04 00 04 00 53 00 84 00 02 02 [Phone] [Media]
-[EQ1][EQ2][EQ3][EQ4][EQ5][EQ6][EQ7][EQ8]
-duplicated thrice for some reason
-```
-
-| Data                | Type          | Value range                 |
-|---------------------|---------------|-----------------------------|
-| Phone               | Decimal       | 1 (Enabled) or 2 (Disabled) |
-| Media               | Decimal       | 1 (Enabled) or 2 (Disabled) |
-| EQ                  | Little Endian | 0 to 100                    |
-
-## Customize Transparency mode
-
-```
-12 18 00 [enabled]
-<left bud>
-[EQ1][EQ2][EQ3][EQ4][EQ5][EQ6][EQ7][EQ8]
-[Amplification]
-[Tone]
-[Conversation Boost]
-[Ambient Noise Reduction]
-<repeat for right bud>
-```
-
-
-All values are formatted as IEEE 754 floats in little endian order.
-| Data                    | Type          | Range |
-|-------------------------|---------------|-------|
-| Enabled                 | IEEE754 Float | 0/1   |
-| EQ                      | IEEE754 Float | 0-100 |
-| Amplification           | IEEE754 Float | 0-2   |
-| Tone                    | IEEE754 Float | 0-2   |
-| Conversation Boost      | IEEE754 Float | 0/1   |
-| Ambient Noise Reduction | IEEE754 Float | 0-1   |
-| Ambient Noise Reduction | IEEE754 Float | 0-1   |
-
-> [!IMPORTANT]
-> Also send the [Headphone Accomodation](#headphone-accomodation) after this.
-
-
-## Configure Stem Long Press
-
-I have noted all the packets sent to configure what the press and hold of the steam should do. The packets sent are specific to the current state. And are probably overwritten everytime the AirPods are connected to a new (apple) device that is not synced with icloud (i think)... So, for non-Apple devices too, the configuration needs to be stored and overwritten everytime the AirPods are connected to the device. That is the only way to keep the configuration.
-
-This is also the only way to control the configuration as the previous state needs to be known, and then the new state can be set. 
-
-The packets sent (based on the previous states) are as follows:
-
-<details>
-<summary>Toggling Adaptive</summary>
-
-<code>04 00 04 00 09 00 1A 0B 00 00 00</code> - Turns on Adaptive from O and ANC  
-<code>04 00 04 00 09 00 1A 0D 00 00 00</code> - Turns on Adaptive from O and T  
-<code>04 00 04 00 09 00 1A 0E 00 00 00</code> - Turns on Adaptive from T and ANC  
-<code>04 00 04 00 09 00 1A 0F 00 00 00</code> - Turns on Adaptive from O, T, ANC  
-
-<code>04 00 04 00 09 00 1A 03 00 00 00</code> - Turns off Adaptive from O and ANC (and Adaptive)  
-<code>04 00 04 00 09 00 1A 05 00 00 00</code> - Turns off Adaptive from O and T (and Adaptive)  
-<code>04 00 04 00 09 00 1A 06 00 00 00</code> - Turns off Adaptive from T and ANC (and Adaptive)  
-<code>04 00 04 00 09 00 1A 07 00 00 00</code> - Turns off Adaptive from O, T, ANC (and Adaptive)  
-
-</details>
-
-<details>
-<summary>Toggling Transparency</summary>
-
-<code>04 00 04 00 09 00 1A 07 00 00 00</code> - Turns on Transparency from O and ANC  
-<code>04 00 04 00 09 00 1A 0D 00 00 00</code> - Turns on Transparency from O and Adaptive  
-<code>04 00 04 00 09 00 1A 0E 00 00 00</code> - Turns on Transparency from Adaptive, and ANC  
-<code>04 00 04 00 09 00 1A 0F 00 00 00</code> - Turns on Transparency from O and Adaptive and ANC  
-
-<code>04 00 04 00 09 00 1A 03 00 00 00</code> - Turns off Transparency from O and ANC (and Transparency)  
-<code>04 00 04 00 09 00 1A 09 00 00 00</code> - Turns off Transparency from O and Adaptive (and Transparency)  
-<code>04 00 04 00 09 00 1A 0A 00 00 00</code> - Turns off Transparency from Adaptive, and ANC (and Transparency)  
-<code>04 00 04 00 09 00 1A 0B 00 00 00</code> - Turns off Transparency from O and Adaptive and ANC (and Transparency)  
-
-</details>
-
-<details>
-<summary>Toggling ANC</summary>
-
-<code>04 00 04 00 09 00 1A 07 00 00 00</code> - Turns on ANC from O, and Transparency  
-<code>04 00 04 00 09 00 1A 0B 00 00 00</code> - Turns on ANC from O, and Adaptive  
-<code>04 00 04 00 09 00 1A 0E 00 00 00</code> - Turns on ANC from Adaptive, and Transparency  
-<code>04 00 04 00 09 00 1A 0F 00 00 00</code> - Turns on ANC from O and Adaptive and Transparency  
-
-<code>04 00 04 00 09 00 1A 05 00 00 00</code> - Turns off ANC from O and Transparency (and ANC)  
-<code>04 00 04 00 09 00 1A 09 00 00 00</code> - Turns off ANC from O and Adaptive (and ANC)  
-<code>04 00 04 00 09 00 1A 0C 00 00 00</code> - Turns off ANC from Adaptive, and Transparency (and ANC)  
-<code>04 00 04 00 09 00 1A 0D 00 00 00</code> - Turns off ANC from O and Adaptive and Transparency (and ANC)  
-
-</details>
-
-<details>
-<summary>Toggling O</summary>
-
-<code>04 00 04 00 09 00 1A 07 00 00 00</code> - Turns on O from Transparency, and ANC  
-<code>04 00 04 00 09 00 1A 0B 00 00 00</code> - Turns on O from Adaptive, and ANC  
-<code>04 00 04 00 09 00 1A 0D 00 00 00</code> - Turns on O from Transparency, and Adaptive  
-<code>04 00 04 00 09 00 1A 0F 00 00 00</code> - Turns on O from Transparency, and Adaptive, and ANC  
-
-<code>04 00 04 00 09 00 1A 06 00 00 00</code> - Turns off O from Transparency, and ANC (and O)  
-<code>04 00 04 00 09 00 1A 0A 00 00 00</code> - Turns off O from Adaptive, and ANC (and O)  
-<code>04 00 04 00 09 00 1A 0C 00 00 00</code> - Turns off O from Transparency, and Adaptive (and O)  
-<code>04 00 04 00 09 00 1A 0E 00 00 00</code> - Turns off O from Transparency, and Adaptive, and ANC (and O)  
-
-</details>
-
-> *i do hate apple for not hardcoding these, like there are literally only 4^2 - ${\binom{4}{1}}$ - $\binom{4}{2}$*
-
-# Head Tracking
-
-## Start Tracking
-
-This packet initiates head tracking. When sent, the AirPods begin streaming head tracking data (e.g. orientation and acceleration) for live plotting and analysis.
-
-```plaintext
+```text
 04 00 04 00 17 00 00 00 10 00 10 00 08 A1 02 42 0B 08 0E 10 02 1A 05 01 40 9C 00 00
-```
-
-## Stop Tracking
-
-This packet stops the head tracking data stream.
-
-```plaintext
 04 00 04 00 17 00 00 00 10 00 11 00 08 7E 10 02 42 0B 08 4E 10 02 1A 05 01 00 00 00 00
 ```
-## Received Head Tracking Sensor Data
 
-Once tracking is active, the AirPods stream sensor packets with the following common structure:
-  
-| Field                    | Offset | Length (bytes) |
-|--------------------------|--------|----------------|
-| orientation 1            | 43     | 2              |
-| orientation 2            | 45     | 2              |
-| orientation 3            | 47     | 2              |
-| Horizontal Acceleration  | 51     | 2              |
-| Vertical Acceleration    | 53     | 2              |
+Identify the motion report variant before reading offsets. See the
+[sensor protocol](../android/SENSOR-PROTOCOL.md) for framing, signed
+quaternion components and session lifetime.

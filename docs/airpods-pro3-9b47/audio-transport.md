@@ -1,5 +1,10 @@
 # Audio telemetry: the 9B47 MTIC route to the host
 
+**12 December follow-up.** A wider survey located four complete 9B47 audio
+reports. [Receiver timing replay](#receiver-timing-replay) compares these
+reports with the packet numbers. The original single capture below remains
+a negative control.
+
 The installed AirPods Pro 3 / **9B47** audio-quality exporter packages a shared
 quality snapshot as a **MTIC telemetry asset over UARP**. Its `dwn0` collection
 branch supplies decoder histograms; modes `4` and `5` use alternate fields in
@@ -365,16 +370,37 @@ record the limits, omission markers and capture-token/socket/session guards.
 Export completion means local validation, and timestamps are host wall-clock
 observations. The source does not establish receipt of the target audio row.
 
-A separate interpretation correction remains. The current
-[`MticAudioQualityParser`](../../android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/MticDiagnostics.kt)
-checks the reviewed model/event/firmware/451-byte family, then labels the selected
-words as PLC/GAP without checking `dwn0` provenance. Its UI and export labels
-therefore exceed the producer-dependent interpretation established above. Keep
-raw bytes and family recognition available; histogram meanings require a
-trustworthy collection discriminator or independent record-specific provenance.
-This documentation records that gap without changing runtime behavior.
+### Receiver timing replay
 
-The first device experiment should establish **whether the audio row appears
+The expanded offline survey reconstructed 556 complete MTIC transfers
+from 582 offers across 57 Tahoe captures. Four A3064 records matched
+9.1.47.0, native event `0x00110001` and the 451-byte layout. One preceded the
+first observed accepted Start. The others arrived 201–259 ms after an
+accepted Suspend. A report can describe earlier activity.
+
+For stream 2 and codec 3 at 48 kHz with 480-sample AAC units, the five
+little-endian uint16 words at payload offset `0x73` count residual timing
+corrections. In the exercised forward path the receiver multiplies the
+outer RTP step by the preceding packet's unit count, subtracts the inner
+AAC sequence step and allows four additional units. A positive remainder
+contributes one event at 10 ms per excess unit. The ranges in those steps
+are 10–100, 110–200, 210–400, 410–800 and 810+ ms. Increments wrap at 65536.
+
+The replay exercised 3,682 adjacent packet pairs with synthetic compact
+frames, controlled clock and auxiliary calls, and no live DSP. In the one
+nonzero interval, 48 skipped outer numbers with continuous inner numbering
+and three units per packet produced `4 4 1 0 0`, matching the report.
+The control with consecutive outer numbers produced all zeros. The two
+other complete intervals had all-zero timing words. Equal advances in both
+counters can hide lost media, and a late submission can leave both counters
+continuous. Neither these counts nor the duration word measure acoustic
+latency. Keep the stream and codec qualification attached to this result.
+
+[LibrePods](../../android/PROTOCOL.md#receiver-reports-on-airpods-pro-3)
+retains the other arrays as raw words because alternate collection modes
+reuse those positions. No recovery action is triggered by these reports.
+
+The first Pixel and Pico experiment should establish **whether the audio row appears
 and under what connection/stream conditions**. Correlate any received row with
 stream transitions and the decoder's reset semantics before treating multiple
 reports as deltas. A missing row does not imply zero PLC or zero gaps. The

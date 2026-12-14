@@ -10,8 +10,8 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: "Find this in `Settings → About → Version` in the app, or in your phone's app info."
-      placeholder: "v0.2.5 (build 46)"
+      description: Copy the full version from Android’s app info page for LibrePods.
+      placeholder: "2.0.0-alpha.1-pixel229"
     validations:
       required: true
   - type: dropdown
@@ -72,7 +72,7 @@ body:
     attributes:
       label: AirPods firmware
       description: Find this under `About` in the app once connected.
-      placeholder: "8454768"
+      placeholder: "9B47"
   - type: textarea
     id: description
     attributes:
@@ -83,25 +83,11 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs
+      label: Relevant logs (optional)
       description: |
-        If you are rooted, give the app root access, open the app, go to `Settings → Troubleshooting → Collect Logs`, and attach the resulting file here.
-
-        Without logs most bugs are very hard to diagnose. If you are not, follow these instructions:
-        (Needs access to a computer, and USB/Wireless Debugging under developer options enabled)
-
-        Commands:
-        - Get the uid: Linux/Mac: `adb shell dumpsys package me.kavishdevar.librepods | grep uid`
-        - Start logs: `adb logcat --uid=<uid>,1002 >> librepods-logs.txt` (1002 is for bluetooth)
-        
-        Steps for proper logs
-        - force close the app
-        - turn off bluetooth
-        - start logs
-        - open the app
-        - turn on bluetooth and connect
-
-      placeholder: Paste log content or attach the file
+        Include only the few lines around the problem. Remove Bluetooth addresses, serial numbers, pairing keys and personal information.
+        For playback issues, give the player, codec, Game Mode setting and whether a pause or handoff was involved.
+      placeholder: Paste a short redacted excerpt here
   - type: textarea
     id: extra
     attributes:
