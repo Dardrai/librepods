@@ -28,8 +28,7 @@ Pcm pcm_at(unsigned index) {
 struct Owner {
     EldFdkEncoder* encoder = nullptr;
     EldFdkConfig config{};
-    explicit Owner(uint32_t bitrate) {
-        const auto api = eld_owned_fdk_api();
+    explicit Owner(uint32_t bitrate, EldFdkApi api = eld_owned_fdk_api()) {
         CHECK(eld_fdk_open(&api, bitrate, &encoder, &config) == ELD_FDK_OK);
         CHECK(encoder);
         CHECK(config.sample_rate == 48000 && config.channels == 2);
@@ -126,14 +125,16 @@ void update_and_independent_owners() {
     CHECK(unchanged.stream(16, 8) == reference.stream(16, 8));
 }
 
-void concurrent_owners() {
-    Owner first(128000), second(256000), first_reference(128000), second_reference(256000);
+void concurrent_owners(EldFdkApi second_api = eld_owned_fdk_api()) {
+    Owner first(128000), first_reference(128000);
+    const auto ordinary = first_reference.stream(0, 64);
+    Owner second(256000, second_api), second_reference(256000, second_api);
     Packets first_packets, second_packets;
     std::thread a([&] { first_packets = first.stream(0, 64); });
     std::thread b([&] { second_packets = second.stream(100, 64); });
     a.join();
     b.join();
-    CHECK(first_packets == first_reference.stream(0, 64));
+    CHECK(first_packets == ordinary);
     CHECK(second_packets == second_reference.stream(100, 64));
 }
 }
@@ -143,5 +144,8 @@ int main() {
     invalid_input_preserves_owner();
     update_and_independent_owners();
     concurrent_owners();
+#if ELD_OWNED_PCM_BITS == 32
+    concurrent_owners(eld_owned_hearing_fdk_api());
+#endif
     std::puts("Owned typed AAC-ELD: 3 rates, AU bounds, reset, invalid inputs and independent concurrent owners passed");
 }

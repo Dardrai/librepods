@@ -268,6 +268,9 @@ fun Main(
         firmwareOpened = firmwareOpened,
         refreshDeviceSettings = { device ->
             librepodsService.value?.refreshDeviceSettings(device) ?: DeviceSettingsRefreshResult.UNAVAILABLE
+        },
+        refreshStemDiscovery = { device, session, mode ->
+            librepodsService.value?.refreshStemDiscovery(device, session, mode) ?: DeviceSettingsRefreshResult.UNAVAILABLE
         }
     )
 }

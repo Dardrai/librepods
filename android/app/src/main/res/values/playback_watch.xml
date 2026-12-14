@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="watch_tab">Playback</string>
+    <string name="watch_previous_route">Previous audio route</string>
+    <string name="watch_intro">Compare a clean track with one that breaks up. Enable records before playing, mark what you hear, then pause until Bluetooth playback stops. LibrePods does not record sound.</string>
+    <string name="watch_waiting">Waiting for the next Bluetooth playback start. If music is already playing, pause until Bluetooth stops, then resume.</string>
+    <string name="watch_active">Run %1$d · What do you hear?</string>
+    <string name="watch_hint">Tap when you hear a problem. If the track stays clear, mark it clean before pausing.</string>
+    <string name="watch_stopped">Bluetooth playback stopped</string>
+    <string name="watch_hitch">Hitch</string>
+    <string name="watch_distortion">Distortion</string>
+    <string name="watch_silence">Silence</string>
+    <string name="watch_clean">Clean</string>
+    <string name="watch_fault">Glitches</string>
+    <string name="watch_last">Last tap · %1$s at %2$.1f s · Run %3$d</string>
+    <string name="watch_gap">Host send gap · %1$.1f ms ending %2$.1f s before tap</string>
+    <string name="watch_expired">Expired frames %1$d · Window %2$d ms</string>
+    <string name="watch_no_sample">No recent sender data for this tap. Game Mode usually provides these readings.</string>
+    <string name="watch_nearby">Offered near run %1$d</string>
+    <string name="watch_no_match">No unique receiver report for this run yet. The tap remains in the history.</string>
+    <string name="watch_next_clean">For a comparison, play another passage on this connection, mark it clean if it stays clear, then pause.</string>
+    <string name="watch_next_fault">If a later track breaks up on the same connection, mark the problem and pause to compare.</string>
+    <string name="watch_report">Possible receiver matches</string>
+    <string name="watch_run">%1$s · Run %2$d</string>
+    <string name="watch_duration">Duration %1$d s · Timing corrections %2$d</string>
+    <string name="watch_packets">Silent packets %1$d · Loud packets %2$d</string>
+    <string name="watch_swaps">Swaps completed %1$d · Requested %2$d</string>
+    <string name="watch_caveat">These counts cover whole runs and can wrap. The buds can send older results. A match cannot identify what caused a glitch.</string>
+    <string name="watch_details">View reports and export</string>
+    <string name="watch_marks">Listening marks · %1$d</string>
+    <string name="watch_mark_row">Run %1$d · %2$.1f s · %3$s</string>
+</resources>

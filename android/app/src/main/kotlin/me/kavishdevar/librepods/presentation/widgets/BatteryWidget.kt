@@ -31,6 +31,7 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.hasSameDisplayValues
+import me.kavishdevar.librepods.presentation.utils.displayReading
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 
 class BatteryWidget : AppWidgetProvider() {
@@ -65,7 +66,7 @@ class BatteryWidget : AppWidgetProvider() {
                 }
 
                 fun earbud(component: BatteryComponent, label: Int, bar: Int, icon: Int) {
-                    val reading = battery.find { it.component == component && it.present }
+                    val reading = battery.displayReading(component)?.takeIf { it.present }
                     display(label, bar, icon, reading?.level, reading?.status?.isChargingOrManaged == true)
                 }
 

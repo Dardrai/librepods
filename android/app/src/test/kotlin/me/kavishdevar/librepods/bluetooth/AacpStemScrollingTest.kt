@@ -5,6 +5,11 @@ import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.data.StemAction
@@ -103,12 +108,84 @@ class AacpStemScrollingTest {
         } finally { replacement.close() }
     }
 
+    @Test fun eitherSwapCompletionOrFreshRoleRearmsSavedActionsWithoutAcceptingQueuedSwipes() =
+        withTransport(scrolling) { device, socket, output ->
+            fun packet(code: Byte, vararg payload: Byte) =
+                device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, code, 0) + payload, socket)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            AACPManager::class.java.getDeclaredField("connectionScope").apply { isAccessible = true }
+                .set(device.aacp, scope)
+            val presses = mutableListOf<AppleEvent.StemPress>()
+            scope.launch { device.events.collect { if (it is AppleEvent.StemPress) presses += it } }
+            try {
+                assertTrue(context(device, socket, true))
+                assertTrue(device.configureHoldActions(socket))
+                output.bytes.reset()
+                packet(8, 1, 0, 0, 0)
+                packet(8, 1, 1, 0, 0)
+                assertTrue(context(device, socket, true))
+                assertTrue(requests(output).isEmpty())
+                packet(0x19, 3, 1)
+                val old = presses.single()
+                assertEquals(StemAction.SCROLL_UP, device.hostStemAction(old))
+                packet(0x47)
+                packet(0x48)
+                assertTrue(device.state.value.stemPrimarySwitching)
+                packet(0x19, 3, 1)
+                assertEquals(1, presses.size)
+                assertNull(device.hostStemAction(old))
+                assertFalse(device.setLongPressAction("left", StemAction.DIGITAL_ASSISTANT))
+                assertTrue(context(device, socket, true))
+                assertTrue(requests(output).isEmpty())
+                packet(0x49)
+                packet(0x4a)
+                packet(8, 2, 0, 1, 0)
+                packet(0x19, 3, 1)
+                val early = presses.last()
+                assertFalse(early.configuredAtReceipt)
+                repeat(2) { assertTrue(context(device, socket, true)) }
+                assertEquals(listOf(5 to 0, 0x39 to 0, 5 to 1), requests(output))
+                assertNull(device.hostStemAction(old))
+                assertNull(device.hostStemAction(early))
+                packet(0x19, 3, 2)
+                val rebound = presses.last()
+                assertEquals(StemAction.SCROLL_UP, device.hostStemAction(rebound))
+                output.bytes.reset()
+                // A short second swap completes between two service observations, with no completion opcode.
+                packet(0x47)
+                packet(8, 1, 0, 0, 0)
+                assertFalse(device.state.value.stemPrimarySwitching)
+                assertNull(device.hostStemAction(rebound))
+                assertTrue(context(device, socket, true))
+                assertEquals(listOf(5 to 0, 0x39 to 0, 5 to 1), requests(output))
+                assertEquals(0L, device.state.value.stemOwnerGeneration)
+                assertEquals(2L, device.state.value.stemActionGeneration)
+            } finally { scope.cancel() }
+        }
+
+    @Test fun roleChangesDuringConfigurationDoNotAbandonTheConnectionOrPublishStaleActions() =
+        withTransport(scrolling) { device, socket, output ->
+            fun role(side: Byte) = device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, 8, 0, side, 0, 0, 0), socket)
+            role(1)
+            assertTrue(context(device, socket, true))
+            output.beforeWrite = { role(2) }
+            assertTrue(device.configureHoldActions(socket))
+            assertEquals(listOf(5 to 0), requests(output))
+            assertFalse(device.stemGestureControlState.value.scrollingActive)
+            role(1)
+            assertEquals(2L, device.state.value.stemActionGeneration)
+            output.bytes.reset()
+            assertTrue(context(device, socket, true))
+            assertEquals(listOf(5 to 0, 0x39 to 0, 5 to 1), requests(output))
+            assertTrue(device.stemGestureControlState.value.scrollingActive)
+        }
+
     private fun context(device: AppleDevice, socket: BluetoothSocket, available: Boolean): Boolean =
         device.updateStemGestureContext(true, false, null, socket, device.state.value.controlSession,
             foregroundAppPackage = "reader.app", scrollingAvailable = available)
 
     private fun event(device: AppleDevice, socket: BluetoothSocket, type: StemPressType,
-                      bud: StemPressBud = StemPressBud.LEFT) = AppleEvent.StemPress(type, bud, socket, device.state.value.controlSession)
+                      bud: StemPressBud = StemPressBud.LEFT) = device.captureStemPress(socket, type, bud)
 
     private fun requests(output: ProtocolReportOutput): List<Pair<Int, Int>> =
         output.bytes.toByteArray().toList().chunked(11).map {

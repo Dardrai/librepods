@@ -53,13 +53,15 @@ std::array<uint8_t, 6> selected_peer{1, 2, 3, 4, 5, 6};
 void assert_stable_health() {
     const auto health = eld::encoder_health();
     const auto status = eld::encoder_status();
-    assert(health.generation == status.generation && health.active == status.active && health.failed == status.failed);
+    assert(!health.resetting && health.generation == status.generation &&
+           health.active == status.active && health.failed == status.failed);
     assert(!std::memcmp(health.peer, status.peer, sizeof(health.peer)));
 }
-void assert_inactive_health() {
+void assert_inactive_health(bool resetting = false) {
     // Called while the encoder mutex is held. A same-mutex implementation would
     // deadlock; CTest's bounded timeout turns that regression into a test failure.
-    assert(!eld::encoder_health().active);
+    const auto health = eld::encoder_health();
+    assert(!health.active && health.resetting == resetting);
 }
 template<class Work, class Inspect> void while_blocked(HealthStage stage, Work work, Inspect inspect) {
     health_gate.arm(stage);
@@ -106,7 +108,7 @@ extern "C" int eld_fdk_open(const EldFdkApi* api, uint32_t bitrate, EldFdkEncode
     return fixture_fdk_open(api, bitrate, out, config);
 }
 extern "C" int eld_fdk_reset(EldFdkEncoder* value) {
-    assert_inactive_health();
+    assert_inactive_health(true);
     health_gate.visit(HealthStage::Reset);
     return fixture_fdk_reset(value);
 }
@@ -149,7 +151,7 @@ int main() {
         active = eld::encoder_health();
         while_blocked(HealthStage::Reset, [flush] { if (flush) encoder->flush(); else encoder->reset(); }, [&] {
             const auto health = eld::encoder_health();
-            assert(!health.active && !health.failed && health.generation == active.generation + 1);
+            assert(health.resetting && !health.active && !health.failed && health.generation == active.generation + 1);
             assert_peer(health);
         });
         assert(eld::encoder_health().active);
@@ -181,7 +183,7 @@ int main() {
     assert(!eld::encoder_health().active && eld::encoder_health().failed);
     assert_peer(eld::encoder_health());
     defaults(); health_start(); fail_reset = true;
-    while_blocked(HealthStage::Reset, [] { encoder->reset(); }, [] { assert_inactive_health(); });
+    while_blocked(HealthStage::Reset, [] { encoder->reset(); }, [] { assert_inactive_health(true); });
     assert(!eld::encoder_health().active && eld::encoder_health().failed);
 
     defaults(); health_start();

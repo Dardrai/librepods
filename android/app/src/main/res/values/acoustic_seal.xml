@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use English until translations are available for this screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="acoustic_seal_test">Acoustic Seal Test</string>
+    <string name="hearing_sensor_checks">Hearing sensor checks</string>
+    <string name="seal_check_title">Check your ear tips</string>
+    <string name="seal_intro">In a quiet place, adjust both AirPods for a comfortable fit. A short music clip will play for up to six seconds.</string>
+    <string name="seal_connect">Connect both AirPods Pro 3 directly to this phone. This preview supports firmware 9B47.</string>
+    <string name="seal_wear">Put both AirPods in your ears to check the seal.</string>
+    <string name="seal_start">Play test sound</string>
+    <string name="seal_retry">Test again</string>
+    <string name="seal_stop">Stop test</string>
+    <string name="seal_preparing">Getting ready…</string>
+    <string name="seal_testing">Checking the seal…</string>
+    <string name="seal_hold">Keep both AirPods in and stay still until the music stops.</string>
+    <string name="seal_results">Seal results</string>
+    <string name="seal_good">Good seal</string>
+    <string name="seal_adjust">Adjust fit</string>
+    <string name="seal_both_good">Both ear tips have a good seal.</string>
+    <string name="seal_adjust_tips">Try repositioning the side marked for adjustment or try a different tip size. Each ear may need a different size.</string>
+    <string name="seal_inconclusive">The reading was inconclusive. Check the fit and try again in a quieter place.</string>
+    <string name="seal_no_result">No usable result. Keep both AirPods connected, wait a few seconds and try again.</string>
+    <string name="seal_busy">Select these AirPods for media. Pause other playback, calls, microphone use, head tracking and heart rate, then try again.</string>
+    <string name="seal_interrupted">The test stopped before it finished. Check your connection and try again in a few seconds.</string>
+    <string name="seal_muted">Media is muted. Unmute it before starting the test.</string>
+    <string name="seal_volume">Could not set the test volume. Select these AirPods as your media output and try again.</string>
+    <string name="seal_changed">You changed the volume, so the test stopped. Your new level has been kept.</string>
+    <string name="seal_restore_failed">Could not confirm your previous volume. Check the media level before playing music.</string>
+    <string name="seal_missing">The verified test sound is unavailable in this build.</string>
+    <string name="seal_note">The test temporarily sets media volume to about halfway, then restores it. Adjusting the volume stops the test and keeps your new level.</string>
+</resources>

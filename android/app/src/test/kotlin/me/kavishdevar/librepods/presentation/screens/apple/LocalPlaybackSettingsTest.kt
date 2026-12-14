@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -83,8 +84,8 @@ class LocalPlaybackSettingsTest {
         compose.runOnIdle { assertTrue(conversation.value) }
         for (p in profiles) {
             compose.runOnIdle { profile.value = p }
-            for (label in listOf("Relative volume", "Volume while speaking · 43.5%",
-                "Second-stage volume · 20.25%", "Pause Music")) {
+            for (label in listOf("Pause Music", "Relative volume", "When you start speaking · 43.5% of current volume",
+                "During the conversation · 20.25% of current volume")) {
                 compose.onNodeWithTag("playback").performScrollToNode(hasText(label, ignoreCase = true))
                 compose.onNodeWithText(label, ignoreCase = true).assertIsDisplayed()
             }
@@ -95,8 +96,8 @@ class LocalPlaybackSettingsTest {
                     .compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         }
-        compose.onNodeWithTag("playback").performScrollToNode(hasContentDescription("Volume while speaking · 43.5%"))
-        compose.onNodeWithContentDescription("Volume while speaking · 43.5%").performSemanticsAction(SemanticsActions.SetProgress) { action ->
+        compose.onNodeWithTag("playback").performScrollToNode(hasContentDescription("When you start speaking"))
+        compose.onNodeWithContentDescription("When you start speaking").performSemanticsAction(SemanticsActions.SetProgress) { action ->
             assertFalse(action(Float.NaN))
             assertFalse(action(Float.POSITIVE_INFINITY))
             assertTrue(action(10f))
@@ -108,8 +109,42 @@ class LocalPlaybackSettingsTest {
         }
         compose.onNodeWithTag("playback").performScrollToNode(hasText("Reset conversation volume"))
         compose.onNodeWithText("Reset conversation volume").performClick()
-        compose.onNodeWithTag("playback").performScrollToNode(hasText("Volume while speaking · 43%"))
-        compose.onNodeWithText("Volume while speaking · 43%").assertExists()
+        compose.onNodeWithTag("playback").performScrollToNode(hasText("When you start speaking · 43% of current volume"))
+        compose.onNodeWithText("When you start speaking · 43% of current volume").assertExists()
+    }
+
+    @Test fun pauseTemporarilyDisablesVolumeLimitsAndPreservesBothLevels() {
+        val settings = mutableStateOf(AppleSettings())
+        val design = mutableStateOf(DesignSystem.Apple)
+        compose.setContent {
+            LibrePodsTheme(designSystem = design.value) {
+                val section = conversationPlaybackSection(settings.value) { settings.value = it(settings.value) }
+                LazyColumn { styledListSection(section) }
+            }
+        }
+        val progress = SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)
+        for (theme in listOf(DesignSystem.Apple, DesignSystem.Material)) {
+            compose.runOnIdle { design.value = theme }
+            compose.onAllNodes(progress).assertCountEquals(2)
+            compose.onNodeWithContentDescription("During the conversation")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "20% of current volume"))
+            compose.onNodeWithText("Relative volume").performClick()
+            compose.onNodeWithContentDescription("During the conversation")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Up to 20% of maximum volume"))
+            compose.onNodeWithText("Pause Music").performClick()
+            compose.onNodeWithText("Relative volume").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("When you start speaking").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("During the conversation").assertIsNotEnabled()
+            compose.onAllNodes(progress).assertCountEquals(0)
+            compose.onNodeWithText("Pause Music").performClick()
+            compose.onNodeWithText("Relative volume").assertIsEnabled().performClick()
+            compose.onAllNodes(progress).assertCountEquals(2)
+            compose.runOnIdle {
+                assertEquals(43f, settings.value.conversationAwarenessVolume)
+                assertEquals(20f, settings.value.conversationAwarenessReducedVolume)
+                assertTrue(settings.value.relativeConversationAwarenessVolumeEnabled)
+            }
+        }
     }
 
     @Test fun earDetectionDoesNotOverwriteTheSavedPhonePauseChoice() {

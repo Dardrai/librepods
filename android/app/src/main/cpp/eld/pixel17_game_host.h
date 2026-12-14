@@ -40,6 +40,7 @@ struct Pixel17GameEncoder {
     uint8_t peer[6]{};
     bool active = false;
     bool failed = false;
+    bool resetting = false;
 };
 struct Pixel17GameHostState {
     uint64_t media_generation = 0; // Game ownership changes on reconfiguration as well as channel replacement.
@@ -58,6 +59,7 @@ struct Pixel17GameHostState {
     bool route_valid = false;
     bool streaming = false;
     bool encoder_ready = false;
+    bool encoder_resetting = false;
     bool reporting = false;
     bool delay_valid = false;
     bool native_sco = true;

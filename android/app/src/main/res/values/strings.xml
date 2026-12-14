@@ -24,7 +24,7 @@
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="conversation_awareness">Conversation Awareness</string>
-    <string name="conversation_awareness_description">Lowers media volume and reduces background noise when you start speaking to other people.</string>
+    <string name="conversation_awareness_description">Lowers or pauses media and reduces background noise when you speak.</string>
     <string name="personalized_volume">Personalized Volume</string>
     <string name="personalized_volume_description">Adjusts the volume of media in response to your environment.</string>
     <string name="noise_cancellation_single_airpod">Noise Cancellation with Single AirPod</string>
@@ -35,9 +35,9 @@
     <string name="airpods_not_connected_description">Please connect your AirPods to access settings.</string>
     <string name="back">Back</string>
     <string name="relative_conversation_awareness_volume">Relative volume</string>
-    <string name="relative_conversation_awareness_volume_description">Reduces to a percentage of the current volume instead of the maximum volume.</string>
+    <string name="relative_conversation_awareness_volume_description">Use the volume when you start speaking. Turn this off to set limits based on maximum volume.</string>
     <string name="conversation_awareness_pause_music">Pause Music</string>
-    <string name="conversation_awareness_pause_music_description">When you start speaking, music will be paused.</string>
+    <string name="conversation_awareness_pause_music_description">Pause music while you speak and resume it afterward. Your volume stays the same.</string>
     <string name="appwidget_text">EXAMPLE</string>
     <string name="add_widget">Add widget</string>
     <string name="noise_control_widget_description">Control Noise Control Mode directly from your Home Screen.</string>
@@ -194,7 +194,7 @@
     <string name="app_listener_service_description">Listener service for LibrePods to detect when the camera is active to activate camera control on AirPods.</string>
     <string name="open_source_licenses">Open Source Licenses</string>
     <string name="hearing_test">Update Hearing Test</string>
-    <string name="update_hearing_test">Update Hearing Test Result</string>
+    <string name="update_hearing_test">Edit AirPods hearing thresholds</string>
     <string name="att_manager_is_null_try_reconnecting">ATT Manager is null, Try reconnecting.</string>
     <string name="permissions_required">The following permissions are required to use the app. Please grant them to continue.</string>
     <string name="shake_your_head_or_nod">Shake your head or nod!</string>
@@ -202,7 +202,7 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">This app needs root access to hook onto the Bluetooth library</string>
     <string name="root_access_denied">Root access was denied. Please grant root permissions.</string>
     <string name="troubleshooting_steps">Troubleshooting Steps</string>
-    <string name="hearing_test_value_instruction">Please enter the loss values in dbHL</string>
+    <string name="hearing_test_value_instruction">Enter a threshold from 0 to 90 dB HL. Tapping Done or leaving a field sends that change to your AirPods.</string>
     <string name="about">About</string>
     <string name="model_name">Model Name</string>
     <string name="model_number">Model Number</string>
@@ -400,8 +400,11 @@
     <string name="conversation_playback">While speaking</string>
     <string name="conversation_volume_reset">Reset conversation volume</string>
     <string name="conversation_volume_invalid">The saved volume levels couldn’t be read. Reset them to adjust volume while speaking.</string>
-    <string name="conversation_volume_first">Volume while speaking · %1$s%%</string>
-    <string name="conversation_volume_second">Second-stage volume · %1$s%%</string>
+    <string name="conversation_volume_first">When you start speaking</string>
+    <string name="conversation_volume_second">During the conversation</string>
+    <string name="conversation_volume_relative">%1$s of current volume</string>
+    <string name="conversation_volume_absolute">Up to %1$s of maximum volume</string>
+    <string name="conversation_volume_summary">%1$s · %2$s</string>
     <string name="keep_disconnected_battery">Keep disconnected battery readings</string>
     <string name="keep_disconnected_battery_description">Keep the last component readings when disconnected. They are not live battery updates.</string>
     <string name="eq_low">Low</string>

@@ -46,6 +46,7 @@ data class AppleState(
     val magicKeys: Map<MagicKeyType, ByteArray> = emptyMap(),
 
     val headTrackingState: BuddyState = BuddyState.INACTIVE,
+    val sensorStreamingConfig: Int? = null,
 
     val loudSoundReductionEnabled: Boolean = false,
     val loudSoundReductionReadStatus: SettingsReadStatus = SettingsReadStatus.WAITING,
@@ -64,6 +65,9 @@ data class AppleState(
     val audioSource: AudioSource = noAudioSource,
     internal val remoteMediaSender: MacAddress? = null,
     val remoteMediaGeneration: Long = 0,
+    val stemOwnerGeneration: Long = 0,
+    val stemPrimaryGeneration: Long = 0,
+    val stemPrimarySwitching: Boolean = false,
     var connectedDevices: List<ConnectedDevice> = emptyList(),
 
     val leftIsPrimary: Boolean = true,
@@ -72,6 +76,9 @@ data class AppleState(
 
     val hearingModes: HearingModes = HearingModes(),
     val controlSession: Long = 0,
+    val liveWearReport: Boolean = false,
+    val hearingRestoreUnconfirmed: Boolean = false,
+    val gainSwipeUnconfirmed: Boolean = false,
     val liveFirmwareMetadata: AppleMetadata? = null,
     val accommodationsRequest: AccommodationsRequestState = AccommodationsRequestState(),
     val accommodationsAudiogramSource: AccommodationsAudiogram? = null,
@@ -84,11 +91,27 @@ data class AppleState(
 ): DeviceState {
     val remoteMediaActive: Boolean get() = controlSession > 0 &&
         audioSource.type == AudioSourceType.MEDIA && audioSource.mac == remoteMediaSender
+
+    // Paused media and an unrecognized MEDIA source do not prove another host took control.
+    val localControlPermitted: Boolean get() = !remoteMediaActive && audioSource.type != AudioSourceType.CALL &&
+        (owns || ControlCommandIdentifier.OWNS_CONNECTION !in liveControlReports)
+
+    // Both counters only increase within a control session. A bud swap retires gesture
+    // delegation without inventing a host handoff for audio recovery or speech ducking.
+    val stemActionGeneration: Long get() = stemOwnerGeneration + stemPrimaryGeneration
+    val stemControlPermitted: Boolean get() = localControlPermitted && !stemPrimarySwitching
+
+    internal fun stemGenerationAfter(previous: AppleState): Long =
+        if (previous.controlSession == controlSession && previous.localControlPermitted && !localControlPermitted)
+            previous.stemOwnerGeneration + 1 else stemOwnerGeneration
 }
 
 internal fun AppleState.scopeAudioRoute(previousSession: Long?) =
     if (controlSession == previousSession) this
-    else copy(audioSource = noAudioSource, connectedDevices = emptyList(), remoteMediaSender = null, remoteMediaGeneration = 0)
+    else copy(liveWearReport = false, hearingRestoreUnconfirmed = false, gainSwipeUnconfirmed = false,
+        audioSource = noAudioSource, connectedDevices = emptyList(), remoteMediaSender = null,
+        remoteMediaGeneration = 0, stemOwnerGeneration = 0, stemPrimaryGeneration = 0,
+        stemPrimarySwitching = false, sensorStreamingConfig = null)
 
 // The routing request and the media report can arrive in either order. A banner alone is not a request.
 internal fun AppleState.withAudioRoute(source: AudioSource? = null, request: RoutingRequest? = null,

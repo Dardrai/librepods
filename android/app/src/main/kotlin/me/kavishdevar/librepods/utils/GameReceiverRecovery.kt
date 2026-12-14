@@ -18,6 +18,16 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
     val waitingForReport get() = replacementWrite?.let { it.mayHaveReachedRemote &&
         ports.nowMs() - it.observedAfterMs in 0..NativeGameModePolicy.REPORT_WINDOW_MS } == true
 
+    fun canRestart(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
+        val write = replacementWrite ?: return false
+        val record = replacement ?: return false
+        return replacementRetried && write.mayHaveReachedRemote &&
+            ports.nowMs() - write.observedAfterMs > NativeGameModePolicy.REPORT_WINDOW_MS &&
+            control != null && sameGameControl(control, replacementOwner) && ports.owns(control) &&
+            value != null && value.nativeIdle && record.canRestoreReceiver(value) &&
+            write.preflight?.sameReceiverRoute(value) == true
+    }
+
     fun inheritance(control: GameControlOwner, value: GameNativeReceipt, previous: NativeGameRestoreRecord?,
         normalFirst: Boolean): NativeGameRestoreRecord? {
         val saved = replacement ?: previous ?: return null

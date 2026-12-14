@@ -146,6 +146,16 @@ class CaseBatteryScanTest {
         assertEquals(12, device.state.value.battery.first { it.component == BatteryComponent.CASE }.level)
     }
 
+    @Test fun expiryRemovesNearbyLevelsWhenCachingIsDisabled() {
+        val device = device()
+        install(device)
+        device.updateSettings { it.copy(cacheDisconnectedComponentBattery = false) }
+        scan()
+        val observed = device.state.value.battery.first().observedAt!!
+        device.expireNearbyBattery(observed + 90_000)
+        assertTrue(device.state.value.battery.isEmpty())
+    }
+
     @Test fun absenceRetainsOnlyOriginalPercentageAndAgeAndChargingExpiresPerComponent() {
         val device = device()
         install(device)
@@ -221,6 +231,19 @@ class CaseBatteryScanTest {
         assertTrue(device.state.value.battery.all { !it.present && it.status == BatteryStatus.DISCONNECTED })
         assertEquals(ConnectionState.CONNECTED, device.connectionState.value)
         assertNotNull(device.aacp.captureAudioSocket())
+    }
+
+    @Test fun delayedProximitySnapshotCannotEraseNewerCaseReadingsButCanFillAMissingBud() {
+        val device = device()
+        val now = System.currentTimeMillis()
+        val latest = setOf(Battery(BatteryComponent.LEFT, 30, BatteryStatus.CHARGING, now),
+            Battery(BatteryComponent.CASE, 80, BatteryStatus.NOT_CHARGING, now))
+        device.receiveCaseBattery(latest, now)
+        val right = Battery(BatteryComponent.RIGHT, 68, BatteryStatus.CHARGING, now - 1000)
+        device.receiveNearbyBattery(setOf(right,
+            Battery(BatteryComponent.LEFT, 0, BatteryStatus.DISCONNECTED),
+            Battery(BatteryComponent.CASE, 10, BatteryStatus.CHARGING, now - 1000)), now - 1000)
+        assertEquals(latest + right, device.state.value.battery)
     }
 
     @Test fun delayedCaseSnapshotCannotReplaceNewerComponentOrMarkItAbsent() {

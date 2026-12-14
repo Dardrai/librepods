@@ -44,6 +44,7 @@ import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.core.devices.StemGestureControlState
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.presentation.design.DesignSystem
@@ -167,6 +168,7 @@ class AppNavigationRecoveryTest {
         val oldDevice = device(oldConnection)
         compose.runOnIdle { devices.value = mapOf(address to oldDevice) }
         compose.onNodeWithText(text(R.string.stem_controls_title)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.stem_ui_unapplied)).assertIsDisplayed()
         compose.onNodeWithTag("stem-left-SINGLE_PRESS").assertIsDisplayed()
         compose.runOnIdle { assertEquals(target, stack.last()) }
 
@@ -176,7 +178,8 @@ class AppNavigationRecoveryTest {
         compose.runOnIdle { devices.value = mapOf(address to oldDevice) }
         compose.onNodeWithTag("stem-left-SINGLE_PRESS").assertIsDisplayed()
         val newConnection = MutableStateFlow(ConnectionState.CONNECTED)
-        val replacement = device(newConnection)
+        val replacement = device(newConnection, StemGestureControlState(
+            session = 1, eligible = true, requestedMask = 0, requestedButtonSend = false))
         compose.runOnIdle {
             // Replace and retire in one frame: the old collector has not been disposed by
             // recomposition yet, so it must consult the live map before unwinding this route.
@@ -185,6 +188,7 @@ class AppNavigationRecoveryTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag("stem-left-SINGLE_PRESS").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.stem_ui_unapplied)).assertDoesNotExist()
         compose.runOnIdle { assertEquals(target, stack.last()) }
 
         // The current connection's actual disconnect unwinds its pages once, without a receiver loop.
@@ -232,9 +236,13 @@ class AppNavigationRecoveryTest {
         compose.waitForIdle()
     }
 
-    private fun device(connection: MutableStateFlow<ConnectionState>) = mock(AppleDevice::class.java).also {
+    private fun device(
+        connection: MutableStateFlow<ConnectionState>,
+        controls: StemGestureControlState = StemGestureControlState(),
+    ) = mock(AppleDevice::class.java).also {
         `when`(it.macAddress).thenReturn(address)
         `when`(it.connectionState).thenReturn(connection)
+        `when`(it.stemGestureControlState).thenReturn(MutableStateFlow(controls))
         `when`(it.state).thenReturn(MutableStateFlow(AppleState(controlSession = 1)))
         `when`(it.settings).thenReturn(MutableStateFlow(AppleSettings()))
         `when`(it.metadata).thenReturn(MutableStateFlow(AppleMetadata(name = "AirPods Pro 3",

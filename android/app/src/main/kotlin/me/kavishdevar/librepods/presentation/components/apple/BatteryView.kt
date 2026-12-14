@@ -26,12 +26,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -43,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.presentation.utils.BatteryReadings
 import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatteryStatus
@@ -54,9 +53,10 @@ import me.kavishdevar.librepods.core.R as coreR
 fun BatteryView(
     batteryList: Set<Battery>,
     @DrawableRes primaryImageRes: Int,
-    @DrawableRes caseImageRes: Int?
+    @DrawableRes caseImageRes: Int?,
+    isHeadset: Boolean = batteryList.any { it.component == BatteryComponent.HEADSET },
 ) {
-    val showBattery = batteryList.any { it.level > 0 }
+    val readings = BatteryReadings(batteryList)
     Row(
         modifier = Modifier
             .widthIn(max = 350.dp)
@@ -65,8 +65,7 @@ fun BatteryView(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val headsetBattery = batteryList.find { it.component == BatteryComponent.HEADSET }
-        if (headsetBattery != null) {
+        if (isHeadset) {
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -80,21 +79,10 @@ fun BatteryView(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (showBattery) BatteryIndicator(
-                    headsetBattery.level,
-                    headsetBattery.status,
-                )
+                readings.headset?.let { BatteryIndicator(it.level, it.status) }
             }
         } else {
-            val left = batteryList.find { it.component == BatteryComponent.LEFT }
-            val right = batteryList.find { it.component == BatteryComponent.RIGHT }
-            val case = batteryList.find { it.component == BatteryComponent.CASE }
-
-            val leftLevel = left?.level ?: 0
-            val rightLevel = right?.level ?: 0
-            val caseLevel = case?.level ?: 0
-
-            val singleDisplayed = left?.status == right?.status && (leftLevel - rightLevel) in -3..3
+            val combined = readings.combined
 
             Column(
                 modifier = Modifier
@@ -116,40 +104,12 @@ fun BatteryView(
                     )
                 }
 
-                if (showBattery) Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (singleDisplayed) {
-                        BatteryIndicator(
-                            leftLevel.coerceAtMost(rightLevel),
-                            left?.status ?: BatteryStatus.NOT_CHARGING
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            if (leftLevel > 0 || left?.status != BatteryStatus.DISCONNECTED) {
-                                BatteryIndicator(
-                                    leftLevel,
-                                    left?.status ?: BatteryStatus.NOT_CHARGING,
-                                    "LeftCircleFill"
-                                )
-                            }
-
-                            if (leftLevel > 0 && rightLevel > 0) {
-                                Spacer(modifier = Modifier.width(16.dp))
-                            }
-
-                            if (rightLevel > 0 || right?.status != BatteryStatus.DISCONNECTED) {
-                                BatteryIndicator(
-                                    rightLevel,
-                                    right?.status ?: BatteryStatus.NOT_CHARGING,
-                                    "RightCircleFill"
-                                )
-                            }
-                        }
+                if (combined != null) {
+                    BatteryIndicator(combined.level, combined.status)
+                } else if (readings.left != null || readings.right != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        readings.left?.let { BatteryIndicator(it.level, it.status, "LeftCircleFill") }
+                        readings.right?.let { BatteryIndicator(it.level, it.status, "RightCircleFill") }
                     }
                 }
             }
@@ -174,21 +134,13 @@ fun BatteryView(
                     )
                 }
 
-                if (showBattery) Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BatteryIndicator(
-                        caseLevel,
-                        case?.status ?: BatteryStatus.NOT_CHARGING,
-                        if (!singleDisplayed) "AirPodsPro3CaseFill" else null
-                    )
+                readings.case?.let {
+                    BatteryIndicator(it.level, it.status, if (combined == null) "AirPodsPro3CaseFill" else null)
                 }
             }
         }
     }
 }
-
 
 @Preview
 @Composable

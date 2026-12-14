@@ -31,6 +31,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.audio.CommunicationAudioController
+import me.kavishdevar.librepods.audio.MicrophoneTiming
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 
@@ -47,6 +48,11 @@ fun MicrophoneSettingsRoute(
     val context = LocalContext.current
     val calls = viewModel.communicationController?.takeIf { it.supported }
     val callState = calls?.state?.collectAsState()?.value
+    val firmware = state.liveFirmwareMetadata ?: uiState.metadata
+    val pro3 = firmware.modelNumber == "A3063" || firmware.modelNumber == "A3064"
+    val timing = if (pro3 && firmware.publicFirmware == "9B47") {
+        viewModel.audioController?.microphone?.timing?.collectAsState()?.value
+    } else null
     var pendingPermission by remember(calls) { mutableStateOf(false) }
     DisposableEffect(calls) { onDispose { pendingPermission = false } }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -66,6 +72,7 @@ fun MicrophoneSettingsRoute(
             viewModel.setControlCommand(id, it)
         },
         callState = callState,
+        timing = timing,
         onHighQualityCallsChanged = { enabled ->
             if (!enabled) { pendingPermission = false; calls?.setEnabled(false) }
             else if (CommunicationAudioController.REQUIRED_PERMISSIONS.all { name ->
@@ -82,6 +89,7 @@ fun MicrophoneSettingsScreen(
     enabled: Boolean = true,
     callState: CommunicationAudioController.State? = null,
     onHighQualityCallsChanged: (Boolean) -> Unit = {},
+    timing: MicrophoneTiming? = null,
     onMicrophoneSettingsChanged: (Int) -> Unit,
 ) {
     val scrollState = rememberScrollState()
@@ -131,8 +139,36 @@ fun MicrophoneSettingsScreen(
                 }
             }
 
+            if (timing != null) {
+                Spacer(modifier = Modifier.height(24.dp))
+                MicrophoneTimingDetails(timing)
+            }
             Spacer(modifier = Modifier.height(bottomPadding))
         }
+    }
+}
+
+@Composable
+private fun MicrophoneTimingDetails(timing: MicrophoneTiming) {
+    var expanded by remember(timing) { mutableStateOf(false) }
+    val gap = timing.longestInterval
+    val details = if (!expanded) null else listOfNotNull(
+        stringResource(R.string.mic_timing_packets, timing.packets, timing.fourUnitPackets),
+        gap?.let { stringResource(R.string.mic_timing_gap, it.ingressUs / 1_000.0, it.headerStep, it.boundaryStep) },
+        stringResource(R.string.mic_timing_wait, timing.maxWaitUs / 1_000.0),
+        timing.withinPacket.takeIf { it.count > 0 }?.let {
+            stringResource(R.string.mic_timing_inside, it.nominal, it.count)
+        },
+        timing.acrossPackets.takeIf { it.count > 0 }?.let {
+            stringResource(R.string.mic_timing_boundary, it.nominal, it.count)
+        },
+        stringResource(R.string.mic_timing_hint),
+    ).joinToString("\n")
+    StyledList(title = stringResource(R.string.mic_timing_title), description = details) {
+        styledListItem(
+            contentText = stringResource(if (expanded) R.string.mic_timing_hide else R.string.mic_timing_show),
+            onClick = { expanded = !expanded },
+        )
     }
 }
 

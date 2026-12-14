@@ -50,7 +50,7 @@ class EarDetectionOwnershipTest {
     private val bridgeState = MutableStateFlow(BridgeState(connected = true))
     private val aacp = mock(AACPManager::class.java)
     private val transport = mock(BluetoothSocket::class.java)
-    private val state = MutableStateFlow(AppleState())
+    private val state = MutableStateFlow(AppleState(controlSession = 1, liveWearReport = true))
     private val address = MacAddress("00:11:22:33:44:55")
     private val mediaAudio = MediaController::class.java.getDeclaredField("audioManager").apply { isAccessible = true }
     private val previousAudio = mediaAudio.get(null)
@@ -89,7 +89,7 @@ class EarDetectionOwnershipTest {
                 @Suppress("UNCHECKED_CAST")
                 (invocation.arguments[1] as () -> Boolean)()
             }
-            `when`(bridge.finishOwnedMedia(true)).thenReturn(true)
+            `when`(bridge.finishOwnedMedia(eq(true), any<() -> Boolean>())).thenReturn(true)
         }
     }
 
@@ -116,9 +116,34 @@ class EarDetectionOwnershipTest {
         change(full, emptySet())
         verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
         change(emptySet(), full)
-        verify(bridge).finishOwnedMedia(true)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
         verify(audio, never()).dispatchMediaKeyEvent(any(KeyEvent::class.java))
         noProfileChanges()
+    }
+
+    @Test fun firstLiveReportAfterReconnectIsABaselineEvenWhenTheDisconnectWasConflated() = runBlocking<Unit> {
+        route(address.value)
+        val controller = field("wearMedia").get(service) as WearMediaController
+        val previous = state.value.copy(componentState = full)
+        val pending = previous.copy(controlSession = 2, liveWearReport = false)
+        val partial = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        val first = pending.copy(componentState = partial, liveWearReport = true)
+        state.value = first
+        controller.onComponentStateChange(device, previous, first, transport)
+        controller.onComponentStateChange(device, pending, first, transport)
+        verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
+        change(partial, emptySet())
+        verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+    }
+
+    @Test fun aNewControlSessionOnTheSameSocketCannotResumeTheOldPause() = runBlocking<Unit> {
+        route(address.value)
+        change(full, emptySet())
+        state.value = state.value.copy(controlSession = 2)
+        (field("wearMedia").get(service) as WearMediaController).retireIfIneligible(address)
+        verify(bridge).cancelWearPause(any<() -> Boolean>() ?: { false })
+        change(emptySet(), full)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun disabledEarDetectionCannotPauseEvenWhenTheHostPolicyIsEnabled() = runBlocking<Unit> {
@@ -127,7 +152,7 @@ class EarDetectionOwnershipTest {
             ControlCommandIdentifier.EAR_DETECTION_CONFIG to byteArrayOf(1)))
         change(full, emptySet())
         verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
         noProfileChanges()
     }
 
@@ -140,6 +165,32 @@ class EarDetectionOwnershipTest {
         bridgeState.value = BridgeState(connected = true)
         verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
         noProfileChanges()
+    }
+
+    @Test fun disablingAndReenablingEarDetectionDoesNotRestoreAPreviousPause() = runBlocking<Unit> {
+        route(address.value)
+        change(full, emptySet())
+        val wear = field("wearMedia").get(service) as WearMediaController
+        wear.retireIfIneligible(address)
+        verify(bridge, never()).cancelWearPause(any<() -> Boolean>() ?: { false })
+        state.value = state.value.copy(requestedControls = mapOf(
+            ControlCommandIdentifier.EAR_DETECTION_CONFIG to byteArrayOf(1)))
+        wear.retireIfIneligible(address)
+        verify(bridge).cancelWearPause(any<() -> Boolean>() ?: { false })
+        state.value = state.value.copy(requestedControls = emptyMap())
+        change(emptySet(), full)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        noProfileChanges()
+    }
+
+    @Test fun aLostTransportReleasesItsPauseEvenWithoutAnotherWearReport() = runBlocking<Unit> {
+        route(address.value)
+        change(full, emptySet())
+        `when`(aacp.ownsAudioSocket(transport)).thenReturn(false)
+        val wear = field("wearMedia").get(service) as WearMediaController
+        repeat(2) { wear.retireIfIneligible(address) }
+        verify(bridge).cancelWearPause(any<() -> Boolean>() ?: { false })
+        verify(bridge, never()).cancelOwnedMedia()
     }
 
     @Test fun aRemoteRouteAfterLocalPauseDoesNotResumeOrReclaimWhenBudsAreWornAgain() {
@@ -161,7 +212,7 @@ class EarDetectionOwnershipTest {
             change(solo, full)
         }
         verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
         noProfileChanges()
     }
 
@@ -173,7 +224,7 @@ class EarDetectionOwnershipTest {
             change(removed, wear(worn, ComponentStatus.IN_CASE))
         }
         verify(bridge, times(2)).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
-        verify(bridge, times(2)).finishOwnedMedia(true)
+        verify(bridge, times(2)).finishOwnedMedia(eq(true), any<() -> Boolean>())
         noProfileChanges()
     }
 
@@ -186,7 +237,7 @@ class EarDetectionOwnershipTest {
             change(cased, solo)
         }
         verify(bridge, times(2)).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
-        verify(bridge, times(2)).finishOwnedMedia(true)
+        verify(bridge, times(2)).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun removingBothBudsOneAtATimePreservesTheFirstPause() = runBlocking<Unit> {
@@ -197,7 +248,7 @@ class EarDetectionOwnershipTest {
         change(partial, bothOut)
         change(bothOut, full)
         verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
-        verify(bridge).finishOwnedMedia(true)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun outOfEarDisconnectedAndMissingBudsAreNotAssumedToBeInTheCase() = runBlocking<Unit> {
@@ -209,7 +260,7 @@ class EarDetectionOwnershipTest {
             change(full, setOf(DeviceComponentState(worn, ComponentStatus.IN_EAR)))
         }
         verify(bridge, times(6)).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun aSoloBudCannotResumeAnUnownedOrFailedPause() = runBlocking<Unit> {
@@ -220,7 +271,7 @@ class EarDetectionOwnershipTest {
         `when`(bridge.pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })).thenReturn(false)
         change(full, removed)
         change(removed, solo)
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun aQueuedRemovalCannotPauseOnceTheOtherBudIsConfirmedInItsCase() = runBlocking<Unit> {
@@ -231,7 +282,7 @@ class EarDetectionOwnershipTest {
         state.value = state.value.copy(componentState = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE))
         bridgeState.value = BridgeState(connected = true)
         verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun aSoloReadyReportWaitsForItsInFlightOwnedPauseBeforeResuming() = runBlocking<Unit> {
@@ -252,9 +303,9 @@ class EarDetectionOwnershipTest {
             change(full, removed)
             assertNotNull(result)
             change(removed, wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE))
-            verify(bridge, never()).finishOwnedMedia(true)
+            verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
             checkNotNull(result).resume(succeeded)
-            verify(bridge, times(if (succeeded) 1 else 0)).finishOwnedMedia(true)
+            verify(bridge, times(if (succeeded) 1 else 0)).finishOwnedMedia(eq(true), any<() -> Boolean>())
         }
     }
 
@@ -268,7 +319,7 @@ class EarDetectionOwnershipTest {
         val solo = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE)
         change(emptySet(), solo, transport)
         change(emptySet(), solo, replacement)
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun aSupersededWearReportCannotResumePlayback() = runBlocking<Unit> {
@@ -277,7 +328,7 @@ class EarDetectionOwnershipTest {
         val solo = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE)
         state.value = state.value.copy(componentState = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR))
         dispatchChange(emptySet(), solo, transport)
-        verify(bridge, never()).finishOwnedMedia(true)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     private fun wear(worn: DeviceComponent, other: ComponentStatus) = full.map {
@@ -299,7 +350,8 @@ class EarDetectionOwnershipTest {
     }
 
     private fun dispatchChange(previous: Set<DeviceComponentState>, current: Set<DeviceComponentState>, source: BluetoothSocket) {
-        (field("wearMedia").get(service) as WearMediaController).onComponentStateChange(device, previous, current, source)
+        (field("wearMedia").get(service) as WearMediaController).onComponentStateChange(device,
+            state.value.copy(componentState = previous), state.value.copy(componentState = current), source)
     }
 
     private fun noProfileChanges() {

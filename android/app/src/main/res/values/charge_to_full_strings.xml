@@ -7,6 +7,14 @@
     </plurals>
     <string name="charge_to_full_sending">Sending request…</string>
     <string name="charge_to_full_requested">Full charge requested until %1$s at %2$s.</string>
+    <string name="charge_limit_unavailable">Waiting for the current setting from your AirPods.</string>
+    <string name="charge_limit_updating">Waiting for your AirPods to confirm the change.</string>
+    <string name="charge_to_full_waiting">No recent earbud readings since the request. Open the case near your phone to check.</string>
+    <string name="charge_to_full_reports">Earbud readings since the request</string>
+    <string name="charge_to_full_change">%1$s → %2$s</string>
+    <string name="charge_to_full_level">%1$s %2$s</string>
+    <string name="charge_to_full_status">%1$s · %2$s</string>
+    <string name="charge_to_full_not_charging">Not charging</string>
     <string name="charge_to_full_enable_limit">Turn on Optimized Charge Limit to request a temporary full charge.</string>
     <string name="charge_to_full_not_ready">Connect your AirPods and wait for their charging settings to load.</string>
     <string name="charge_to_full_invalid_clock">Check your phone’s date and time, then try again.</string>

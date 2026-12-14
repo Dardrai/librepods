@@ -15,11 +15,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
+import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
+import me.kavishdevar.librepods.core.devices.AppleState
+import me.kavishdevar.librepods.presentation.design.DesignSystem
+import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
+import me.kavishdevar.librepods.presentation.viewmodel.hearingEditorIdle
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -98,6 +105,37 @@ class HearingThresholdEntryTest {
         compose.runOnIdle { enabled.value = false }
         compose.onNodeWithText("Other control").performClick()
         compose.runOnIdle { assertTrue(edits.isEmpty()) }
+    }
+
+    @Test fun hearingEditorReleasesOwnershipUntilTheRestoreIsVerified() {
+        val idle = AppleState(controlSession = 7L)
+        assertTrue(idle.hearingEditorIdle())
+        assertFalse(idle.copy(controlSession = 0).hearingEditorIdle())
+        assertFalse(idle.copy(hearingRestoreUnconfirmed = true).hearingEditorIdle())
+        assertFalse(idle.copy(audioSource = idle.audioSource.copy(type = AudioSourceType.CALL)).hearingEditorIdle())
+        assertFalse(idle.copy(recordingState = idle.recordingState.copy(isRecording = true)).hearingEditorIdle())
+        assertFalse(idle.copy(microphoneState = idle.microphoneState.copy(isActive = true)).hearingEditorIdle())
+    }
+
+    @Test fun partialRestoreHidesStaleThresholdsAndExplainsHowToRecover() {
+        val partial = mutableStateOf(true)
+        val application = RuntimeEnvironment.getApplication()
+        val warning = application.getString(R.string.hearing_backup_partial)
+        val instruction = application.getString(R.string.hearing_test_value_instruction)
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Material) {
+                UpdateHearingTestScreen(data = record(), session = session.value, enabled = true,
+                    restoreUnconfirmed = partial.value, navigateBack = null,
+                    onEdit = { fail("Opening the editor must not change the AirPods") })
+            }
+        }
+        compose.onNodeWithText(warning).assertExists()
+        compose.onNodeWithText(instruction).assertDoesNotExist()
+        field().assertDoesNotExist()
+        compose.runOnIdle { session.value++; partial.value = false }
+        compose.onNodeWithText(warning).assertDoesNotExist()
+        compose.onNodeWithText(instruction).assertExists()
+        field().assertExists()
     }
 
     @Test fun aBandEditPreservesEveryOtherBandAndAdjustmentByte() {

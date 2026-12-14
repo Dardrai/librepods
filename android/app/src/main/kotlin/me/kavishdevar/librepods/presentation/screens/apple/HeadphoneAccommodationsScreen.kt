@@ -64,6 +64,10 @@ fun HeadphoneAccommodationsScreen(viewModel: AppleViewModel, navigateBack: (() -
     val editor = remember(viewModel) { viewModel.liveAccommodationsEditor() }
     val live by editor.state.collectAsState()
     AccommodationsPage(navigateBack) {
+        if (ui.state.hearingRestoreUnconfirmed) {
+            Text(stringResource(R.string.hearing_backup_partial))
+            return@AccommodationsPage
+        }
         AccommodationsControls(report, ui.state.accommodationsRequest, viewModel.accommodationsPreferenceKey,
             received = received, hasReceivedPme = ui.state.controlSession > 0 && ui.state.hearingModes.hasReceivedPme,
             presetsWritable = viewModel.transparencyTransportAvailable, enabled = ready,

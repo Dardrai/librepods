@@ -89,7 +89,8 @@ class StemGesturesTest {
         val settings = AppleSettings(leftLongPressAction = StemAction.DIGITAL_ASSISTANT,
             leftSinglePressAction = StemAction.DO_NOTHING,
             cameraAction = StemCameraAction.SINGLE, cameraPackage = "example.camera")
-        for (context in listOf(StemGestureContext(), camera.copy(callActive = true), camera.copy(localControlConnection = false))) {
+        for (context in listOf(StemGestureContext(), camera.copy(callActive = true), camera.copy(localControlConnection = false),
+            camera.copy(primarySwitching = true))) {
             val plan = settings.stemGesturePlan(context)
             assertEquals(0, plan.mask)
             assertFalse(plan.cameraActive)

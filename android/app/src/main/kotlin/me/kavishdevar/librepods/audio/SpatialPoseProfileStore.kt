@@ -12,7 +12,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class SpatialPoseProfileKey(val macAddress: String, val rawRole: List<Int>,
-    val modelNumber: String, val firmware: String, val formatVersion: Int = 1)
+    val modelNumber: String, val firmware: String, val formatVersion: Int = 1) {
+    // Keep the entire role in the runtime key. Only the stored Pro 3 mounting basis
+    // survives changes to Secondary Connected and Quickdisconnect Enabled.
+    val persistedRole: List<Int> get() {
+        val knownFlags = rawRole.size == 4 && rawRole[2] in 0..1 && rawRole[3] in 0..1
+        return if (knownFlags && spatialPoseModelIdentity(modelNumber) == AirPodsModel.AIRPODS_PRO_3.name)
+            rawRole.take(2) else rawRole
+    }
+}
 
 internal fun spatialPoseModelIdentity(modelNumber: String): String =
     if (modelNumber in AirPodsSpecs.getSpec(AirPodsModel.AIRPODS_PRO_3).modelNumbers)
@@ -68,23 +76,37 @@ internal class SpatialPoseProfileStore(private val preferences: SharedPreference
         profile
     }.getOrNull()
 
-    private fun legacyIdentities(key: SpatialPoseProfileKey): List<JSONObject> =
-        if (spatialPoseModelIdentity(key.modelNumber) == AirPodsModel.AIRPODS_PRO_3.name)
-            AirPodsSpecs.getSpec(AirPodsModel.AIRPODS_PRO_3).modelNumbers.mapNotNull { identity(key, it) }
-        else emptyList()
+    private fun legacyIdentities(key: SpatialPoseProfileKey): List<JSONObject> {
+        val model = AirPodsModel.AIRPODS_PRO_3
+        if (spatialPoseModelIdentity(key.modelNumber) != model.name) return emptyList()
+        val aliases = AirPodsSpecs.getSpec(model).modelNumbers
+        val role = key.persistedRole
+        if (role == key.rawRole) return aliases.mapNotNull { identity(key, it) }
+        // Earlier installations may hold several flag variants. Only an unambiguous
+        // validated basis may be reused until the user saves a new calibration.
+        return buildList {
+            for (secondary in 0..1) for (quickDisconnect in 0..1) {
+                val oldRole = role + secondary + quickDisconnect
+                for (alias in aliases + model.name) identity(key, alias, oldRole)?.let(::add)
+            }
+        }
+    }
 
-    private fun identity(key: SpatialPoseProfileKey, modelIdentity: String = spatialPoseModelIdentity(key.modelNumber)): JSONObject? {
+    private fun identity(key: SpatialPoseProfileKey, modelIdentity: String = spatialPoseModelIdentity(key.modelNumber),
+                         role: List<Int> = key.persistedRole): JSONObject? {
         if (key.formatVersion != 1 || key.rawRole.size !in 1..64 || key.rawRole.first() !in 1..2 ||
             key.rawRole.any { it !in 0..255 } || key.modelNumber.isBlank() || key.firmware.isBlank() ||
             key.modelNumber.length > 256 || key.firmware.length > 256) return null
         val address = runCatching { MacAddress(key.macAddress).value.uppercase(Locale.ROOT) }.getOrNull() ?: return null
         if (address in setOf("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF")) return null
-        return JSONObject().put("mac", address).put("role", JSONArray(key.rawRole))
-            .put("model_number", modelIdentity).put("firmware", key.firmware).put("format", key.formatVersion)
+        val format = if (role.size < key.rawRole.size) 2 else key.formatVersion
+        return JSONObject().put("mac", address).put("role", JSONArray(role))
+            .put("model_number", modelIdentity).put("firmware", key.firmware).put("format", format)
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
     private fun storageKey(identity: JSONObject): String = MessageDigest.getInstance("SHA-256")
-        .digest(identity.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        .digest(identity.toString().toByteArray(Charsets.UTF_8)).toHexString()
 }
 
 private fun decode(text: String?, identity: JSONObject): SpatialPoseProfile? {

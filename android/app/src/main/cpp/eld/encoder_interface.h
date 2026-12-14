@@ -137,6 +137,7 @@ struct EncoderHealth {
     bool active = false;
     bool failed = false;
     uint8_t peer[6]{};
+    bool resetting = false; // Inactive during feeding reset/flush, never during teardown.
 };
 
 enum class EncoderClockPhase : uint32_t {

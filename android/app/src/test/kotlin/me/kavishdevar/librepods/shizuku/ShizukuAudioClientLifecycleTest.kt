@@ -103,6 +103,30 @@ class ShizukuAudioClientLifecycleTest {
         }
     }
 
+    @Test fun delayedWearEventsCannotReleaseAnotherPauseOrAnExplicitRestart() = runBlocking<Unit> {
+        val client = ShizukuAudioClient(context)
+        val bridge = Bridge()
+        val address = "AA:BB:CC:DD:EE:FF"
+        val previous = { true }
+        val current = { true }
+        `when`(bridge.remote.pauseOwnedMedia(eq(address), any())).thenReturn(true)
+        `when`(bridge.remote.finishOwnedMedia(any(), eq(true))).thenReturn(true)
+        try {
+            accept.invoke(client, bridge.binder, 0, true)
+            assertTrue(client.pauseOwnedMedia(address, current))
+            client.cancelWearPause(previous)
+            assertFalse(client.finishOwnedMedia(true, previous))
+            assertTrue(client.finishOwnedMedia(true, current))
+            assertTrue(client.pauseOwnedMedia(address, current))
+            client.cancelWearPause(current)
+            assertTrue(client.restartOwnedMedia(address, current) {
+                client.cancelWearPause(current)
+                assertFalse(client.finishOwnedMedia(true, current))
+            })
+            verify(bridge.remote, times(2)).finishOwnedMedia(any(), eq(true))
+        } finally { client.close(); shadowOf(Looper.getMainLooper()).idle() }
+    }
+
     @Test fun failedWearPausesDoNotBlockAnExplicitRestart() = runBlocking<Unit> {
         val client = ShizukuAudioClient(context)
         val bridge = Bridge()

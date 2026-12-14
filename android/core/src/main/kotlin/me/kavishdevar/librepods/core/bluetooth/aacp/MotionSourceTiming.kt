@@ -5,6 +5,27 @@ import me.kavishdevar.librepods.core.data.apple.BuddyState
 import me.kavishdevar.librepods.core.data.apple.MotionReport
 import me.kavishdevar.librepods.core.data.apple.motionCounterStep
 import java.util.function.LongSupplier
+import kotlin.math.roundToInt
+
+/** A read-only count. Compare only uninterrupted snapshots from the same source and rate. */
+class MotionDelivery(
+    private val epoch: Any,
+    private val count: Long,
+    val requestedIntervalUs: Long,
+    private val freshCount: Long? = null,
+) {
+    fun rateSince(before: MotionDelivery?, elapsedNanos: Long): Int? =
+        rate(before, elapsedNanos, count, before?.count)
+
+    fun freshRateSince(before: MotionDelivery?, elapsedNanos: Long): Int? =
+        rate(before, elapsedNanos, freshCount, before?.freshCount)
+
+    private fun rate(before: MotionDelivery?, elapsedNanos: Long, current: Long?, previous: Long?): Int? {
+        if (before == null || before.epoch !== epoch || requestedIntervalUs != before.requestedIntervalUs) return null
+        if (current == null || previous == null || current < previous || elapsedNanos <= 0) return null
+        return ((current - previous) * 1e9 / elapsedNanos).roundToInt()
+    }
+}
 
 /** Constant-space timing before StateFlow conflation; no packet, identity, or pose history. */
 internal class MotionSourceTiming {
@@ -61,6 +82,9 @@ internal class MotionSourceTiming {
     private var reads = 0L
     private var readBytes = 0L
     private var motionReports = 0L
+    private var freshReports = 0L
+    private var latestTimestamp = 0L
+    private var activeSource: Any? = null
     private var deviceClockNonIncreasing = 0L
     private var counterNonUnitSteps = 0L
     private var counterWrap16Count = 0L
@@ -71,6 +95,10 @@ internal class MotionSourceTiming {
     private var intervalChanges = 0L
     private var lastIntervalChange = 0L
     private var active = false
+    private var deliveryEpoch = Any()
+
+    @Synchronized fun delivery(): MotionDelivery? =
+        if (active) MotionDelivery(deliveryEpoch, motionReports, motionIntervalUs, freshReports) else null
     private var previousActiveRead = 0L
     private var previousActivePublish = 0L
     private var previousActiveIntervalChanges = 0L
@@ -173,6 +201,9 @@ internal class MotionSourceTiming {
     @Synchronized fun motionStarted(intervalUs: Int, atNanos: Long) {
         if (atNanos <= 0 || intervalUs <= 0) return
         motionStarts++
+        deliveryEpoch = Any()
+        activeSource = null
+        latestTimestamp = 0L
         lastMotionStart = atNanos
         lastMotionStartIntervalUs = intervalUs.toLong()
         motionIntervalUs = intervalUs.toLong()
@@ -189,6 +220,7 @@ internal class MotionSourceTiming {
         if (atNanos <= 0 || intervalUs <= 0) return
         motionIntervalUs = intervalUs.toLong()
         intervalChanges++
+        deliveryEpoch = Any()
         lastIntervalChange = atNanos
     }
 
@@ -205,12 +237,24 @@ internal class MotionSourceTiming {
     }
 
     /** Called for every parsed delivery, including reports a downstream StateFlow may conflate. */
-    @Synchronized fun motionPublished(report: MotionReport?, readAtNanos: Long, publishedAtNanos: Long) {
+    @Synchronized fun motionPublished(report: MotionReport?, readAtNanos: Long, publishedAtNanos: Long, source: Any? = null) {
         if (report == null || readAtNanos <= 0 || publishedAtNanos < readAtNanos) return
         motionReports++
         publishDelay.add(publishedAtNanos - readAtNanos, publishedAtNanos)
         val device = report.timestampNs
         if (active) {
+            // A new primary can start a different clock. Replayed reports on the same one
+            // still count as transport deliveries, even when they have no new timestamp.
+            if (source !== activeSource) {
+                if (activeSource != null) deliveryEpoch = Any()
+                activeSource = source
+                latestTimestamp = 0L
+                previousActiveDevice = null
+            }
+            if (device != null && device > latestTimestamp) {
+                latestTimestamp = device
+                freshReports++
+            }
             if (previousActivePublish > 0) {
                 val gap = publishedAtNanos - previousActivePublish
                 // A successful rate write inside this gap makes its interval regime mixed.
@@ -246,6 +290,7 @@ internal class MotionSourceTiming {
         put("reads", reads)
         put("read_bytes", readBytes)
         put("motion_reports", motionReports)
+        put("active_fresh_timestamps", freshReports)
         put("device_clock_non_increasing", deviceClockNonIncreasing)
         put("counter_non_unit_steps", counterNonUnitSteps)
         put("counter_wrap16_count", counterWrap16Count)

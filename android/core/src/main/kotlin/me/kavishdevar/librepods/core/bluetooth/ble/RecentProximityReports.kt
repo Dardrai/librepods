@@ -6,7 +6,7 @@ import me.kavishdevar.librepods.core.devices.AirPodsModel
 class RecentProximityReports {
     private data class Snapshot(val address: String, val manufacturer: ByteArray,
         val observedNanos: Long, val observedAt: Long)
-    data class Observation(val report: ProximityReport, val observedNanos: Long)
+    data class Observation(val report: ProximityReport, val observedNanos: Long, val observedAt: Long)
     private val snapshots = mutableListOf<Snapshot>()
 
     fun observe(address: String, manufacturer: ByteArray, observedNanos: Long, observedAt: Long, nowNanos: Long) {
@@ -26,7 +26,7 @@ class RecentProximityReports {
         expire(nowNanos)
         return snapshots.sortedBy { it.observedNanos }.mapNotNull { snapshot ->
             ProximityReport.decode(snapshot.address, snapshot.manufacturer, irk, encryption, snapshot.observedAt)
-                ?.let { Observation(it, snapshot.observedNanos) }
+                ?.let { Observation(it, snapshot.observedNanos, snapshot.observedAt) }
         }
     }
 

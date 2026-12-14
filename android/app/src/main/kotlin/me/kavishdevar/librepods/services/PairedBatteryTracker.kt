@@ -115,7 +115,7 @@ internal class PairedBatteryTracker(
                 device.state.value.magicKeys[MagicKeyType.ENC_KEY]?.contentEquals(encryption) != true) return
             val observation = recentProximityReports.matching(irk, encryption, SystemClock.elapsedRealtimeNanos()).lastOrNull() ?: return
             if (observation.observedNanos <= (pairedObservations[device.macAddress] ?: -1L)) return
-            device.receiveNearbyBattery(observation.report.batteries)
+            device.receiveNearbyBattery(observation.report.batteries, observation.observedAt)
             pairedObservations[device.macAddress] = observation.observedNanos
             islandWindow().updatePairedBattery(device, observation.report.model)
         }

@@ -607,6 +607,33 @@ class FirmwareUpdateSessionTest {
         assertTrue(f.writes.none { it.type in setOf(5, 0x11, 0x0a) })
     }
 
+    @Test fun passiveCaseChargeReportSurvivesActiveVersionReplyDeferredUntilAfterMtic() {
+        val archive = MticDiagnosticsArchive().apply { setEnabled(true) }
+        val f = Fixture(readOnly = true, readBatteryHealth = true, diagnosticsArchive = archive)
+        f.info(0, "A3063", 47)
+        f.identify(1, "A3122", words(0, 5))
+        f.version(1, 6, 0, 0)
+        val payload = ByteBuffer.allocate(61).order(ByteOrder.LITTLE_ENDIAN).apply {
+            position(0x15)
+            put("9B47".toByteArray())
+            putInt(0x25, 0xf0001).put(0x29, 3).put(0x2a, 21).put(0x2b, 91).putShort(0x2f, 270)
+        }
+        val row = MticDiagnosticTestData.Row(MticDiagnosticTestData.metadata(0xf0001, "A3122"), payload.array())
+        val source = MticDiagnosticTestData.asset(listOf(row))
+        f.send(1, 5, source.offer)
+        f.completeMtic(1, source.bytes)
+        assertNull(f.diagnostics.single().activeFirmware)
+        val report = archive.state.value.reports.single()
+        assertEquals(MticValues.Charge(3, 270, MticValues.Levels(21, 91), null, null), report.report.values)
+        val beforeAck = f.writes.size
+        f.send(1, 0x0f, words(1, 1))
+        assertArrayEquals(words(0, 5), f.writes.drop(beforeAck).single { it.peer == 1 && it.type == 3 }.body)
+        f.version(1, 5, 9, 47)
+        assertEquals("9B47", f.updates.last { it.endpointId == 1 }.active)
+        assertEquals(listOf(report), archive.state.value.reports)
+        assertTrue(f.writes.none { it.type in setOf(5, 7, 0x0a) })
+    }
+
     @Test fun optOutDuringTransferKeepsBatteryReadingsAndDiscardsRawStaging() {
         val archive = MticDiagnosticsArchive().apply { setEnabled(true) }
         val f = Fixture(readOnly = true, readBatteryHealth = true, diagnosticsArchive = archive)

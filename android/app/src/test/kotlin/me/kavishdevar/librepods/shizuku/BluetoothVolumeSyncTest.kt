@@ -286,6 +286,85 @@ class BluetoothVolumeSyncTest {
         assertEquals(1, audio.writes.count { it == "volume:0" })
     }
 
+    @Test fun aRejectedFirstRampStepCanResumeFromOurConfirmedMuteAtTheOriginalCeiling() {
+        audio.volume = 6
+        loseSync()
+        audio.volume = 15
+        audio.afterWrite = { if (it == 1) throw SecurityException("Rejected") else audio.volume = it }
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1"), audio.writes)
+        elapsed += 750
+        audio.afterWrite = { audio.volume = it }
+        assertTrue(check())
+        assertEquals(6, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1") + (1..6).map { "volume:$it" }, audio.writes)
+    }
+
+    @Test fun aLateFirstRampStepResumesAtTheNextIndexWithoutReplayingTheWrite() {
+        loseSync()
+        audio.afterWrite = { if (it != 1) audio.volume = it }
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        elapsed += 750
+        audio.volume = 1
+        audio.afterWrite = { audio.volume = it }
+        assertTrue(check())
+        assertEquals(11, audio.volume)
+        assertEquals(listOf("volume:0", "absolute") + (1..11).map { "volume:$it" }, audio.writes)
+    }
+
+    @Test fun deliberateMuteAfterAConfirmedStepIsNeverMistakenForOurEarlierZero() {
+        loseSync()
+        audio.afterWrite = { if (it == 2) throw SecurityException("Rejected") else audio.volume = it }
+        assertFalse(check())
+        assertEquals(1, audio.volume)
+        audio.volume = 0
+        audio.afterWrite = { audio.volume = it }
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1", "volume:2"), audio.writes)
+    }
+
+    @Test fun aWriteAppliedBeforeAnExceptionCannotOverrideASubsequentMute() {
+        loseSync()
+        audio.afterWrite = { audio.volume = it; if (it == 1) error("Reply lost") }
+        assertFalse(check())
+        assertEquals(1, audio.volume)
+        audio.volume = 0
+        audio.afterWrite = { audio.volume = it }
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1"), audio.writes)
+    }
+
+    @Test fun aRouteVisitChangeAfterARejectedFirstStepCannotUnmuteTheReturningOutput() {
+        loseSync()
+        audio.afterWrite = { if (it == 1) throw SecurityException("Rejected") else audio.volume = it }
+        assertFalse(check())
+        sync.selectRoute("00:11:22:33:44:66")
+        sync.selectRoute(address)
+        audio.afterWrite = { audio.volume = it }
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1"), audio.writes)
+    }
+
+    @Test fun losingTheSoleMediaRouteDuringAnUnconfirmedStepCancelsTheRamp() {
+        loseSync()
+        audio.afterWrite = { if (it == 1) audio.routeCount = 2 else audio.volume = it }
+        assertFalse(check())
+        audio.routeCount = 1
+        audio.afterWrite = { audio.volume = it }
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1"), audio.writes)
+    }
+
     @Test fun aRejectedOrNeverAppliedMuteNeverEnablesAbsoluteVolume() {
         loseSync()
         audio.afterWrite = {}

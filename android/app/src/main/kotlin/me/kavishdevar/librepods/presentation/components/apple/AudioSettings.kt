@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
@@ -63,7 +62,7 @@ fun audioSettingsSection(
     adaptiveVolumeEnabled: Boolean = true,
     conversationAwarenessEnabled: Boolean = true,
     loudSoundReductionEnabled: Boolean = false,
-    spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
+    spatialAudioSection: StyledListSection? = null,
     gameModeTargetMs: Int? = null,
     onGameModeTargetChanged: (Int) -> Unit = {},
     gameModeAdaptiveBuffer: Boolean? = null,
@@ -72,10 +71,10 @@ fun audioSettingsSection(
     onGameModeAdaptiveBufferChanged: (Boolean) -> Unit = {},
 ): StyledListSection? {
     val anySettingShown = adaptiveVolumeCapability || conversationAwarenessCapability || loudSoundReductionCapability ||
-        customEqCapability || gameModeVisible || spatialAudioContent != null
+        customEqCapability || gameModeVisible || spatialAudioSection != null
     if (!anySettingShown) return null
     return styledListSection(key = "audio", title = stringResource(R.string.audio)) {
-        spatialAudioContent?.invoke(this)
+        spatialAudioSection?.let { items.addAll(it.rows) }
         if (gameModeVisible) {
             KeyedRow("game-mode", "toggle") {
                 styledToggle(

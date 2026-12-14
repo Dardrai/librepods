@@ -22,6 +22,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
@@ -57,6 +58,17 @@ class AacpConversationEventsTest {
         assertFalse(device.state.value.customEqReported)
     }
 
+    @Test fun repeatedCurveDuringEqWriteRemainsAuthoritative() = withTransport { device, socket ->
+        val report = byteArrayOf(4, 0, 4, 0, 0x63, 0, 5, 0, 1, 2, 70, 50, 50)
+        device.aacp.processPacket(report, socket)
+        val original = device.state.value.customEq
+        val output = Shadow.extract<ProtocolReportSocketShadow>(socket).output
+        output.beforeWrite = { device.aacp.processPacket(report.copyOf(), socket) }
+        assertTrue(device.aacp.setCustomEq(original.copy(low = 60), socket))
+        assertEquals(original, device.state.value.customEq)
+        assertNull(device.state.value.requestedCustomEq)
+    }
+
     @Test fun uiWritesNeverBlockMainAndAdaptiveBurstKeepsFinalValue() = withTransport { device, socket ->
         val app = mock(AppDataRepository::class.java)
         `when`(app.state).thenReturn(MutableStateFlow(AppStateEntity()))
@@ -85,6 +97,41 @@ class AacpConversationEventsTest {
         } }
         assertEquals(listOf(mode.value to 4, strength.value to 95),
             output.bytes.toByteArray().toList().chunked(11).map { it[6] to it[7].toInt() })
+    }
+
+    @Test fun queuedOffSelectionIsCancelledWhenAllowOffIsWithdrawn() = withTransport { device, socket ->
+        device.loadInitialState(device.state.value, device.settings.value, device.metadata.value.copy(
+            model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063", version1 = "9B47"))
+        val output = Shadow.extract<ProtocolReportSocketShadow>(socket).output
+        val next = ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG
+        fun allowOff(value: Byte) = byteArrayOf(4, 0, 4, 0, 9, 0,
+            ControlCommandIdentifier.ALLOW_OFF_OPTION.value, value, 0, 0, 0)
+        device.aacp.processPacket(allowOff(1), socket)
+        synchronized(socket) {
+            assertTrue(device.aacp.queueUiControl(ControlCommandIdentifier.LISTENING_MODE, byteArrayOf(1)))
+            device.aacp.processPacket(allowOff(2), socket)
+            assertTrue(device.aacp.queueUiControl(next, byteArrayOf(1)))
+        }
+        runBlocking { withTimeout(3_000) {
+            while (output.bytes.size() < 11) kotlinx.coroutines.delay(10)
+        } }
+        assertEquals(next.value, output.bytes.toByteArray()[6])
+    }
+
+    @Test fun physicalModeChangeAndReturnRetireUnsentAdaptiveDrag() = withTransport { device, socket ->
+        val output = Shadow.extract<ProtocolReportSocketShadow>(socket).output
+        val next = ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG
+        device.aacp.processPacket(modeReport(4), socket)
+        synchronized(socket) {
+            assertTrue(device.aacp.queueUiControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, byteArrayOf(79)))
+            device.aacp.processPacket(modeReport(3), socket)
+            device.aacp.processPacket(modeReport(4), socket)
+            assertTrue(device.aacp.queueUiControl(next, byteArrayOf(1)))
+        }
+        runBlocking { withTimeout(3_000) {
+            while (output.bytes.size() < 11) kotlinx.coroutines.delay(10)
+        } }
+        assertEquals(next.value, output.bytes.toByteArray()[6])
     }
 
     @Test fun queuedEditsCannotWriteToAReplacementSocket() = withTransport { device, socket ->
@@ -260,6 +307,8 @@ class AacpConversationEventsTest {
             resume.complete(Unit)
             assertEquals(stages, events.map { it.stage })
             assertTrue(events.all { it.sourceSocket === socket })
+            assertTrue(events.all { it.sourceSession == device.state.value.controlSession &&
+                it.ownerGeneration == device.state.value.stemOwnerGeneration })
         } finally { subscriber.cancel() }
     }
 
@@ -290,6 +339,10 @@ class AacpConversationEventsTest {
             assertEquals(listOf(1, 1), events.map { it.stage })
             assertSame(original, events[0].sourceSocket)
             assertSame(replacement, events[1].sourceSocket)
+            val active = device.state.value
+            device.aacp.processPacket(report(4), original)
+            assertSame(active, device.state.value)
+            assertEquals(listOf(1, 1), events.map { it.stage })
         } finally { subscriber.cancel(); replacement.close() }
     }
 
@@ -302,6 +355,9 @@ class AacpConversationEventsTest {
             for (size in 0 until 10) device.aacp.processPacket(report(1).copyOf(size), socket)
             device.aacp.processPacket(report(1).also { it[0] = 1 }, socket)
             device.aacp.processPacket(report(1).also { it[5] = 1 }, socket)
+            for (index in 6..8) device.aacp.processPacket(report(1).also { it[index] = -1 }, socket)
+            device.aacp.processPacket(report(1) + 0, socket)
+            for (stage in listOf(0, 5, 10, 255)) device.aacp.processPacket(report(stage), socket)
             assertSame(beforeMalformed, device.state.value)
             assertTrue(events.isEmpty())
             assertTrue(device.aacp.disconnect(socket))
@@ -334,7 +390,11 @@ class AacpConversationEventsTest {
             assertEquals(stage, device.state.value.conversationAwarenessState)
             assertEquals((index + 1).toLong(), device.state.value.conversationAwarenessSequence)
         }
-        for (stage in listOf(0, 4, 6, 7, 8, 9)) {
+        val active = device.state.value
+        device.aacp.processPacket(report(4).also { it[8] = 0 }, socket)
+        device.aacp.processPacket(report(5), socket)
+        assertSame("Unrecognized packets cannot end a live conversation", active, device.state.value)
+        for (stage in listOf(4, 6, 7, 8, 9)) {
             device.aacp.processPacket(report(stage), socket)
             assertEquals(stage, device.state.value.conversationAwarenessState)
             assertEquals("A coalesced terminal must retain evidence of the active speech", 4L,
@@ -441,7 +501,7 @@ class AacpConversationEventsTest {
         } finally { replacement.close() }
     }
 
-    private fun report(stage: Int) = byteArrayOf(4, 0, 4, 0, 0x4b, 0, 0, 0, 0, stage.toByte())
+    private fun report(stage: Int) = byteArrayOf(4, 0, 4, 0, 0x4b, 0, 2, 0, 1, stage.toByte())
     private fun modeReport(mode: Int) = byteArrayOf(4, 0, 4, 0, 9, 0,
         ControlCommandIdentifier.LISTENING_MODE.value, mode.toByte(), 0, 0, 0)
 

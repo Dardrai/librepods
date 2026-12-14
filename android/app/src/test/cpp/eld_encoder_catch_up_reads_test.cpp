@@ -209,6 +209,76 @@ void delayed_shortage_cases() {
     }
 }
 
+void late_shortage_cases() {
+    // Tick 23 is too late to charge ticks 21-23 to PCM. Only the subsequent
+    // on-time misses (24-30) can expire. A full transmit queue isn't a read.
+    for (bool blocked : {false, true}) {
+        begin_case();
+        pcm_available = 0;
+        if (blocked) encoder->queue_length(12);
+        tick(23);
+        if (blocked) encoder->queue_length(0);
+        for (unsigned i = 24; i <= 30; ++i) tick(i);
+        assert(eld::encoder_status().underflows == (blocked ? 7 : 8));
+        assert(!eld::encoder_status().pcm_shortage_expirations);
+        pcm_available = 10 * kTestPcmBytes;
+        tick(31);
+        const auto status = eld::encoder_status();
+        if (blocked) {
+            // The first actual read at 24 was late. The six remaining
+            // misses are still within the bounded repayment window.
+            assert(status.queue_deferrals == 1 && !status.pcm_shortage_expirations);
+            assert(status.packets == 25 && pcm_available == 6 * kTestPcmBytes);
+        } else {
+            assert(status.pcm_shortage_expirations == 1 && status.pcm_shortage_expired_aus == 7);
+            assert(status.packets == 22 && pcm_available == 9 * kTestPcmBytes);
+        }
+    }
+
+    // With PCM already available, the late callback repays timer debt only.
+    begin_case(); pcm_available = 3 * kTestPcmBytes; tick(23);
+    assert(!pcm_available && !eld::encoder_status().underflows);
+    assert(!eld::encoder_status().pcm_shortage_expirations && timestamps.back() == 23 * 480);
+
+    // Pressure between reads retires the old timer even if credits return
+    // before another callback. Only misses after pressure may be repaid.
+    begin_case(); pcm_available = 0; tick(21); tick(22);
+    encoder->queue_length(12); encoder->queue_length(0);
+    tick(23); pcm_available = 4 * kTestPcmBytes; tick(24);
+    assert(pcm_available == 2 * kTestPcmBytes && eld::encoder_status().packets == 23);
+}
+
+void clock_during_shortage_cases() {
+    // 11 ms / 8 ms is also the normal-buffer correction for a 158 ms report.
+    for (unsigned interval : {9U, 11U}) {
+        auto run = [interval](bool miss) {
+            begin_case();
+            const auto generation = eld::encoder_status().generation;
+            pcm_available = miss ? 0 : kTestPcmBytes;
+            tick(21);
+            eld::EncoderClockAdmission admission;
+            monotonic_now = 1215000;
+            auto serial = eld::encoder_clock_begin_checked(target_peer, 6, generation, interval, 8, &admission);
+            if (miss) assert(!serial && admission.reason == eld::EncoderClockRejection::DueDebt);
+            else assert(serial && admission.reason == eld::EncoderClockRejection::None);
+            const auto before = opportunities;
+            pcm_available = (miss ? 2 : 1) * kTestPcmBytes;
+            tick(22);
+            assert(!pcm_available && opportunities == before + 1 && timestamps.back() == 22 * 480);
+            if (miss) serial = eld::encoder_clock_begin_checked(target_peer, 6, generation, interval, 8, &admission);
+            assert(serial && admission.reason == eld::EncoderClockRejection::None);
+            for (unsigned i = 23; i <= 100; ++i) {
+                pcm_available += kTestPcmBytes;
+                tick(i);
+            }
+            assert(eld::encoder_clock_cancel(serial));
+            return pcm_available;
+        };
+        const auto control = run(false);
+        assert(run(true) == control);
+    }
+}
+
 void retirement_and_starvation_cases() {
     begin_case(); pcm_available = kTestPcmBytes; tick(23);
     const auto normal = reads, tries = try_reads;
@@ -552,6 +622,8 @@ int main() {
     ordered_partial_cases();
     elapsed_budget_cases();
     delayed_shortage_cases();
+    late_shortage_cases();
+    clock_during_shortage_cases();
     retirement_and_starvation_cases();
     pair_and_clock_cases();
     clock_shortage_read_cases();

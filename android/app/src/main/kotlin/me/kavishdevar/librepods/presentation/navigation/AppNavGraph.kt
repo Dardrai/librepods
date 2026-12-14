@@ -18,6 +18,7 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
+import me.kavishdevar.librepods.presentation.screens.apple.RefreshStemDiscovery
 
 @Composable
 fun AppNavGraph(
@@ -27,6 +28,7 @@ fun AppNavGraph(
     updatesShown: () -> Unit = {},
     onboardingComplete: () -> Unit = {},
     refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult,
+    refreshStemDiscovery: RefreshStemDiscovery? = null,
 ) {
     val devices by devicesState
     val latestDevices by rememberUpdatedState(devices)
@@ -89,7 +91,8 @@ fun AppNavGraph(
                     showReleaseNotes = showReleaseNotes,
                     updatesShown = updatesShown,
                     onboardingComplete = onboardingComplete,
-                    refreshDeviceSettings = refreshDeviceSettings
+                    refreshDeviceSettings = refreshDeviceSettings,
+                    refreshStemDiscovery = refreshStemDiscovery,
                 )
             }
         },

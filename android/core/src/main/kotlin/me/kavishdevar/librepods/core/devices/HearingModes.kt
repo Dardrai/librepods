@@ -5,6 +5,15 @@ import java.nio.ByteOrder
 
 enum class HearingMode { HEARING_AID, MEDIA_ASSIST }
 
+/** Use the same restore and accommodations checks in both editors and at dispatch. */
+fun AppleState.hearingModeRequestAllowed(enabled: Boolean): Boolean {
+    val edit = accommodationsRequest
+    if (hearingRestoreUnconfirmed || edit.pending) return false
+    if (!enabled) return true
+    return edit.requested == null && (edit.result != AccommodationsResult.UNCONFIRMED ||
+        edit.editable(hearingModes.accommodationsReport(controlSession)))
+}
+
 /** Only complete reports from the current control transport can authorize a mode change. */
 data class HearingModes internal constructor(
     internal val hearingReport: ByteArray? = null,

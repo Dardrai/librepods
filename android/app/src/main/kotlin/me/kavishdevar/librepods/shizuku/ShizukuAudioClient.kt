@@ -54,6 +54,7 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
         val exclusiveMedia: Boolean = false) {
         val active = AtomicBoolean(true)
         fun updateCurrent(current: () -> Boolean) { stillCurrent = current }
+        fun belongsTo(expected: () -> Boolean) = !exclusiveMedia && stillCurrent === expected
         fun current() = active.get() && job?.isActive != false && runCatching { stillCurrent() }.getOrDefault(false)
         val owner = object : IPlaybackRecoveryOwner.Stub() {
             override fun isCurrent() = AudioBridgeRules.helperOwnsRequest(helperUid, Binder.getCallingUid()) && current()
@@ -288,9 +289,17 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
         }
     }
 
-    suspend fun finishOwnedMedia(resume: Boolean): Boolean {
+    internal fun cancelWearPause(expected: () -> Boolean) {
         val request = synchronized(lock) {
-            mediaRequest?.takeUnless { it.exclusiveMedia }?.also { mediaRequest = null }
+            mediaRequest?.takeIf { it.belongsTo(expected) }?.also { mediaRequest = null }
+        } ?: return
+        releaseMediaRequest(request)
+    }
+
+    suspend fun finishOwnedMedia(resume: Boolean, expected: (() -> Boolean)? = null): Boolean {
+        val request = synchronized(lock) {
+            mediaRequest?.takeIf { !it.exclusiveMedia && (expected == null || it.belongsTo(expected)) }
+                ?.also { mediaRequest = null }
         } ?: return false
         return try { withContext(Dispatchers.IO) { ipc.withLock {
             request.remote.finishOwnedMedia(request.owner, resume && request.active.get())

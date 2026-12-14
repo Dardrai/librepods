@@ -29,13 +29,17 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import kotlin.io.encoding.ExperimentalEncodingApi
+import me.kavishdevar.librepods.core.devices.AppleSettings
 
 // TODO: fragile play/pause, don't refactor unless needed. userPlayedMedia and iPaused etc. probably should not be here
 object MediaController {
     private val conversationVolume = ConversationVolume()
     private var volumeTransition: Runnable? = null
+    private var fitVolumeActive = false
     private var conversationAddress: String? = null
-    private var conversationPausedMedia = false
+    private enum class ConversationPause { NONE, REQUESTED, PAUSED }
+    private var conversationPause = ConversationPause.NONE
+    private const val CONVERSATION_RELEASE_MS = 300L
     private var microphoneCaptureActive = false
     private val mediaAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
     private lateinit var audioManager: AudioManager
@@ -81,6 +85,7 @@ object MediaController {
             super.onPlaybackConfigChanged(configs)
             val now = SystemClock.uptimeMillis()
             val isActive = audioManager.isMusicActive
+            observeConversationPlayback(isActive)
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
 
             if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L) {
@@ -235,11 +240,9 @@ object MediaController {
     }
 
     @Synchronized
-    fun sendPause(force: Boolean = false) {
+    fun sendPause(force: Boolean = false): Boolean {
         Log.d("MediaController", "Sending pause with iPausedTheMedia: $iPausedTheMedia, userPlayedTheMedia: $userPlayedTheMedia, isMusicActive: ${audioManager.isMusicActive}, force: $force")
         if ((audioManager.isMusicActive) && (!userPlayedTheMedia || force)) {
-            iPausedTheMedia = if (force) audioManager.isMusicActive else true
-            userPlayedTheMedia = false
             audioManager.dispatchMediaKeyEvent(
                 KeyEvent(
                     KeyEvent.ACTION_DOWN,
@@ -252,8 +255,12 @@ object MediaController {
                     KeyEvent.KEYCODE_MEDIA_PAUSE
                 )
             )
+            iPausedTheMedia = true
+            userPlayedTheMedia = false
             lastSelfActionAt = SystemClock.uptimeMillis()
+            return true
         }
+        return false
     }
 
     @Synchronized
@@ -297,41 +304,66 @@ object MediaController {
     }
 
     @Synchronized
-    fun startSpeaking(stage: Int, owner: Any, address: String, percent: Int, relative: Boolean, pauseMusic: Boolean, reducedPercent: Int) {
-        if (stage !in 1..3 || (stage != 1 && (!conversationVolume.owns(owner) || !conversationVolume.speaking))) return
-        if (!conversationVolume.owns(owner)) {
-            conversationVolume.owner?.let { cancelConversation(it, restoreVolume = false) }
+    private fun observeConversationPlayback(active: Boolean) {
+        if (conversationPause == ConversationPause.REQUESTED && !active) {
+            conversationPause = ConversationPause.PAUSED
+        } else if (conversationPause == ConversationPause.PAUSED && active) {
+            // Playback was restarted independently. A later manual pause must stay paused.
+            clearConversationPause()
         }
+    }
+
+    private fun clearConversationPause() {
+        if (conversationPause != ConversationPause.NONE) iPausedTheMedia = false
+        conversationPause = ConversationPause.NONE
+    }
+
+    @Synchronized
+    fun startSpeaking(stage: Int, owner: Any, address: String, settings: AppleSettings) {
+        if (fitVolumeActive || microphoneCaptureActive || !settings.validConversationLevels() ||
+            audioManager.mode != AudioManager.MODE_NORMAL) return
+        if (stage !in 1..3 || (stage != 1 && (!conversationVolume.owns(owner) || !conversationVolume.speaking))) return
+        // An event from another connected pair must not retire the selected pair's fade.
         if (!isMediaRoute(address)) {
             cancelConversation(owner, restoreVolume = false)
             return
         }
-        conversationAddress = address
-        val first = !conversationVolume.speaking
-        if (!conversationVolume.begin(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
-            audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-            percent, relative, stage, owner, microphoneCaptureActive, reducedPercent)) return
-        runVolumeTransition(owner)
-        if (first && pauseMusic) {
-            conversationPausedMedia = audioManager.isMusicActive
-            sendPause(force = true)
+        if (!conversationVolume.owns(owner)) {
+            conversationVolume.owner?.let { cancelConversation(it, restoreVolume = false) }
         }
+        val first = !conversationVolume.speaking
+        // Speech is also reported during silent sensor checks and with the player idle.
+        if (first && conversationPause == ConversationPause.NONE && !audioManager.isMusicActive) return
+        if (!conversationVolume.begin(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
+            audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), settings.conversationAwarenessVolume,
+            settings.relativeConversationAwarenessVolumeEnabled, stage, owner,
+            reducedPercent = settings.conversationAwarenessReducedVolume,
+            pauseMusic = settings.conversationAwarenessPauseMusicEnabled)) return
+        conversationAddress = address
+        if (!conversationVolume.pauseOnly) clearConversationPause()
+        if (first && conversationVolume.pauseOnly && conversationPause == ConversationPause.NONE &&
+            sendPause(force = true)) {
+            conversationPause = ConversationPause.REQUESTED
+        }
+        runVolumeTransition(owner)
     }
 
     @Synchronized
-    fun stopSpeaking(owner: Any) {
-        if (!conversationVolume.owns(owner)) return
+    fun stopSpeaking(owner: Any, canResume: () -> Boolean) {
+        if (!conversationVolume.owns(owner) || !conversationVolume.speaking) return
         if (!isMediaRoute(conversationAddress)) {
             cancelConversation(owner, restoreVolume = false)
             return
         }
-        val wasSpeaking = conversationVolume.speaking
-        if (conversationVolume.end(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC), owner)) runVolumeTransition(owner)
-        if (wasSpeaking && conversationPausedMedia) {
-            conversationPausedMedia = false
-            if (!audioManager.isMusicActive) sendPlay()
-            iPausedTheMedia = false
-        }
+        conversationVolume.end(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC), owner)
+        // Let adjacent phrases share one pause and one baseline. Duplicate terminal
+        // reports cannot push the release later, and a fresh start cancels it.
+        runVolumeTransition(owner, CONVERSATION_RELEASE_MS, canResume)
+    }
+
+    @Synchronized
+    fun retireConversationForCall() {
+        conversationVolume.owner?.let { cancelConversation(it) }
     }
 
     /** Retiring a transport must never resume media or restore another route's volume. */
@@ -350,15 +382,24 @@ object MediaController {
             }.onFailure { error -> Log.w("MediaController", "Could not restore conversation volume", error) }
         }
         conversationAddress = null
-        if (conversationPausedMedia) iPausedTheMedia = false
-        conversationPausedMedia = false
+        clearConversationPause()
     }
 
     @Synchronized
     internal fun withIdleMediaVolume(action: () -> Unit): Boolean {
-        if (microphoneCaptureActive || conversationVolume.speaking || volumeTransition != null) return false
+        if (fitVolumeActive || microphoneCaptureActive || conversationVolume.speaking || volumeTransition != null) return false
         action()
         return true
+    }
+
+    // Reserve alongside volume repair and conversation ducking, without holding the monitor during playback.
+    internal suspend fun <T> withFitVolume(action: suspend () -> T): T? {
+        if (!withIdleMediaVolume { fitVolumeActive = true }) return null
+        try {
+            return action()
+        } finally {
+            synchronized(this) { fitVolumeActive = false }
+        }
     }
 
     internal fun isMediaRoute(address: String?): Boolean = address != null && runCatching {
@@ -366,7 +407,7 @@ object MediaController {
             ?.equals(address, ignoreCase = true) == true
     }.getOrDefault(false)
 
-    private fun runVolumeTransition(owner: Any) {
+    private fun runVolumeTransition(owner: Any, delayMs: Long = 0L, canResume: () -> Boolean = { false }) {
         volumeTransition?.let(handler::removeCallbacks)
         volumeTransition = object : Runnable {
             override fun run() = synchronized(this@MediaController) {
@@ -376,6 +417,14 @@ object MediaController {
                     return@synchronized
                 }
                 try {
+                    if (conversationPause != ConversationPause.NONE) {
+                        observeConversationPlayback(audioManager.isMusicActive)
+                        if (!conversationVolume.speaking) {
+                            if (conversationPause == ConversationPause.PAUSED &&
+                                audioManager.mode == AudioManager.MODE_NORMAL && canResume()) sendPlay()
+                            clearConversationPause()
+                        }
+                    }
                     val next = conversationVolume.step(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC), owner)
                     if (next != null) {
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
@@ -391,6 +440,6 @@ object MediaController {
                     cancelConversation(owner, restoreVolume = false)
                 }
             }
-        }.also(handler::post)
+        }.also { handler.postDelayed(it, delayMs) }
     }
 }

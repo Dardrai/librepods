@@ -9,6 +9,27 @@ class LegacySettingsMigrationTest {
     private val address = "12:34:56:78:9A:BC"
     private val key = Base64.getEncoder().encodeToString(ByteArray(16) { (it + 1).toByte() })
 
+    @Test fun migratedConversationLevelAlsoCapsTheNewSecondLevel() {
+        for (old in listOf(0f, 12.5f, 43f, 100f)) {
+            val settings = requireNotNull(LegacySettingsMigration.device(mapOf("mac_address" to address,
+                "conversational_awareness_volume" to old, "conversational_awareness_pause_music" to true,
+                "relative_conversational_awareness_volume" to false))).settings
+            assertEquals(old, settings.conversationAwarenessVolume)
+            assertEquals(minOf(20f, old), settings.conversationAwarenessReducedVolume)
+            assertTrue(settings.conversationAwarenessPauseMusicEnabled)
+            assertFalse(settings.relativeConversationAwarenessVolumeEnabled)
+        }
+    }
+
+    @Test fun malformedConversationLevelsUseTheDefaults() {
+        for (old in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            val settings = requireNotNull(LegacySettingsMigration.device(mapOf("mac_address" to address,
+                "conversational_awareness_volume" to old))).settings
+            assertEquals(43f, settings.conversationAwarenessVolume)
+            assertEquals(20f, settings.conversationAwarenessReducedVolume)
+        }
+    }
+
     @Test fun retainsLocalChoicesAndOnlyOwnerBoundValidKeys() {
         val entity = requireNotNull(LegacySettingsMigration.device(mapOf("mac_address" to address,
             "proximity_key_device_address" to address, "IRK" to key, "ENC_KEY" to "invalid",

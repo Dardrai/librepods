@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use English until translations are available for this screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="hearing_trial_action">Check all 16 thresholds</string>
+    <string name="hearing_trial_question">Write temporary thresholds?</string>
+    <string name="hearing_trial_warning">This storage check changes every threshold by 1 dB and keeps the original file. It plays no sounds.\n\nPause all audio. Keep both AirPods out of your ears until you reconnect, compare, restore the original and verify it after another reconnect.</string>
+    <string name="hearing_trial_confirm">Write temporary values</string>
+    <string name="hearing_trial_written">Temporary values read back. Keep the buds out of your ears. Reconnect and compare before restoring.</string>
+    <string name="hearing_trial_exact">All 16 temporary thresholds match. Other settings unchanged.</string>
+    <string name="hearing_backup_title">Hearing profile backup</string>
+    <string name="hearing_backup_scope">Includes your hearing profile, Hearing Aid, media and call settings, and Custom Transparency.</string>
+    <string name="hearing_backup_storage">Saved as a plain file in LibrePods on this phone. Uninstalling the app or clearing its storage deletes the backup.</string>
+    <string name="hearing_backup_save">Back up hearing settings</string>
+    <string name="hearing_backup_compare">Compare with AirPods</string>
+    <string name="hearing_backup_restore">Restore from backup</string>
+    <string name="hearing_backup_loading">Looking for a backup for these AirPods…</string>
+    <string name="hearing_backup_stored">Backup found. Compare it with your AirPods without changing any settings.</string>
+    <string name="hearing_backup_busy">Checking hearing settings…</string>
+    <string name="hearing_backup_saved">Backup saved. Reconnect your AirPods and compare the settings.</string>
+    <string name="hearing_backup_match">All saved settings match the current readings from your AirPods.</string>
+    <string name="hearing_backup_different">Some settings differ from the backup. Restoring will replace those changes.</string>
+    <string name="hearing_backup_guarded">Settings differ. LibrePods can’t verify that this connection, firmware or hearing setup supports restoring them.</string>
+    <string name="hearing_backup_restored">Restored and checked on this connection. Reconnect your AirPods and compare again.</string>
+    <string name="hearing_backup_partial">Restore needs verification. Keep both AirPods out of your ears, reconnect them and choose Compare with AirPods before retrying.</string>
+    <string name="hearing_backup_wait_for_swipe">Waiting for the AirPods to confirm the stem swipe setting. If it stays unconfirmed, reconnect before saving or comparing.</string>
+    <string name="hearing_backup_unavailable">Connect both AirPods, pause playback and microphone use, then reopen Hearing Aid.</string>
+    <string name="hearing_backup_unreadable">LibrePods can’t read the saved backup. The file has been kept.</string>
+    <string name="hearing_backup_failed">Couldn’t verify the backup on this phone. Reopen Hearing Aid and check the backup before changing settings.</string>
+    <string name="hearing_backup_question">Restore hearing settings?</string>
+    <string name="hearing_backup_warning">Pause playback and microphone use. Take both AirPods out of your ears and keep them connected, outside the case.\n\nThis replaces changed settings on these AirPods with the saved values. Amplification may change.</string>
+    <string name="hearing_backup_confirm">Restore</string>
+    <string name="hearing_backup_fitting">Hearing thresholds and adjustments</string>
+    <string name="hearing_backup_transparency">Custom Transparency</string>
+    <string name="hearing_backup_activation">Hearing Aid activation</string>
+    <string name="hearing_backup_source">Shared hearing assistance</string>
+    <string name="hearing_backup_outputs">Call or media processing</string>
+    <string name="hearing_backup_curves">Call or media curves</string>
+    <string name="hearing_backup_swipe">Stem gain controls</string>
+    <string name="hearing_backup_support">Enrollment, device identity or region support</string>
+    <string name="hearing_backup_extra">Stem gain included. Region support is checked only.</string>
+    <string name="hearing_backup_no_region">Stem gain included. Region support was unavailable.</string>
+    <string name="hearing_backup_no_gain">Stem gain was unavailable. Region support is checked only.</string>
+    <string name="hearing_backup_neither">Stem gain and region support were unavailable.</string>
+    <string name="hearing_backup_recheck">Restore stopped before writing. Keep both AirPods out of your ears, pause audio and compare again.</string>
+</resources>

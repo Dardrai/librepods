@@ -121,6 +121,12 @@ class NativeHeadTrackingController internal constructor(
     @Volatile private var sinkTiming: Bundle? = null
     @Volatile private var sinkTimingAt = 0L
 
+    internal fun poseDelivery() = when {
+        externalMotion.get() -> externalTiming?.delivery()
+        state.value.active -> timing.delivery()
+        else -> null
+    }
+
     internal fun timingSnapshot(): Bundle = timing.snapshot().apply {
         putString("reason", state.value.reason)
         putBoolean("enabled", state.value.enabled == true); putBoolean("active", state.value.active)
@@ -434,6 +440,7 @@ class NativeHeadTrackingController internal constructor(
         val reset = (epoch and DISCONTINUITY_COUNTER_MASK.toLong()).toInt()
         val allowed = { ownsSpatialMotion(choice, profile, socket, key) }
         if (!allowed() || !externalMotion.compareAndSet(false, true)) return null
+        externalTiming = null
         return try {
             val basis = java.nio.ByteBuffer.allocate(HEAD_FROM_RAW_MATRIX_BYTES).apply { profile.headFromRaw.flatten().forEach(::putDouble) }.array()
             val identity = Bundle().apply {

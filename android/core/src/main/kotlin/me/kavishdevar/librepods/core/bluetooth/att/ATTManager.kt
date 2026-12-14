@@ -21,11 +21,19 @@ package me.kavishdevar.librepods.core.bluetooth.att
 import android.bluetooth.BluetoothSocket
 import android.os.ParcelUuid
 import android.util.Log
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.bluetooth.att.types.hearingAidSettingsWritable
+import me.kavishdevar.librepods.core.bluetooth.att.types.SavedHearingDiagnostics
+import me.kavishdevar.librepods.core.bluetooth.att.types.parseSavedHearingDiagnostics
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseHearingAidSettingsResponse
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseTransparencySettingsResponse
 import me.kavishdevar.librepods.core.devices.AppleDevice
@@ -40,6 +48,8 @@ enum class ATTHandle(internal val uuid: UUID?) {
     LOUD_SOUND_REDUCTION(UUID.fromString("a48fec08-3921-43db-82aa-afbce8ebb4fb")),
     HEARING_AID(UUID.fromString("a4120005-95c5-4d6f-9098-0f0b41457e0a"))
 }
+
+enum class SilentModeResult { BUSY, UNAVAILABLE, ENABLE_FAILED, RESTORED, UNCONFIRMED }
 
 internal class ATTOwner(val transport: Any, val revision: Long) {
     fun same(other: ATTOwner?) = other != null && transport === other.transport && revision == other.revision
@@ -87,6 +97,8 @@ class ATTManager internal constructor(
         var bearer: ATTBearer? = null
         var reader: Thread? = null
         var mtu = 0
+        var silentMode: Int? = null
+        var savedDiagnostics: Int? = null
         var characteristics: Map<ATTHandle, ATTCharacteristic> = emptyMap()
         val reads = mutableMapOf<ATTHandle, ByteArray>()
     }
@@ -176,7 +188,12 @@ class ATTManager internal constructor(
             } == true
             if (!opened) { retire(active); return null }
             val discovered = blocking(active, 8000) {
-                discoverATTSettings { request, opcode -> active.bearer!!.request(request, opcode) }
+                discoverATTSettings(
+                    onSilentMode = { active.silentMode = it },
+                    onSavedDiagnostics = { active.savedDiagnostics = it },
+                ) { request, opcode ->
+                    active.bearer!!.request(request, opcode)
+                }
             } ?: run { retire(active); return null }
             if (currentSession() !== active) { retire(active); null }
             else { active.characteristics = discovered; active }
@@ -202,6 +219,27 @@ class ATTManager internal constructor(
             if (error is kotlinx.coroutines.CancellationException) throw error
             Log.d("ATTManager", "ATT read $handle: " +
                 if (error is ATTFailure) error.message else "unavailable: ${error.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** A4120002 only. Never enter test mode or enqueue a case self-check. No writable handle. */
+    internal suspend fun readSavedDiagnostics(canRead: () -> Boolean): SavedHearingDiagnostics? = operation.withLock {
+        if (!canRead()) return@withLock null
+        val active = connect() ?: return@withLock null
+        val handle = active.savedDiagnostics ?: return@withLock null
+        if (active.mtu <= 72) return@withLock null
+        fun current() = currentSession() === active && canRead()
+        val request = byteArrayOf(10, handle.toByte(), (handle ushr 8).toByte())
+        try {
+            val reply = blocking(active, 2500) {
+                active.bearer!!.request(request, 11, canSend = ::current)
+            } ?: return@withLock null
+            if (!current() || reply.size != 72 || reply[0].toInt() != 11) return@withLock null
+            parseSavedHearingDiagnostics(reply.copyOfRange(1, reply.size), 0x2027)
+        } catch (error: Exception) {
+            retire(active, retryable(error))
+            if (error is kotlinx.coroutines.CancellationException) throw error
             null
         }
     }
@@ -263,6 +301,100 @@ class ATTManager internal constructor(
             if (error is kotlinx.coroutines.CancellationException) throw error
             Log.d("ATTManager", if (error is ATTFailure) error.message else "ATT write unconfirmed: ${error.javaClass.simpleName}")
             false
+        }
+    }
+
+    /** Discover the settings bearer lazily, then read the mode without writing anything. */
+    internal suspend fun modeIsOff(allowed: () -> Boolean): Boolean = operation.withLock {
+        if (!allowed()) return@withLock false
+        val active = connect() ?: return@withLock false
+        val handle = active.silentMode ?: return@withLock false
+        val bearer = active.bearer ?: return@withLock false
+        fun current() = currentSession() === active && allowed()
+        if (!current()) return@withLock false
+        try {
+            val reply = bearer.request(byteArrayOf(10, handle.toByte(), (handle ushr 8).toByte()),
+                11, 700, canSend = ::current)
+            current() && reply.contentEquals(byteArrayOf(11, 0))
+        } catch (_: ATTFailure) { false }
+          catch (_: IOException) { false }
+    }
+
+    /** IO only. Exclusive, existing ATT session, no profile access. Heartbeats expire with monitor. */
+    internal suspend fun withSilentMode(
+        allowed: () -> Boolean,
+        monitor: suspend (heartbeat: () -> Boolean) -> Unit,
+    ): SilentModeResult {
+        if (!operation.tryLock()) return SilentModeResult.BUSY
+        try {
+            val active = currentSession() ?: return SilentModeResult.UNAVAILABLE
+            val handle = active.silentMode ?: return SilentModeResult.UNAVAILABLE
+            val bearer = active.bearer ?: return SilentModeResult.UNAVAILABLE
+            val context = currentCoroutineContext()
+            val lo = handle.toByte()
+            val hi = (handle ushr 8).toByte()
+            fun current() = currentSession() === active
+            fun permitted() = context.isActive && current() && allowed()
+            fun disable() = bearer.command(byteArrayOf(0x52, lo, hi, 0), ::current)
+            fun readMode(afterEnable: Boolean): Int? {
+                val response = try {
+                    bearer.request(byteArrayOf(10, lo, hi), 11, 700,
+                        beforeTimeoutClose = { if (afterEnable) disable() }, canSend = ::current)
+                } catch (_: ATTFailure) { return null }
+                  catch (_: IOException) { return null }
+                if (!current() || response.size != 2 || response[0].toInt() != 11) return null
+                return response[1].toInt() and 255
+            }
+            suspend fun verify(target: Int): Boolean {
+                repeat(6) { attempt ->
+                    if (attempt != 0) delay(100)
+                    if (!current() || (target == 1 && !permitted())) return false
+                    when (readMode(afterEnable = target == 1)) {
+                        target -> return true
+                        0, 1, 3 -> Unit
+                        else -> return false
+                    }
+                }
+                return false
+            }
+
+            if (!permitted()) return SilentModeResult.BUSY
+            when (readMode(afterEnable = false)) {
+                0 -> Unit
+                1, 3 -> return SilentModeResult.BUSY
+                else -> return SilentModeResult.UNAVAILABLE
+            }
+            context.ensureActive()
+            if (!permitted()) return SilentModeResult.BUSY
+            val gate = Any()
+            var monitoring = false
+            var enabled = false
+            val restored: Boolean
+            try {
+                if (bearer.command(byteArrayOf(0x52, lo, hi, 1), ::permitted) && verify(1) && permitted()) {
+                    enabled = true
+                    synchronized(gate) { monitoring = true }
+                    monitor {
+                        synchronized(gate) {
+                            monitoring = monitoring && permitted() &&
+                                bearer.command(byteArrayOf(0x52, lo, hi, 2), ::permitted) &&
+                                readMode(afterEnable = true) == 1 && permitted()
+                            monitoring
+                        }
+                    }
+                }
+            } finally {
+                synchronized(gate) { monitoring = false }
+                // Cleanup ignores playback admission but never targets a replacement session.
+                restored = withContext(NonCancellable) { current() && disable() && verify(0) }
+            }
+            return when {
+                !restored -> SilentModeResult.UNCONFIRMED
+                !enabled -> SilentModeResult.ENABLE_FAILED
+                else -> SilentModeResult.RESTORED
+            }
+        } finally {
+            operation.unlock()
         }
     }
 

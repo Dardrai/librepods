@@ -31,6 +31,7 @@ class NativeGameModeEngineTest {
     private class Fixture(private val keepFlushBaseline: Boolean = false,
         private val gameTargetMs: Int = NativeGameModePolicy.DEFAULT_TARGET_MS) : NativeGameModePorts {
         val peer = listOf(1, 2, 3, 4, 5, 6)
+        var prefills = 0
         var control = GameControlOwner(peer, 4, Any())
         var now = 1000L
         var value = GameNativeReceipt(NativeGameModePolicy.Host(peer, 7, 0, 1, 900, 1500,
@@ -84,6 +85,7 @@ class NativeGameModeEngineTest {
         override suspend fun target(owner: GameControlOwner, route: GameNativeReceipt,
             serial: Long, targetMs: Int, prefill: Boolean): GameTargetWrite {
             if (prefill) {
+                prefills++
                 assertEquals(150, targetMs)
                 assertTrue(value.holding && route.sameReceiverRoute(value))
             }
@@ -351,6 +353,48 @@ class NativeGameModeEngineTest {
         assertFalse(f.step(desired = false).remoteRestorePending)
         assertFalse(f.value.holding)
         assertNull(f.savedRestore)
+    }
+
+    @Test fun lossWhileSettlingRepairsBeforeEntryOnlyOncePerHold() = runBlocking {
+        for (delay in listOf(1500, 130)) {
+            val f = Fixture().apply { enableJournal(); freshStart(); awaitNormal() }
+            f.value = f.value.copy(expiredSourceUnits = 6)
+            f.report(delay)
+            f.step()
+            if (delay < 1500) {
+                f.value = f.value.copy(expiredSourceUnits = 12)
+                f.completeClock()
+                f.step()
+            }
+            val baseline = f.value.expiredSourceUnits!!
+            f.value = f.value.copy(expiredSourceUnits = baseline + 2)
+            repeat(4) { assertTrue(f.step().restoring) }
+            assertEquals(1, f.effects.count { it == "target:150" })
+            f.value = f.value.copy(expiredSourceUnits = baseline + 3)
+            assertTrue(f.step().restoring)
+            assertEquals(2, f.effects.count { it == "target:150" })
+            assertFalse("target:60" in f.effects)
+            f.report(1500)
+            f.step()
+            f.value = f.value.copy(expiredSourceUnits = baseline + 6)
+            repeat(5) { f.step() }
+            assertEquals("target:60", f.effects.last())
+            f.report(1490)
+            assertTrue(f.step().active)
+            assertEquals(2, f.effects.count { it == "target:150" })
+            assertEquals(1, f.effects.count { it == "prepare" })
+        }
+    }
+
+    @Test fun expiredSourceFromAReplacementEncoderCannotRepairTheOldHold() = runBlocking {
+        val f = Fixture().apply { enableJournal(); freshStart(); awaitNormal() }
+        f.value = f.value.copy(expiredSourceUnits = 0)
+        f.report(1500)
+        f.step()
+        f.value = f.value.copy(encoderGeneration = f.value.encoderGeneration + 1, expiredSourceUnits = 4)
+        assertFalse(f.step().active)
+        assertEquals(1, f.prefills) // An ordinary restore can also request 150 ms.
+        assertFalse("target:60" in f.effects)
     }
 
     @Test fun onlyIrrecoverableSourceLossStartsOneRepairEvenAfterSendTimingHasRecovered() = runBlocking {
@@ -1941,6 +1985,62 @@ class NativeGameModeEngineTest {
         f.now += 2_100
         assertTrue(f.step().remoteRestorePending)
         assertEquals(listOf("replace:150", "replace:150"), f.effects)
+    }
+
+    @Test fun offAllowsManualRestartOnlyAfterTheFinalReplacementDeadlineOnTheSameIdleRoute() = runBlocking {
+        val f = replacedFixture()
+        val saved = f.savedRestore
+        assertTrue(f.step(desired = false).restoring)
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS + 1
+        assertFalse(f.engine.canRequestRestart()) // Retry has not happened yet.
+        assertTrue(f.step(desired = false).restoring)
+        assertFalse(f.engine.canRequestRestart())
+        f.now += NativeGameModePolicy.REPORT_WINDOW_MS
+        assertFalse(f.engine.canRequestRestart())
+        f.now++
+        assertTrue(f.engine.canRequestRestart())
+        val expired = f.step(desired = false)
+        assertFalse(expired.restoring)
+        assertTrue(expired.remoteRestorePending)
+        assertTrue(f.engine.canRequestRestart())
+        assertEquals(saved, f.savedRestore)
+        assertEquals(listOf("replace:150", "replace:150"), f.effects)
+
+        // The controller repeats admission using its fresh host query just before playback is paused.
+        for (invalid in listOf(f.value.copy(busy = true), f.value.copy(restorePending = true),
+            f.value.copy(clockSettled = false), f.value.copy(mediaCid = f.value.mediaCid + 1),
+            f.value.copy(startedNs = f.value.startedNs + 1),
+            f.value.copy(host = f.value.host.copy(scoOrMicrophone = true)))) {
+            assertFalse(f.engine.canRequestRestart(f.control, invalid))
+        }
+        assertTrue(f.step(desired = false, blocked = true).remoteRestorePending)
+        assertFalse(f.engine.canRequestRestart())
+        f.step(desired = false)
+        assertTrue(f.engine.canRequestRestart())
+        f.control = f.control.copy(session = f.control.session + 1, socket = Any())
+        assertFalse(f.engine.canRequestRestart())
+        assertTrue(f.step(desired = false).remoteRestorePending)
+        assertFalse(f.engine.canRequestRestart())
+        assertEquals(saved, f.savedRestore)
+        assertEquals(2, f.effects.size)
+    }
+
+    @Test fun aFreshStartAfterTheRestartStillRequiresItsOwnReceiverConfirmation() = runBlocking {
+        val f = replacedFixture()
+        val saved = f.savedRestore
+        repeat(2) {
+            f.step(desired = false)
+            f.now += NativeGameModePolicy.REPORT_WINDOW_MS + 1
+        }
+        assertTrue(f.engine.canRequestRestart())
+        f.freshStart()
+        assertTrue(f.step(desired = false).restoring)
+        assertFalse(f.engine.canRequestRestart())
+        assertEquals(saved, f.savedRestore)
+        assertEquals(List(3) { "replace:150" }, f.effects)
+        f.report(1500)
+        assertFalse(f.step(desired = false).remoteRestorePending)
+        assertNull(f.savedRestore)
     }
 
     @Test fun noWireReplacementRefusalCanRetryOnAnOwnershipOrAdmissionChange() = runBlocking {

@@ -19,6 +19,11 @@ typedef int16_t EldOwnedPcm;
 // Use through eld_fdk_open/update/reset/encode so parameter readback, actual ASC,
 // frame consumption and output limits remain enforced for each encoder owner.
 EldFdkApi eld_owned_fdk_api(void);
+#if ELD_OWNED_PCM_BITS == 32
+// Select only when creating a separate threshold-test encoder. Never change a
+// music owner's mode in place. The factory persists across reset and update.
+EldFdkApi eld_owned_hearing_fdk_api(void);
+#endif
 static inline int eld_owned_fdk_encode(EldFdkEncoder* encoder, const EldOwnedPcm* pcm, size_t frames,
                                        uint8_t* output, size_t capacity, size_t* bytes) {
 #if ELD_OWNED_PCM_BITS == 32

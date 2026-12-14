@@ -23,6 +23,7 @@ import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
+import me.kavishdevar.librepods.presentation.screens.apple.RefreshStemDiscovery
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.data.updates.updates
 import me.kavishdevar.librepods.core.devices.AppleDevice
@@ -37,6 +38,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.DongleTransparencyScr
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AppleSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.AudioDiagnosticsScreen
+import me.kavishdevar.librepods.presentation.screens.apple.LiveSignalsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.StemControlsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.StemPressActionScreen
 import me.kavishdevar.librepods.presentation.screens.apple.StemAppRulesScreen
@@ -54,6 +56,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.HeadTrackingScreen
 import me.kavishdevar.librepods.presentation.screens.apple.SpatialCalibrationRoute
 import me.kavishdevar.librepods.presentation.screens.apple.HearingAidAdjustmentsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HearingAidScreen
+import me.kavishdevar.librepods.presentation.screens.apple.AcousticSealScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HearingProtectionScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HeartRateRoute
 import me.kavishdevar.librepods.presentation.screens.apple.LongPress
@@ -116,7 +119,8 @@ fun RenderScreenContent(
     showReleaseNotes: Boolean,
     updatesShown: () -> Unit,
     onboardingComplete: () -> Unit,
-    refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult
+    refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult,
+    refreshStemDiscovery: RefreshStemDiscovery? = null,
 ) {
     val navigate: (Screen) -> Unit = { target ->
         if (backStack.lastOrNull() == screen && target !in backStack) backStack.add(target)
@@ -186,6 +190,7 @@ fun RenderScreenContent(
                 navigateToRename = { navigate(Screen.Rename(screen.macAddress)) },
                 navigateToHearingProtection = { navigate(Screen.HearingProtection(screen.macAddress)) },
                 navigateToHearingAid = { navigate(Screen.HearingAid(screen.macAddress)) },
+                navigateToSeal = { navigate(Screen.AcousticSeal(screen.macAddress)) },
                 navigateToLeftLongPress = { navigate(Screen.LongPress(screen.macAddress, "left")) },
                 navigateToRightLongPress = { navigate(Screen.LongPress(screen.macAddress, "right")) },
                 navigateToEqualizer = { navigate(Screen.Equalizer(screen.macAddress)) },
@@ -321,6 +326,15 @@ fun RenderScreenContent(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack,
             )
+        }
+
+        is Screen.AcousticSeal -> {
+            val device = devices[screen.macAddress] as? AppleDevice ?: return
+            val factory = createAppleViewModelFactory(device, appDataRepository, recordingRepository, heartRateRepository)
+            val appleViewModel: AppleViewModel = viewModel(
+                key = "${screen.macAddress.value}:${device.connectionNumber}", factory = factory
+            )
+            AcousticSealScreen(appleViewModel, navigateBack)
         }
 
         is Screen.HearingAid -> {
@@ -478,6 +492,13 @@ fun RenderScreenContent(
             CameraDiagnosticsScreen(device, navigateBack)
         }
 
+        is Screen.LiveSignals -> {
+            val device = devices[screen.macAddress] as? AppleDevice ?: return
+            LiveSignalsScreen(device, navigateBack, refreshStemDiscovery) {
+                navigate(Screen.AudioDiagnostics(screen.macAddress))
+            }
+        }
+
         is Screen.AudioDiagnostics -> {
             val device = devices[screen.macAddress] as? AppleDevice ?: return
             AudioDiagnosticsScreen(archive = device.audioDiagnostics, navigateBack = navigateBack)
@@ -567,6 +588,7 @@ fun RenderScreenContent(
                 navigateBack = navigateBack,
                 navigateToCameraDiagnostics = { navigate(Screen.CameraDiagnostics(screen.macAddress)) },
                 navigateToAudioDiagnostics = { navigate(Screen.AudioDiagnostics(screen.macAddress)) },
+                navigateToLiveSignals = { navigate(Screen.LiveSignals(screen.macAddress)) },
             )
         }
 

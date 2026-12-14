@@ -4,7 +4,10 @@ package me.kavishdevar.librepods.presentation.screens.apple
 import android.app.Application
 import android.bluetooth.BluetoothSocket
 import android.os.Bundle
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
+import me.kavishdevar.librepods.presentation.components.apple.audioSettingsSection
+import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -348,6 +351,48 @@ class NativeSpatialAudioSettingTest {
             }
             awaitSpatialToggle(false)
         }
+    }
+
+    @Test fun reconnectRebuildsTheKeyedSpatialRowsWithTheCurrentPrimary() {
+        val viewModel = mock(AppleViewModel::class.java)
+        val controller = mock(NativeHeadTrackingController::class.java)
+        val head = NativeHeadTrackingState(spatialSupported = true, spatialAvailable = true, spatialEnabled = false)
+        val link = MutableStateFlow(ConnectionState.CONNECTED)
+        val primary = mutableStateOf<Int?>(2)
+        `when`(viewModel.connectionState).thenReturn(link)
+        `when`(viewModel.controlSession).thenReturn(MutableStateFlow(1L))
+        `when`(viewModel.headTrackingController).thenReturn(controller)
+        `when`(controller.state).thenReturn(MutableStateFlow(head))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                val section = audioSettingsSection(
+                    adaptiveVolumeCapability = false, conversationAwarenessCapability = false,
+                    loudSoundReductionCapability = false, customEqCapability = false,
+                    adaptiveVolumeChecked = false, onAdaptiveVolumeCheckedChange = {},
+                    conversationAwarenessChecked = false, onConversationAwarenessCheckedChange = {},
+                    loudSoundReductionChecked = false, onLoudSoundReductionCheckedChange = {},
+                    navigateToEqualizer = {},
+                    spatialAudioSection = nativeSpatialSection(
+                        viewModel, head, primary.value != null, true, primary.value, {}, {}, { null },
+                    ),
+                )
+                LazyColumn { styledListSection(requireNotNull(section)) }
+            }
+        }
+        compose.onNodeWithText("right AirPod is now primary", substring = true).assertExists()
+        compose.runOnIdle {
+            link.value = ConnectionState.DISCONNECTED
+            primary.value = null
+        }
+        compose.onAllNodesWithText("Connect your AirPods to this phone.").assertCountEquals(2)
+        compose.runOnIdle {
+            link.value = ConnectionState.CONNECTED
+            primary.value = 1
+        }
+        compose.onNodeWithText("left AirPod is now primary", substring = true).assertExists()
+        compose.onAllNodesWithText("Spatial Audio").assertCountEquals(1)
+        compose.onAllNodesWithText("Head Tracking").assertCountEquals(1)
+        verify(controller, never()).setSpatialEnabled(anyBoolean())
     }
 
     @Test fun aReadySpatialRowCanLeaveAndReenterTheViewportWithoutStartingAnotherRootClient() {

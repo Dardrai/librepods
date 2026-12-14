@@ -51,6 +51,7 @@ import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.screens.settings.ObserveDongleControls
 import me.kavishdevar.librepods.presentation.screens.settings.rememberLibrePodsService
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
+import me.kavishdevar.librepods.presentation.viewmodel.hearingEditorIdle
 
 @Composable
 fun TransparencySettingsScreen(viewModel: AppleViewModel, navigateBack: (() -> Unit)?) {
@@ -59,8 +60,12 @@ fun TransparencySettingsScreen(viewModel: AppleViewModel, navigateBack: (() -> U
     val editor = remember(viewModel) { viewModel.liveATTEditor(ATTHandle.TRANSPARENCY) }
     val live by editor.state.collectAsState()
     TransparencyPage(navigateBack) {
+        if (ui.state.hearingRestoreUnconfirmed) {
+            Text(stringResource(R.string.hearing_backup_partial))
+            return@TransparencyPage
+        }
         TransparencyControls(live.displayed, ui.state.controlSession, live.revision,
-            writable = viewModel.transparencyTransportAvailable && !ui.state.accommodationsRequest.pending && !ui.state.microphoneState.isActive,
+            writable = viewModel.transparencyTransportAvailable && ui.state.hearingEditorIdle(),
             canEnable = ui.state.hearingModes.customTransparencyAllowed,
             transportAvailable = viewModel.transparencyTransportAvailable, result = null,
             onEdit = { editor.edit(live.revision, it) }, onFinished = { editor.flush() },

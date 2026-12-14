@@ -26,6 +26,10 @@
 #include <mutex>
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ELD_PRIVATE_OWNED_FDK)
 #include "owned_fdk_encoder.h"
+#if LIBREPODS_HEARING_BENCH
+#include "exact_volume.h"
+#include <jni.h>
+#endif
 #include "pixel17_pcm_recovery_counters.h"
 #include <android/log.h>
 #include <cerrno>
@@ -485,6 +489,7 @@ bool game_encoder(Pixel17GameEncoder* out) noexcept {
     if(!out) return false;
     const auto status=encoder_health();
     out->generation=status.generation; out->active=status.active; out->failed=status.failed;
+    out->resetting=status.resetting;
     std::memcpy(out->peer,status.peer,6); return true;
 }
 void (*packet_type_command)(const void*,uint16_t,uint16_t)=nullptr;
@@ -791,6 +796,9 @@ bool transaction(const Image& image,Hook* hooks,size_t count,RuntimeHook install
     if(!ok) poisoned.store(true);
     return ok;
 }
+#if LIBREPODS_HEARING_BENCH
+#include "pixel17_volume.inc"
+#endif
 // These offsets belong to the exact image checked by verified_mustang_image().
 constexpr uint64_t kPcmSourceState = 0xf3eb29;
 constexpr uint64_t kPcmActiveClient = 0xf50d88;
@@ -1170,6 +1178,11 @@ bool pixel17_runtime_prepare(void* module,RuntimeHook install,RuntimeUnhook remo
         if (game && verified_profile)
             log(prepare_media_timing(image, install, remove) ? "Game Mode ACL send timing prepared" :
                 "Game Mode ACL send timing unavailable");
+#if LIBREPODS_HEARING_BENCH
+        if (verified_profile)
+            log(prepare_volume(image, install, remove) ? "AVRCP volume observer ready" :
+                "AVRCP volume observer unavailable");
+#endif
 #if defined(LIBREPODS_RTP_TRIAL) && LIBREPODS_RTP_TRIAL
         log(game && prepare_rtp(image, install, remove) ? "RTP sequence trial boundary prepared" :
             "RTP sequence trial boundary unavailable");

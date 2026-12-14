@@ -67,6 +67,7 @@ import me.kavishdevar.librepods.core.devices.effectiveAllowOff
 import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
 import me.kavishdevar.librepods.core.devices.effectiveEarDetection
 import me.kavishdevar.librepods.core.devices.BaseCapability
+import me.kavishdevar.librepods.core.devices.DeviceComponent
 import me.kavishdevar.librepods.presentation.components.apple.AboutCard
 import me.kavishdevar.librepods.presentation.components.apple.AdaptiveAudioStrengthSlider
 import me.kavishdevar.librepods.presentation.components.apple.audioSettingsSection
@@ -80,7 +81,7 @@ import me.kavishdevar.librepods.presentation.components.apple.PressAndHoldSettin
 import me.kavishdevar.librepods.presentation.components.primitives.StyledButton
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListItem
-import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
+import me.kavishdevar.librepods.presentation.components.primitives.StyledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
@@ -121,6 +122,7 @@ fun AppleSettingsRoute(
     navigateToHeartRateScreen: () -> Unit,
     navigateToSpatialCalibration: () -> Unit = {},
     navigateToStemControls: () -> Unit = {},
+    navigateToSeal: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.settingsUiState.collectAsState()
     val gameModeController = viewModel.gameModeController
@@ -158,6 +160,7 @@ fun AppleSettingsRoute(
         navigateToRename = navigateToRename,
         navigateToHearingProtection = navigateToHearingProtection,
         navigateToHearingAid = navigateToHearingAid,
+        navigateToSeal = navigateToSeal.takeIf { uiState.metadata.model == AirPodsModel.AIRPODS_PRO_3 },
         navigateToLeftLongPress = navigateToLeftLongPress,
         navigateToRightLongPress = navigateToRightLongPress,
         navigateToEqualizer = navigateToEqualizer,
@@ -172,25 +175,40 @@ fun AppleSettingsRoute(
         navigateToHeartRateScreen = navigateToHeartRateScreen,
         navigateToDebugScreen = navigateToDebugScreen,
         gameMode = gameMode,
-        spatialAudioContent = if (spatialSupported) ({
-            KeyedRow("spatial-audio", "spatial-audio") { NativeSpatialAudioSetting(viewModel) }
-            if (calibrationSupported) {
-                KeyedRow("head-tracking", "head-tracking") {
-                    NativeHeadTrackingSetting(headTracking,
-                        connected = connection == ConnectionState.CONNECTED,
-                        change = { headTrackingController?.setEnabled(it) }, setup = navigateToSpatialCalibration)
-                }
-                if (headTracking.calibrated || headTracking.enabled == true) {
-                    KeyedRow("spatial-calibration", "navigation") {
-                        styledListItem(contentText = stringResource(if (headTracking.calibrated)
-                            R.string.spatial_head_tracking_recalibrate else R.string.spatial_calibration_entry_description),
-                            onClick = navigateToSpatialCalibration,
-                            enabled = connection == ConnectionState.CONNECTED && !headTracking.busy)
-                    }
-                }
-            }
-        }) else null,
+        spatialAudioSection = if (spatialSupported) nativeSpatialSection(
+            viewModel, headTracking, connection == ConnectionState.CONNECTED, calibrationSupported,
+            uiState.state.budRoleRaw.firstOrNull(), { headTrackingController?.setEnabled(it) },
+            navigateToSpatialCalibration, { motionReadings(viewModel, uiState.state) },
+        ) else null,
     )
+}
+
+// Compose a fresh set of descriptors on a role or link change. A restartable content
+// lambda can otherwise run on an old scope while Compose skips its unchanged children.
+@Composable
+internal fun nativeSpatialSection(
+    viewModel: AppleViewModel,
+    headTracking: NativeHeadTrackingState,
+    connected: Boolean,
+    calibrationSupported: Boolean,
+    primary: Int?,
+    change: (Boolean) -> Unit,
+    setup: () -> Unit,
+    readings: @Composable () -> String?,
+) = styledListSection("spatial") {
+    KeyedRow("spatial-audio", "spatial-audio") { NativeSpatialAudioSetting(viewModel) }
+    if (calibrationSupported) {
+        KeyedRow("head-tracking", "head-tracking") {
+            NativeHeadTrackingSetting(headTracking, connected, change, setup, primary, readings)
+        }
+        if (headTracking.calibrated || headTracking.enabled == true) {
+            KeyedRow("spatial-calibration", "navigation") {
+                styledListItem(contentText = stringResource(if (headTracking.calibrated)
+                    R.string.spatial_head_tracking_recalibrate else R.string.spatial_calibration_entry_description),
+                    onClick = setup, enabled = connected && !headTracking.busy)
+            }
+        }
+    }
 }
 
 @SuppressLint("MissingPermission", "UnspecifiedRegisterReceiverFlag")
@@ -231,9 +249,10 @@ fun AppleSettingsScreen(
     dongle: Boolean = false,
     canWriteControl: (ControlCommandIdentifier) -> Boolean = { true },
     navigateToDongleSettings: (() -> Unit)? = null,
-    spatialAudioContent: (@Composable StyledListScope.() -> Unit)? = null,
+    spatialAudioSection: StyledListSection? = null,
     navigateToBatteryHealth: (() -> Unit)? = null,
     navigateToStemControls: (() -> Unit)? = null,
+    navigateToSeal: (() -> Unit)? = null,
 ) {
     val state = uiState.state
     val settings = uiState.settings
@@ -290,7 +309,7 @@ fun AppleSettingsScreen(
         onGameModeChanged = { enabled -> updateSettings { it.copy(nativeGameModeEnabled = enabled) } },
         adaptiveVolumeEnabled = canWriteControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG),
         conversationAwarenessEnabled = canWriteControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG),
-        spatialAudioContent = spatialAudioContent.takeUnless { dongle },
+        spatialAudioSection = spatialAudioSection.takeUnless { dongle },
         gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(settings.nativeGameReceiverTargetMs),
         onGameModeTargetChanged = { targetMs -> updateSettings { it.copy(nativeGameReceiverTargetMs = targetMs) } },
         gameModeAdaptiveBuffer = settings.nativeGameAdaptiveBuffer.takeIf { gameMode.adaptiveBufferAvailable },
@@ -318,29 +337,30 @@ fun AppleSettingsScreen(
         onAutomaticConnectionChanged = { setControlCommandBoolean(ControlCommandIdentifier.SMART_ROUTING_MODE, it) },
         pauseWhenRemoved = settings.hostAutoPause.takeUnless { dongle },
         onPauseWhenRemovedChanged = { enabled -> updateSettings { it.copy(hostAutoPause = enabled) } },
-    ) {
-        if (!dongle) {
-            KeyedRow("island-popup", "toggle") {
-                styledToggle(
-                    label = stringResource(R.string.show_island_popup),
-                    description = stringResource(R.string.show_island_popup_description),
-                    checked = settings.showIslandPopup,
-                    onCheckedChange = { enabled -> updateSettings { it.copy(showIslandPopup = enabled) } },
-                )
+        additionalControls = styledListSection("connection-extras") {
+            if (!dongle) {
+                KeyedRow("island-popup", "toggle") {
+                    styledToggle(
+                        label = stringResource(R.string.show_island_popup),
+                        description = stringResource(R.string.show_island_popup_description),
+                        checked = settings.showIslandPopup,
+                        onCheckedChange = { enabled -> updateSettings { it.copy(showIslandPopup = enabled) } },
+                    )
+                }
             }
-        }
-        if (BaseCapability.SLEEP_DETECTION in baseCapabilities) {
-            val id = ControlCommandIdentifier.SLEEP_DETECTION_CONFIG
-            KeyedRow("sleep-detection", "toggle") {
-                styledToggle(
-                    label = stringResource(R.string.sleep_detection),
-                    checked = state.effectiveControl(id, settings)?.firstOrNull() == 1.toByte(),
-                    enabled = canWriteControl(id),
-                    onCheckedChange = { setControlCommandBoolean(id, it) },
-                )
+            if (BaseCapability.SLEEP_DETECTION in baseCapabilities) {
+                val id = ControlCommandIdentifier.SLEEP_DETECTION_CONFIG
+                KeyedRow("sleep-detection", "toggle") {
+                    styledToggle(
+                        label = stringResource(R.string.sleep_detection),
+                        checked = state.effectiveControl(id, settings)?.firstOrNull() == 1.toByte(),
+                        enabled = canWriteControl(id),
+                        onCheckedChange = { setControlCommandBoolean(id, it) },
+                    )
+                }
             }
-        }
-    }
+        },
+    )
 
     StyledScaffold(
         title = uiState.metadata.name,
@@ -357,7 +377,8 @@ fun AppleSettingsScreen(
                 BatteryView(
                     batteryList = state.battery,
                     primaryImageRes = spec.primaryImageRes,
-                    caseImageRes = spec.caseImageRes
+                    caseImageRes = spec.caseImageRes,
+                    isHeadset = spec.components.any { it.type == DeviceComponent.HEADSET },
                 )
             }
 
@@ -468,7 +489,8 @@ fun AppleSettingsScreen(
                         hasPPECapability = hasPPECapability,
                         hasHearingAidCapability = hasHearingAidCapability,
                         navigateToHearingProtection = navigateToHearingProtection,
-                        navigateToHearingAid = navigateToHearingAid
+                        navigateToHearingAid = navigateToHearingAid,
+                        navigateToSeal = navigateToSeal.takeUnless { dongle }
                     )
                 }
             }

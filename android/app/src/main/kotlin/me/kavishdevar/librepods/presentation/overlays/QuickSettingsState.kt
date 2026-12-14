@@ -138,10 +138,11 @@ private fun quickSettings(metadata: AppleMetadata, state: AppleState,
         val reported = if (mode == HearingMode.HEARING_AID) state.hearingModes.hearingAidEnabled else state.hearingModes.mediaAssistEnabled
         val supported = BaseCapability.HEARING_AID in capabilities &&
             (protectedSettingsSupported || reported == true || state.hearingModes.uncertain == mode)
+        val canChange = supported && idle && pending.isEmpty()
         if (state.hearingModes.uncertain == mode) return QuickSettingState(setting, null, supported,
-            supported && idle && pending.isEmpty() && state.hearingModes.canChange(mode, false),
+            canChange && state.hearingModeRequestAllowed(false) && state.hearingModes.canChange(mode, false),
             pending = state.hearingModes.pending == mode || setting in pending, recoveryOff = true)
-        return QuickSettingState(setting, reported, supported, supported && idle && pending.isEmpty() && reported != null &&
+        return QuickSettingState(setting, reported, supported, canChange && reported != null && state.hearingModeRequestAllowed(!reported) &&
             state.hearingModes.canChange(mode, !reported) && (reported || canReadProfile),
             state.hearingModes.pending == mode || setting in pending)
     }

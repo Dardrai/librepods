@@ -22,7 +22,7 @@ uint8_t peer[6]{1,2,3,4,5,6},other_peer[6]{6,5,4,3,2,1};
 uint8_t active[6]{},encoder_peer[6]{};
 uint16_t cid=0,acl=11,cid_handle=11;
 uint64_t now=1000000000,encoder_generation=9;
-bool encoder_active=true,encoder_failed=false,peer_sco=false,readable=true;
+bool encoder_active=true,encoder_failed=false,encoder_resetting=false,peer_sco=false,readable=true;
 uint8_t sco_count=0;
 size_t reads=0,forwards[7]{};
 std::vector<size_t> batches;
@@ -69,6 +69,7 @@ uint8_t sco_links() noexcept { return sco_count; }
 bool peer_has_sco(const void*) noexcept { return peer_sco; }
 bool encoder(Pixel17GameEncoder* out) noexcept {
     out->generation=encoder_generation; out->active=encoder_active; out->failed=encoder_failed;
+    out->resetting=encoder_resetting;
     std::memcpy(out->peer,encoder_peer,6); return true;
 }
 uint64_t clock_ns() noexcept { return now; }
@@ -117,7 +118,7 @@ void setup() {
     assert(make_configuration(scb.data()+layout.codec,45));
     uint16_t mask=0x100;std::memcpy(avdt.data()+layout.avdt_reporting_mask,&mask,2);avdt[layout.avdt_self_handle]=6;
     cid=0;acl=cid_handle=11;now=1000000000;encoder_generation=9;
-    encoder_active=true;encoder_failed=false;peer_sco=false;readable=true;sco_count=0;reads=0;
+    encoder_active=true;encoder_failed=false;encoder_resetting=false;peer_sco=false;readable=true;sco_count=0;reads=0;
     batches.clear();reject_batch=0;
     invalidations.clear();std::memset(forwards,0,sizeof(forwards));during_original=nullptr;throw_original=false;
     assert(pixel17_game_host_prepare(bindings(),layout));
@@ -248,6 +249,53 @@ void rtp_feeding_reset() {
     ++encoder_generation;encoder_failed=true;
     assert(!pixel17_game_host_rtp_owner(route,encoder_generation));
     assert(!route.route_valid && !route.streaming && route.transport_generation==channel);
+}
+void refresh_during_feeding_reset() {
+    enum class During { Refresh, Packet, Stop, Reopen, Failed, Retired, NotStarted, Peer, EncoderPeer, Channel };
+    for(auto action:{During::Refresh,During::Packet,During::Stop,During::Reopen,During::Failed,During::Retired,
+                     During::NotStarted,During::Peer,During::EncoderPeer,During::Channel}) {
+        setup();playing();delay(1500);
+        const auto before=pixel17_game_host_snapshot();
+        ++encoder_generation;encoder_active=false;encoder_resetting=true;now+=1000;
+        assert(pixel17_game_host_refresh_on_event_thread());
+        auto route=pixel17_game_host_snapshot();
+        assert(!route.encoder_ready && !route.route_valid && route.streaming && route.started_ns==before.started_ns);
+        assert(invalidations.size()==1 && invalidations.back()==Pixel17GameInvalidation::EncoderChanged);
+        assert(!pixel17_game_host_rtp_owner(route,encoder_generation));
+        if(action==During::Stop) event(2);
+        if(action==During::Reopen) { close();event(0); } // Same identifiers, new channel.
+        if(action==During::NotStarted) put(scb,layout.co_started,uint8_t{0});
+        if(action==During::Peer) std::memcpy(active,other_peer,6);
+        if(action==During::EncoderPeer) std::memcpy(encoder_peer,other_peer,6);
+        if(action==During::Channel) set_cid(0x44);
+        if(action==During::Failed || action==During::Retired) {
+            encoder_resetting=false;
+            encoder_failed=action==During::Failed;
+        }
+        assert(pixel17_game_host_refresh_on_event_thread());
+        route=pixel17_game_host_snapshot();
+        const bool same=action==During::Refresh || action==During::Packet;
+        assert(!route.route_valid && route.streaming==same);
+        encoder_resetting=encoder_failed=false;encoder_active=true;now+=1000;
+        std::memcpy(active,peer,6);std::memcpy(encoder_peer,peer,6);
+        put(scb,layout.co_started,uint8_t{1}); // A native bit alone cannot synthesize a Start.
+        if(action==During::Packet) {
+            // The intermediate refresh already saw this generation. The first
+            // new packet still has to revalidate it, without waiting for a poll.
+            assert(pixel17_game_host_rtp_owner(route,encoder_generation));
+        } else {
+            assert(pixel17_game_host_refresh_on_event_thread());
+            route=pixel17_game_host_snapshot();
+        }
+        assert(route.route_valid && route.encoder_ready && route.streaming==same);
+        assert(route.started_ns==(same ? before.started_ns : 0));
+        if(action==During::Reopen) assert(route.transport_generation>before.transport_generation);
+        if(same) {
+            assert(route.transport_generation==before.transport_generation && route.media_generation==before.media_generation);
+            assert(route.delay_serial==before.delay_serial && route.delay_received_ns==before.delay_received_ns);
+            assert(!pixel17_game_host_rtp_owner(route,encoder_generation-1));
+        }
+    }
 }
 void late_and_reentry() {
     setup();playing();delay(1500);const auto before=pixel17_game_host_snapshot();
@@ -402,7 +450,7 @@ void real_contract(const char* path) {
 }
 int main(int argc,char** argv) {
     preparation();initial_delay();fresh_delay();delay_receipt_precedes_forwarding();stop_restart();close_reset();rtp_reconfiguration();rtp_feeding_reset();late_and_reentry();
-    failures_and_forwarding();sco_without_media_stop();sco_with_media_stop_and_encoder_reset();
+    refresh_during_feeding_reset();failures_and_forwarding();sco_without_media_stop();sco_with_media_stop_and_encoder_reset();
     thread_and_snapshot();batching_and_invalidation();checked_memory_batches();
     if(argc==2) real_contract(argv[1]);
     pixel17_game_host_reset_for_test();std::cout<<"game-host groups passed\n";

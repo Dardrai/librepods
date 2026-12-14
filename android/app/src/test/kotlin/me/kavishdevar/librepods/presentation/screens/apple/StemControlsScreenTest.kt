@@ -17,11 +17,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.data.StemAction
 import me.kavishdevar.librepods.core.data.StemCameraAction
 import me.kavishdevar.librepods.core.data.StemPressType
 import me.kavishdevar.librepods.core.devices.AppleSettings
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.CallControlAction
+import me.kavishdevar.librepods.core.devices.StemGestureControlState
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import org.junit.Assert.assertEquals
@@ -30,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -40,6 +45,62 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class StemControlsScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun staleOrIncompleteRequestsNeverStandInForTheCurrentControls() {
+        val state = AppleState(controlSession = 4)
+        val controls = StemGestureControlState(session = 4, ownerGeneration = state.stemActionGeneration,
+            eligible = true, desiredMask = 7, requestedMask = 7, requestedButtonSend = false)
+        assertNull(stemActionNotice(state, controls, true))
+        assertNull(stemActionNotice(state, controls.copy(requestedButtonSend = null), false))
+        for (incomplete in listOf(
+            controls.copy(session = 3),
+            controls.copy(ownerGeneration = state.stemActionGeneration + 1),
+            controls.copy(requestedMask = null),
+            controls.copy(requestedMask = 0),
+            controls.copy(requestedButtonSend = null),
+            controls.copy(desiredMask = 0, requestedMask = 0, desiredButtonSend = true),
+        )) assertEquals(R.string.stem_ui_unapplied, stemActionNotice(state, incomplete, true))
+        assertEquals(R.string.stem_ui_paused, stemActionNotice(state, controls.copy(eligible = false), true))
+        val remote = state.copy(owns = false, liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+        assertEquals(R.string.stem_ui_paused, stemActionNotice(remote, controls, true))
+    }
+
+    @Test fun hubKeepsSavedChoicesVisibleUntilTheNewAirPodHasItsOwnRequests() {
+        val context = RuntimeEnvironment.getApplication()
+        val switching = context.getString(R.string.stem_ui_primary_change)
+        val unapplied = context.getString(R.string.stem_ui_unapplied)
+        val connect = context.getString(R.string.stem_controls_connect)
+        var state by mutableStateOf(AppleState(controlSession = 1))
+        var controls by mutableStateOf(StemGestureControlState(session = 1, eligible = true,
+            ownerGeneration = state.stemActionGeneration, desiredMask = 7, requestedMask = 7))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                StemControlsContent(settings = AppleSettings(leftSinglePressAction = StemAction.NEXT_TRACK),
+                    connected = state.controlSession > 0, supportsCallControls = false, endCallSinglePress = null,
+                    navigateBack = {}, navigateToPressAction = { _, _ -> }, navigateToLongPress = {},
+                    navigateToCameraControl = {}, navigateToCallControl = {}, navigateToGestureSettings = {},
+                    actionNotice = stemActionNotice(state, controls, false))
+            }
+        }
+        compose.onNodeWithText(unapplied).assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(stemPrimarySwitching = true, stemPrimaryGeneration = 1) }
+        compose.onNodeWithText(switching).assertIsDisplayed()
+        compose.onAllNodesWithText("Next track").assertCountEquals(3)
+        compose.runOnIdle { state = state.copy(stemPrimarySwitching = false) }
+        compose.onNodeWithText(switching).assertDoesNotExist()
+        compose.onNodeWithText(unapplied).assertIsDisplayed()
+        compose.runOnIdle { controls = controls.copy(ownerGeneration = state.stemActionGeneration) }
+        compose.onNodeWithText(unapplied).assertDoesNotExist()
+        compose.runOnIdle { state = AppleState(controlSession = 0) }
+        compose.onNodeWithText(connect).assertIsDisplayed()
+        compose.onNodeWithText(switching).assertDoesNotExist()
+        compose.onNodeWithText(unapplied).assertDoesNotExist()
+        compose.runOnIdle { state = AppleState(controlSession = 2) }
+        compose.onNodeWithText(unapplied).assertIsDisplayed()
+        compose.runOnIdle { controls = controls.copy(session = 2, ownerGeneration = state.stemActionGeneration) }
+        compose.onNodeWithText(unapplied).assertDoesNotExist()
+        compose.onAllNodesWithText("Next track").assertCountEquals(3)
+    }
 
     @Test fun hubShowsActualDefaultsAndPreservesSideAndGestureNavigation() {
         val presses = mutableListOf<Pair<String, StemPressType>>()

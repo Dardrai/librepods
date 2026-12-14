@@ -118,6 +118,86 @@ std::array<INT_PCM, FRAME * 2> decode(HANDLE_AACDECODER decoder, UCHAR* packet, 
     return pcm;
 }
 
+#if ELD_OWNED_PCM_BITS == 32
+struct QuietWindow {
+    double reference = 0, projection = 0, error = 0, leakage = 0, gap = 0;
+    void add(double input, double output, double opposite, double pause) {
+        reference += input * input;
+        projection += input * output;
+        error += (input - output) * (input - output);
+        leakage += opposite * opposite;
+        gap += pause * pause;
+    }
+    bool preserved() const {
+        return reference > 0 && projection > 0 && std::abs(20 * std::log10(projection / reference)) < .5 &&
+               error < reference * .02 && leakage < reference * .001 && gap < reference * .01;
+    }
+};
+
+// One quiet, synthetic 200 ms pulse. Its phase relative to the 480-sample
+// frame reproduced missing tones and large gain changes in the normal codec.
+QuietWindow quiet_pulse(EldFdkEncoder* encoder, EldFdkConfig& config, size_t ear, size_t offset,
+                        double frequency, double peak) {
+    const size_t start = 10 * FRAME + offset;
+    constexpr size_t ramp = 1681, span = RATE / 5;
+    Pcm pcm(48 * FRAME * 2);  // Include the complete delay-aligned pause window.
+    for (size_t i = 0; i < span + ramp; ++i) {
+        const auto height = std::min({i + 1, ramp, span + ramp - i - 1});
+        pcm[(start + i) * 2 + ear] = static_cast<int32_t>(
+            std::lround(peak * tone(i + 1, frequency) * height / ramp));
+    }
+    auto decoder = open_decoder(config);
+    Pcm output;
+    for (size_t i = 0; i < pcm.size(); i += FRAME * 2) {
+        std::array<uint8_t, 321> au{};
+        size_t bytes = 0;
+        CHECK(eld_owned_fdk_encode(encoder, pcm.data() + i, FRAME, au.data(), au.size(), &bytes) == ELD_FDK_OK);
+        CHECK(bytes > 0 && bytes <= config.max_au_bytes);
+        const auto block = decode(decoder, au.data(), static_cast<UINT>(bytes));
+        output.insert(output.end(), block.begin(), block.end());
+    }
+    aacDecoder_Close(decoder);
+    QuietWindow result;
+    for (size_t i = RATE / 20; i < 3 * RATE / 20; ++i) {
+        const auto j = (start + config.delay_samples + i) * 2;
+        result.add(pcm.at((start + i) * 2 + ear), output.at(j + ear), output.at(j + 1 - ear),
+                   output.at(j + 2 * span + ear));
+    }
+    return result;
+}
+
+void check_hearing_precision(EldFdkEncoder* music, EldFdkConfig& config) {
+    // Both would pass an absolute tone-amplitude check.
+    QuietWindow reversed, noisy;
+    for (int i = 0; i < 4800; ++i) {
+        const double x = tone(i, 6000);
+        reversed.add(x, -x, 0, 0);
+        noisy.add(x, x + .3 * tone(i, 1370), 0, 0);
+    }
+    CHECK(!reversed.preserved() && !noisy.preserved());
+    const auto api = eld_owned_hearing_fdk_api();
+    EldFdkEncoder* test = nullptr;
+    EldFdkConfig test_config{};
+    CHECK(eld_fdk_open(&api, 256000, &test, &test_config) == ELD_FDK_OK);
+    CHECK(test_config.delay_samples == config.delay_samples);
+    for (size_t ear : {0u, 1u}) {
+        CHECK(eld_fdk_reset(music) == ELD_FDK_OK);
+        // The aligned 6 kHz control stays silent on an ordinary encoder.
+        const auto ordinary = quiet_pulse(music, config, ear, 0, 6000, 7000);
+        CHECK(!ordinary.preserved() && std::abs(ordinary.projection) < ordinary.reference * .03);
+        CHECK(quiet_pulse(test, test_config, ear, 0, 6000, 7000).preserved());
+        for (size_t offset : {239u, 240u}) {
+            CHECK(eld_fdk_reset(test) == ELD_FDK_OK);
+            CHECK(quiet_pulse(test, test_config, ear, offset, 2000, 12550).preserved());
+        }
+        CHECK(eld_fdk_update(test, 192000, &test_config) == ELD_FDK_OK);
+        CHECK(eld_fdk_update(test, 256000, &test_config) == ELD_FDK_OK);
+    }
+    eld_fdk_close(&test);
+    std::puts("Q31 test tone precision passed on both channels, reset and replacement");
+}
+#endif
+
 void check_compact_primer(EldFdkEncoder* encoder, EldFdkConfig& config, const Pcm& music) {
     CHECK(eld_fdk_reset(encoder) == ELD_FDK_OK);
     auto full = open_decoder(config);
@@ -220,5 +300,8 @@ int main() {
                 sizeof(EldOwnedPcm) * 8, lag, largest_au, config.max_au_bytes);
     aacDecoder_Close(decoder);
     check_compact_primer(encoder, config, input);
+#if ELD_OWNED_PCM_BITS == 32
+    check_hearing_precision(encoder, config);
+#endif
     eld_fdk_close(&encoder);
 }

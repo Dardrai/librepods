@@ -44,7 +44,8 @@ function(eld_add_private_owned_fdk)
         set(FDK_BUILD_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/fdk-q31-source")
         file(COPY "${fdk_SOURCE_DIR}/" DESTINATION "${FDK_BUILD_SOURCE}")
         set(PCM_HEADER "${FDK_BUILD_SOURCE}/libSYS/include/machine_type.h")
-        file(READ "${PCM_HEADER}" PCM_SOURCE)
+        # COPY can skip a generated file with the same timestamp as upstream.
+        file(READ "${fdk_SOURCE_DIR}/libSYS/include/machine_type.h" PCM_SOURCE)
         string(REPLACE "\r\n" "\n" PCM_SOURCE "${PCM_SOURCE}")
         set(PCM_S16 "typedef SHORT INT_PCM;\n#define MAXVAL_PCM MAXVAL_SGL\n#define MINVAL_PCM MINVAL_SGL\n#define WAV_BITS 16\n#define SAMPLE_BITS 16")
         set(PCM_Q31 "typedef LONG INT_PCM;\n#define MAXVAL_PCM MAXVAL_DBL\n#define MINVAL_PCM MINVAL_DBL\n#define WAV_BITS 32\n#define SAMPLE_BITS 32")
@@ -53,8 +54,46 @@ function(eld_add_private_owned_fdk)
             message(FATAL_ERROR "The pinned FDK S16 PCM definition changed; refusing a mixed-width build")
         endif()
         string(REPLACE "${PCM_S16}" "${PCM_Q31}" PCM_SOURCE "${PCM_SOURCE}")
-        set(PCM_NOTICE "Third-Party Modified Version of the Fraunhofer FDK AAC Codec Library for Android. LibrePods private experiment, 2026-10-26: enabled existing 32-bit PCM paths.")
+        set(PCM_NOTICE "Third-Party Modified Version of the Fraunhofer FDK AAC Codec Library for Android. LibrePods private experiment, 2026-10-26: enabled existing 32-bit PCM paths. 2026-12-13: optional per-encoder quantization floor for test tones. 2026-12-14: preserve quiet stereo bands in sparse 256 kb/s AAC-ELD frames.")
         file(WRITE "${PCM_HEADER}" "/* ${PCM_NOTICE} */\n${PCM_SOURCE}")
+        # Only the private translation unit knows FDK's opaque handle layout.
+        # Always read the unmodified file, including on repeated configuration.
+        set(AAC_UNIT "libAACenc/src/aacenc_lib.cpp")
+        file(READ "${fdk_SOURCE_DIR}/${AAC_UNIT}" AAC_SOURCE)
+        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/owned_fdk_hearing.inc"
+            "${FDK_BUILD_SOURCE}/libAACenc/src/owned_fdk_hearing.inc" COPYONLY)
+        file(WRITE "${FDK_BUILD_SOURCE}/${AAC_UNIT}"
+            "/* ${PCM_NOTICE} */\n${AAC_SOURCE}\n#include \"owned_fdk_hearing.inc\"\n")
+        # Scope the extra headroom to the measured preset. The decision belongs
+        # to each encoder, including during simultaneous music and bench runs.
+        set(PSY_DIR "libAACenc/src")
+        foreach(UNIT psy_configuration.h psy_main.cpp)
+            file(READ "${fdk_SOURCE_DIR}/${PSY_DIR}/${UNIT}" SOURCE)
+            string(REPLACE "\r\n" "\n" SOURCE "${SOURCE}")
+            if(UNIT STREQUAL "psy_configuration.h")
+                string(REPLACE "} PSY_CONFIGURATION;" "  bool sparseStereo;\n} PSY_CONFIGURATION;" SOURCE "${SOURCE}")
+            else()
+                set(INIT "useIS, useMS, &(hPsy->psyConf[0]), filterBank);")
+                string(REPLACE "${INIT}"
+                    "${INIT}\n  hPsy->psyConf[0].sparseStereo = filterBank == FB_ELD && channelsEff == 2 &&\n      sampleRate == 48000 && granuleLength == 480 && bitRate == 256000;"
+                    SOURCE "${SOURCE}")
+                set(CLAMP [=[      for (i = 0; i < psyData[ch]->sfbActive; i++) {
+        psyOutChannel[ch]->sfbThresholdLdData[i] =
+            fixMax(psyOutChannel[ch]->sfbThresholdLdData[i],
+                   FL2FXCONST_DBL(-0.515625f));
+      }]=])
+                string(REPLACE "${CLAMP}" "#include \"owned_fdk_stereo.inc\"" SOURCE "${SOURCE}")
+                if(NOT SOURCE MATCHES "owned_fdk_stereo.inc")
+                    message(FATAL_ERROR "Pinned FDK long-window clamp changed")
+                endif()
+            endif()
+            if(NOT SOURCE MATCHES "sparseStereo")
+                message(FATAL_ERROR "Pinned FDK psychoacoustic configuration changed")
+            endif()
+            file(WRITE "${FDK_BUILD_SOURCE}/${PSY_DIR}/${UNIT}" "/* ${PCM_NOTICE} */\n${SOURCE}")
+        endforeach()
+        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/owned_fdk_stereo.inc"
+            "${FDK_BUILD_SOURCE}/${PSY_DIR}/owned_fdk_stereo.inc" COPYONLY)
         file(WRITE "${FDK_BUILD_SOURCE}/LIBREPODS-MODIFICATIONS.txt" "${PCM_NOTICE}\n")
         set(OWNED_PCM_BITS 32)
     endif()

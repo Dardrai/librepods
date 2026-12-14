@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="stem_ui_scope">Custom actions work without media playback while your AirPods are connected to this device. Calls keep their usual controls.</string>
+    <string name="stem_ui_scope">Custom actions work even when playback is paused. Calls keep their usual controls.</string>
+    <string name="stem_ui_primary_change">Custom actions are paused while the active AirPod changes.</string>
+    <string name="stem_ui_paused">Custom actions are paused. Check for an active call or another device controlling your AirPods.</string>
+    <string name="stem_ui_unapplied">Your saved actions are unavailable on this connection. If this continues, reconnect your AirPods.</string>
     <string name="stem_ui_default">Default</string>
     <string name="stem_ui_saving">Saving…</string>
     <string name="stem_ui_invalid_gesture">This control is unavailable. Go back and choose a stem control.</string>

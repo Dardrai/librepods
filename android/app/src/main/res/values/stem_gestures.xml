@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="stem_events_title">Stem gestures</string>
+    <string name="stem_events_waiting">Waiting for a press or swipe…</string>
+    <string name="stem_events_counts">Presses %1$d · Releases %2$d · Recognized %3$d</string>
+    <string name="stem_events_show">Show recent stem events</string>
+    <string name="stem_events_hide">Hide recent stem events</string>
+    <string name="stem_events_recent">Recent events, newest first</string>
+    <string name="stem_events_codes">Edge %1$d · Code %2$d</string>
+    <string name="stem_events_down">Stem pressed</string>
+    <string name="stem_events_up">Stem released</string>
+    <string name="stem_events_swipe_up">Swipe up</string>
+    <string name="stem_events_swipe_down">Swipe down</string>
+    <string name="stem_events_unknown">Unknown event</string>
+</resources>

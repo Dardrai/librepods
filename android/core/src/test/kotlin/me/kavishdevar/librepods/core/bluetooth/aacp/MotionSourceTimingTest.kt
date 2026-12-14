@@ -18,6 +18,48 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class MotionSourceTimingTest {
+    @Test fun liveDeliveryMeasuresParsedReportsOnlyWithinAnActiveUnchangedSource() {
+        val source = MotionSourceTiming()
+        assertNull(source.delivery())
+        source.motionStarted(20_000, 1)
+        val first = checkNotNull(source.delivery())
+        repeat(47) { source.motionPublished(report(it + 1L, it.toLong()), 100, 110) }
+        source.motionPublished(null, 120, 130)
+        val second = checkNotNull(source.delivery())
+        assertEquals(20_000L, second.requestedIntervalUs)
+        assertEquals(47, second.rateSince(first, 1_000_000_000L))
+        assertEquals(0, second.rateSince(second, 1_000_000_000L))
+        assertNull(second.rateSince(first, 0))
+        source.motionIntervalChanged(10_000, 140)
+        source.motionIntervalChanged(20_000, 150)
+        val changed = checkNotNull(source.delivery())
+        assertNull(changed.rateSince(second, 1_000_000_000L))
+        source.motionStopped()
+        assertNull(source.delivery())
+        source.motionStarted(20_000, 200)
+        assertNull(source.delivery()?.rateSince(changed, 1_000_000_000L))
+    }
+
+    @Test fun repeatedAndUntimedReportsCountAsDeliveriesButNeverInflateFreshRate() {
+        val source = MotionSourceTiming()
+        val right = Any()
+        val left = Any()
+        source.motionStarted(20_000, 1)
+        val start = source.delivery()
+        listOf(100L, 100L, null, 0L, 99L, 100L, 101L).forEachIndexed { index, timestamp ->
+            source.motionPublished(report(timestamp, index.toLong()), 100, 110, right)
+        }
+        val rightEnd = checkNotNull(source.delivery())
+        assertEquals(7, rightEnd.rateSince(start, 1_000_000_000L))
+        assertEquals(2, rightEnd.freshRateSince(start, 1_000_000_000L))
+        source.motionPublished(report(1, null), 120, 130, left)
+        val leftStart = checkNotNull(source.delivery())
+        assertNull(leftStart.freshRateSince(rightEnd, 1_000_000_000L))
+        source.motionPublished(report(2, null), 140, 150, left)
+        assertEquals(1, source.delivery()?.freshRateSince(leftStart, 1_000_000_000L))
+        assertEquals(4L, source.snapshot()["active_fresh_timestamps"])
+    }
+
     @Test fun stagesKeepOnlyIndependentMaximaAndPreserveNullFalseAndExceptions() {
         val timing = MotionSourceTiming()
         var clock = 100L

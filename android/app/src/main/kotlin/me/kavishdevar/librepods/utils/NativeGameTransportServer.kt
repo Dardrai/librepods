@@ -65,7 +65,7 @@ internal class NativeGameTransportServer private constructor(
     private data class Request(val token: IBinder, val client: String, val id: Long,
         val operation: Int, val server: String?, val peer: ByteArray?, val generation: Long,
         val nativeSerial: Long, val encoderGeneration: Long, val aclHandle: Int,
-        val holdSerial: Long, val interval: Int, val drift: Int)
+        val holdSerial: Long, val interval: Int, val drift: Int, val volumeTarget: Int?)
 
     private fun decode(intent: Intent): Request? {
         val extras = intent.extras ?: return null
@@ -82,16 +82,21 @@ internal class NativeGameTransportServer private constructor(
         val encoderGeneration = extras.getLong("encoder", 0)
         val aclHandle = extras.getInt("acl", 0)
         val holdSerial = extras.getLong("hold", 0)
-        val interval = extras.getInt("interval", 0)
+        // All volume actions, including cancel (0), must be explicit. A
+        // missing or malformed action must never act on the current session.
+        val volume = operation == NativeGameTransportRules.EXACT_VOLUME
+        if (volume && extras.keySet().any { it in GAME_FIELDS }) return null
+        val interval = extras.getInt("interval", if (volume) -1 else 0)
+        val volumeTarget = if ("volumeTarget" in extras.keySet()) extras.getInt("volumeTarget", -1) else null
         val drift = extras.getInt("drift", 0)
         if (operation in setOf(NativeGameTransportRules.PROBE_FLUSH, NativeGameTransportRules.READ_FLUSH,
                 NativeGameTransportRules.PREPARE, NativeGameTransportRules.BEGIN_CLOCK, NativeGameTransportRules.BEGIN_PACED_DRAIN) &&
             (!extras.containsKey("encoder") || !extras.containsKey("acl"))) return null
         if (!NativeGameTransportRules.validNonce(client) || id <= 0 ||
             !NativeGameTransportRules.validPayload(operation, peer, generation, serial,
-                encoderGeneration, aclHandle, holdSerial, interval, drift)) return null
+                encoderGeneration, aclHandle, holdSerial, interval, drift, volumeTarget)) return null
         return Request(token, client, id, operation, server, peer, generation, serial, encoderGeneration, aclHandle,
-            holdSerial, interval, drift)
+            holdSerial, interval, drift, volumeTarget)
     }
 
     private fun handle(request: Request) {
@@ -116,6 +121,21 @@ internal class NativeGameTransportServer private constructor(
         }
         try {
             val values = when (request.operation) {
+                NativeGameTransportRules.EXACT_VOLUME -> if (BuildConfig.HEARING_BENCH) {
+                    if (request.interval == NativeGameTransportRules.VOLUME_SNAPSHOT) {
+                        // A missing observer must not retire an unrelated hold on the shared lease.
+                        val fields = try { NativeBridge.volumeProof(request.peer!!) }
+                            catch (_: LinkageError) { null }
+                            catch (_: RuntimeException) { null }
+                        fields?.takeIf { VolumeProof.parse(it) != null }
+                            ?: return reply(request, NativeGameTransportRules.UNAVAILABLE)
+                    } else ExactVolumeSession.request(ownerSerial, request.peer!!.copyOf(), request.interval,
+                        request.volumeTarget)
+                        .also { check(it.size == 5) }
+                } else return reply(request, NativeGameTransportRules.UNAVAILABLE)
+                NativeGameTransportRules.HEARING_BENCH -> if (BuildConfig.HEARING_BENCH)
+                    longArrayOf(NativeBridge.hearingBench(ownerSerial, request.peer!!, request.interval))
+                else return reply(request, NativeGameTransportRules.UNAVAILABLE)
                 NativeGameTransportRules.QUERY -> gateway.query()
                 NativeGameTransportRules.PROBE_FLUSH, NativeGameTransportRules.READ_FLUSH,
                 NativeGameTransportRules.PREPARE -> gateway.submit(
@@ -175,6 +195,8 @@ internal class NativeGameTransportServer private constructor(
     private fun retire(token: IBinder) {
         if (lease != token) return
         val serial = ownerSerial
+        if (BuildConfig.HEARING_BENCH) runCatching { ExactVolumeSession.retire(serial) }
+        if (BuildConfig.HEARING_BENCH) runCatching { NativeBridge.hearingBench(serial, null, 0) }
         lease = null
         ownerSerial = 0
         session.release(token)
@@ -193,8 +215,9 @@ internal class NativeGameTransportServer private constructor(
     }
 
     companion object {
+        private val GAME_FIELDS = setOf("generation", "serial", "encoder", "acl", "hold", "drift")
         private val KEYS = setOf("version", "client", "request", "operation", "server", "lease",
-            "peer", "generation", "serial", "encoder", "acl", "hold", "interval", "drift")
+            "peer", "interval", "volumeTarget") + GAME_FIELDS
 
         fun install(context: Context, gateway: GameNativeGateway, expectedModuleUid: Int): NativeGameTransportServer? {
             if (Build.VERSION.SDK_INT < 34 || context.packageName !in NativeGameTransportRules.BLUETOOTH_PACKAGES)

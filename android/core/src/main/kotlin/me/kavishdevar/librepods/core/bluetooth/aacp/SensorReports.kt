@@ -91,10 +91,9 @@ internal class SensorReports {
     }
 
     private fun readMotion(bytes: ByteArray): Motion? {
-        if (bytes.size !in setOf(56, 58) || (bytes.size == 56 && (motionService == null || bytes[0] != 1.toByte()))) return null
-        fun signed(offset: Int) = ((bytes[offset].toInt() and 255) or
-            ((bytes[offset + 1].toInt() and 255) shl 8)).toShort().toInt()
-        return Motion(signed(28), signed(30)).also { it.report = MotionReport.parse(bytes) }
+        if (bytes.size == 56 && motionService == null) return null
+        val report = MotionReport.parse(bytes) ?: return null
+        return Motion(report.gyroRaw[1], report.gyroRaw[2]).also { it.report = report }
     }
 
     private fun heartRate(data: SensorDataWX): HeartRate? {

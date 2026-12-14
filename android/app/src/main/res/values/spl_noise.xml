@@ -1,0 +1,46 @@
+<!-- Use English until translations are available for this screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="noise_tab">Noise</string>
+    <string name="noise_title">Ambient noise</string>
+    <string name="noise_route">SPL0 · %1$s · Sensor %2$d</string>
+    <string name="noise_missing">Waiting for the SPL0 sensor. Connect both AirPods Pro 3 directly to this phone. This preview supports firmware 9B47.</string>
+    <string name="noise_waiting">Listening for reports</string>
+    <string name="noise_stale">No fresh readings</string>
+    <string name="noise_reports">Valid %1$d · Rejected %2$d</string>
+    <string name="noise_units">Experimental estimates from the AirPods. Sound levels and hearing test accuracy have not been independently verified.</string>
+    <string name="noise_warming">Checking room noise…</string>
+    <string name="noise_low">Low noise · Room seems quiet enough</string>
+    <string name="noise_moderate">Moderate noise · Within the room limit</string>
+    <string name="noise_high">High noise · Wait for quieter conditions</string>
+    <string name="noise_final">End of check · %1$s</string>
+    <string name="noise_instant">Current noise</string>
+    <string name="noise_steady">Steady background</string>
+    <string name="noise_dba">%1$.1f dBA</string>
+    <string name="noise_graph">Spectrum from low to high frequencies, in relative decibels. %1$s</string>
+    <string name="noise_bass">Low</string>
+    <string name="noise_treble">High</string>
+    <string name="noise_scale">−20 to 60 dB relative</string>
+    <string name="noise_masking">Estimated interference</string>
+    <string name="noise_elevated">Elevated near %1$s Hz</string>
+    <string name="noise_possible">Possible near %1$s Hz</string>
+    <string name="noise_no_flags">No frequencies flagged</string>
+    <string name="noise_reference">Noise could hide a faint tone at these frequencies. This estimate uses a simulated 25 dB HL reference. No tones play.</string>
+    <string name="noise_start">Start 20-second check</string>
+    <string name="noise_info">Keep both buds in and pause music, calls, microphone use and other sensors. No tones play. The check stores no audio and leaves your hearing profile alone.</string>
+    <string name="noise_silent_info">This silent check briefly turns on hearing-test mode. Your surroundings may sound different until it ends.</string>
+    <string name="noise_stop">Stop check</string>
+    <string name="noise_busy">Couldn’t start. Check that the phone controls both buds, pause audio and wait for other sensor checks to finish.</string>
+    <string name="noise_checking">Checking the connection…</string>
+    <string name="noise_starting">Waiting for fresh input…</string>
+    <string name="noise_active">Measuring · %1$d s left</string>
+    <string name="noise_stopping">Turning off hearing-test mode…</string>
+    <string name="noise_done">Check complete. The band readings changed.</string>
+    <string name="noise_fixed">Reports arrived, but the values stayed fixed. Live noise is unconfirmed.</string>
+    <string name="noise_no_data">No usable reports arrived. Missing readings do not mean silence.</string>
+    <string name="noise_mode_off">Hearing-test mode confirmed off</string>
+    <string name="noise_mode_unknown">Couldn’t verify that hearing-test mode turned off. Reconnect the AirPods.</string>
+    <string name="noise_mode_failed">Hearing-test mode didn’t start. It is now off.</string>
+    <string name="noise_mode_unavailable">Hearing-test mode is unavailable on this connection.</string>
+    <string name="noise_profile_ok">Hearing profile verified unchanged</string>
+    <string name="noise_profile_diff">The hearing profile readback differs. Check it before continuing.</string>
+</resources>

@@ -13,6 +13,7 @@
     <string name="hearing_mode_enable_description">Uses the hearing profile saved on your AirPods. Customized Transparency must be off. Your saved fitting will not be changed.</string>
     <string name="hearing_mode_enable">Enable</string>
     <string name="hearing_settings_read_only">These hearing settings can be viewed but not changed on this device.</string>
+    <string name="hearing_adjustment_percent">%1$s · %2$d%%</string>
     <string name="att_setting_not_confirmed">Change not confirmed.</string>
     <string name="rename_not_sent">Could not verify the name. Check the connection, then try again.</string>
     <string name="rename_done">Done</string>

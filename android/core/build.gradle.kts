@@ -91,7 +91,7 @@ tasks.withType<dev.detekt.gradle.DetektCreateBaselineTask>().matching { it.name 
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    testImplementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.serialization.cbor)
     implementation(libs.protobuf.kotlin)

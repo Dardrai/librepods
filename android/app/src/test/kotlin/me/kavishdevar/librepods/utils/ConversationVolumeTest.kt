@@ -6,6 +6,64 @@ import org.junit.Test
 class ConversationVolumeTest {
     private val owner = Any()
 
+    @Test fun nonzeroLevelsPreserveTheLowestStepButAnExplicitZeroAndMuteStaySilent() {
+        val volume = ConversationVolume()
+        for (relative in listOf(true, false)) {
+            for (stage in 1..3) {
+                assertTrue(volume.begin(1, 25, 2, relative, stage, owner, reducedPercent = 1))
+                assertNull(volume.step(1, owner))
+            }
+            assertTrue(volume.begin(1, 25, 2, relative, 2, owner, reducedPercent = 0))
+            assertEquals(0, volume.step(1, owner))
+            assertEquals(1, volume.cancel(0, owner))
+            for (stage in 1..3) {
+                assertTrue(volume.begin(0, 25, 50, relative, stage, owner, reducedPercent = 20))
+                assertNull(volume.step(0, owner))
+            }
+            assertNull(volume.cancel(0, owner))
+        }
+    }
+
+    @Test fun fineGrainedAndroidVolumesReachBothTargetsWithoutTruncatingThePercentageFirst() {
+        val volume = ConversationVolume()
+        var current = 150
+        fun fade(to: Int) {
+            var writes = 0
+            while (true) {
+                current = volume.step(current, owner) ?: break
+                assertTrue(++writes <= 10)
+            }
+            assertEquals(to, current)
+        }
+        volume.begin(current, 150, 43.5f, true, 1, owner, reducedPercent = 20.75f)
+        fade(65)
+        volume.begin(current, 150, 43.5f, true, 2, owner, reducedPercent = 20.75f)
+        fade(31)
+        volume.begin(current, 150, 43.5f, true, 3, owner, reducedPercent = 20.75f)
+        fade(65)
+        assertTrue(volume.end(current, owner))
+        fade(150)
+    }
+
+    @Test fun anInvalidLevelCannotAcquireTheMusicSlider() {
+        val volume = ConversationVolume()
+        for (bad in listOf(Float.NaN, Float.NEGATIVE_INFINITY, -1f, 101f)) {
+            assertFalse(volume.begin(10, 25, bad, true, 1, owner))
+            assertFalse(volume.begin(10, 25, 43f, true, 1, owner, reducedPercent = bad))
+            assertNull(volume.owner)
+        }
+    }
+
+    @Test fun pauseAloneDoesNotWriteVolumeEvenIfASecondStageArrives() {
+        val volume = ConversationVolume()
+        for (stage in listOf(1, 2, 1, 3)) {
+            assertTrue(volume.begin(10, 20, 0, true, stage, owner, reducedPercent = 0, pauseMusic = true))
+            assertNull(volume.step(10, owner))
+        }
+        assertTrue(volume.end(10, owner))
+        assertNull(volume.step(10, owner))
+    }
+
     @Test fun configuredReducedVolumeUsesTheSameOriginalBaselineAndCannotExceedTheFirstStage() {
         val volume = ConversationVolume()
         volume.begin(12, 20, 50, true, 1, owner)

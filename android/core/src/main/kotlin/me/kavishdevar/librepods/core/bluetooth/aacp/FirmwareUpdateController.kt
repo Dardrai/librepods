@@ -306,8 +306,11 @@ class FirmwareUpdateController(
         run.session?.feed(packet)
     }
 
-    fun primaryChanged(socket: BluetoothSocket) {
-        current?.takeIf { it.socket === socket }?.session?.primaryChanged()
+    /** Capture under the transport guard, invoke outside it. A new run can reuse the same socket. */
+    fun capturePrimaryChange(socket: BluetoothSocket): (() -> Unit)? {
+        val run = current?.takeIf { it.socket === socket } ?: return null
+        val session = run.session ?: return null
+        return { if (current === run && run.session === session) session.primaryChanged() }
     }
 
     @Synchronized fun refreshVersions(socket: BluetoothSocket, scope: CoroutineScope): Boolean {

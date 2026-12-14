@@ -8,14 +8,19 @@ import me.kavishdevar.librepods.core.data.audio.MicrophoneFrame
 sealed interface AppleEvent {
     data class ConversationAwareness(
         val stage: Int,
-        val sourceSocket: BluetoothSocket
+        val sourceSocket: BluetoothSocket,
+        val sourceSession: Long,
+        val ownerGeneration: Long,
     ): AppleEvent
 
     data class StemPress(
         val pressType: StemPressType,
         val bud: StemPressBud,
         val sourceSocket: BluetoothSocket,
-        val sourceSession: Long
+        val sourceSession: Long,
+        val ownerGeneration: Long = 0,
+        val configuredAtReceipt: Boolean = true,
+        val bindingRevision: Long = 0,
     ): AppleEvent
 
     data class ShowNearbyUi(

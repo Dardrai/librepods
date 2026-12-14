@@ -1,6 +1,12 @@
 /* Copyright (C) 2026 LibrePods contributors; GPL-3.0-or-later. */
 package me.kavishdevar.librepods.utils
 
+import me.kavishdevar.librepods.core.devices.AppleSettings
+import kotlin.math.abs
+
+internal fun AppleSettings.validConversationLevels(): Boolean =
+    conversationAwarenessVolume in 0f..100f && conversationAwarenessReducedVolume in 0f..conversationAwarenessVolume
+
 /** The app may restore volume only while its own last write still owns it. */
 class ConversationVolume {
     var owner: Any? = null
@@ -11,28 +17,53 @@ class ConversationVolume {
     private var expected: Int? = null
     private var target: Int? = null
     private var overridden = false
+    private var stepSize = 1
+    var pauseOnly = false
+        private set
 
     fun owns(owner: Any): Boolean = this.owner === owner
 
-    fun begin(current: Int, maximum: Int, percent: Int, relative: Boolean, stage: Int, owner: Any,
-        captureActive: Boolean = false, reducedPercent: Int? = null): Boolean {
+    fun begin(current: Int, maximum: Int, percent: Number, relative: Boolean, stage: Int, owner: Any,
+        captureActive: Boolean = false, reducedPercent: Number? = null, pauseMusic: Boolean = false): Boolean {
         if (captureActive || stage !in 1..3 || (stage != 1 && (!owns(owner) || !speaking))) return false
+        val first = percent.toDouble()
+        val second = reducedPercent?.toDouble()
+        if (maximum < 0 || current !in 0..maximum || first !in 0.0..100.0 ||
+            (second != null && second !in 0.0..100.0)) return false
         if (!owns(owner)) { clear(); this.owner = owner }
         if (!speaking) {
             if (original == null || expected != current) original = current
             expected = current
             overridden = false
+            pauseOnly = pauseMusic
         }
         speaking = true
         if (overridden) return true
-        val cap = (if (relative) checkNotNull(original) else maximum) * percent.coerceIn(0, 100) / 100
-        // Stage 3 partially recovers stage 2, without exceeding the conversation's original level.
-        val reduced = reducedPercent?.let {
-            (if (relative) checkNotNull(original) else maximum) * it.coerceIn(0, percent.coerceIn(0, 100)) / 100
-        } ?: (cap * 60 / 100)
-        target = minOf(if (stage == 3) checkNotNull(original) else current,
-            if (stage == 2) reduced else cap).coerceIn(0, maximum)
+        val baseline = checkNotNull(original)
+        if (pauseOnly) {
+            // Finish any previous owned restore, but never duck the paused player.
+            transition(current, baseline)
+            return true
+        }
+        val scale = if (relative) baseline else maximum
+        fun level(value: Double): Int {
+            // A nonzero setting should not silently turn a quiet track into a mute.
+            if (value == 0.0 || scale == 0) return 0
+            return (scale * value / 100).toInt().coerceAtLeast(1)
+        }
+        val cap = level(first)
+        val reduced = second?.let { level(it.coerceAtMost(first)) } ?: level(first * 0.6)
+        // Only stage 3 may bring a quieter second stage back up to the first level.
+        val next = minOf(if (stage == 3) baseline else current, if (stage == 2) reduced else cap)
+        transition(current, next)
         return true
+    }
+
+    private fun transition(current: Int, next: Int) {
+        if (target == next) return
+        target = next
+        // At most ten writes per fade even on Android devices with 100+ volume steps.
+        stepSize = (abs(next - current) + 9) / 10
     }
 
     fun end(current: Int, owner: Any): Boolean {
@@ -44,24 +75,25 @@ class ConversationVolume {
             target = null
             return false
         }
-        target = original
+        transition(current, checkNotNull(original))
         return true
     }
 
     fun step(current: Int, owner: Any): Int? {
         if (!owns(owner)) return null
-        if (target == null || original == null) return null
+        val destination = target ?: return null
         if (expected != current) {
             overridden = true
             original = null
             target = null
             return null
         }
-        if (current == target) {
+        if (current == destination) {
             if (!speaking) { original = null; target = null }
             return null
         }
-        return (current + if (current < checkNotNull(target)) 1 else -1).also { expected = it }
+        val delta = (destination - current).coerceIn(-stepSize, stepSize)
+        return (current + delta).also { expected = it }
     }
 
     /** Returns a restore only while this connection still owns its last volume write. */
@@ -74,6 +106,7 @@ class ConversationVolume {
 
     private fun clear() {
         owner = null
+        pauseOnly = false
         speaking = false
         original = null
         expected = null

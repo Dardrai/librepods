@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.utils
 
+import kotlinx.coroutines.runBlocking
+import me.kavishdevar.librepods.utils.NativeGameModeController.AudioRecoveryResult
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -180,9 +182,82 @@ class NativeGameSnapshotTest {
 
         source[26] = 101_000_000
         assertTrue(NativeGameSnapshot.parse(source)!!.isFreshStartAfter(before))
-        for ((index, value) in listOf(1 to 0L, 24 to 5L, 31 to 12L, 35 to 3L, 35 to 39L, 36 to 9L)) {
+        for ((index, value) in listOf(1 to 0L, 24 to 5L, 30 to 65L, 31 to 12L, 35 to 3L, 35 to 39L, 36 to 9L)) {
             val changed = NativeGameSnapshot.parse(source.copyOf().apply { this[index] = value })!!
             assertFalse("index $index value $value", changed.isFreshStartAfter(before))
+        }
+    }
+
+    private inner class Restart {
+        val peer = byteArrayOf(1, 2, 3, 4, 5, 6)
+        var server = "original"
+        var interruptions = 0
+        var paused = false
+        var resumed = false
+        var queries = 0
+        var admitRestart = true
+
+        fun report(started: Long, observed: Long) = NativeGameTransportClient.Reply(
+            NativeGameTransportRules.OK, snapshot().apply {
+                this[1] = 1; this[24] = 4; this[25] = 7; this[26] = started * 1_000_000
+                this[29] = observed * 1_000_000; this[30] = 64; this[31] = 11
+                this[35] = if (started == 0L) 0L else 7L
+                peer.forEachIndexed { index, byte -> this[36 + index] = byte.toLong() }
+            }, server)
+
+        suspend fun run(change: Restart.(Int) -> Unit = {}): AudioRecoveryResult {
+            val epoch = interruptions
+            return restartVerifiedAudio(peer, 110, query = {
+                change(++queries)
+                when (queries) {
+                    1 -> report(100, 110)
+                    2 -> report(0, 200)
+                    3 -> report(150, 210) // Prior Start, older than the observed Stop.
+                    4 -> report(220, 230)
+                    else -> error("Unexpected query")
+                }
+            }, ownsServer = { it == server }, restartPlayback = { current, awaitSuspend ->
+                paused = current()
+                if (paused) awaitSuspend()
+                resumed = paused && current()
+                resumed
+            }, preflight = { sample, process ->
+                assertEquals(100L, sample.startedMs)
+                assertEquals("original", process)
+                admitRestart
+            }, routeCurrent = { interruptions == epoch })
+        }
+    }
+
+    @Test fun restartWaitsForStartAfterObservedStop() = runBlocking {
+        val route = Restart()
+        assertEquals(AudioRecoveryResult.RESTARTED, route.run())
+        assertEquals(4, route.queries)
+        assertTrue(route.resumed)
+    }
+
+    @Test fun restartRechecksTheFreshRouteBeforePausingPlayback() = runBlocking {
+        val route = Restart()
+        assertEquals(AudioRecoveryResult.NOT_AVAILABLE, route.run { admitRestart = false })
+        assertEquals(1, route.queries)
+        assertFalse(route.paused)
+        assertFalse(route.resumed)
+    }
+
+    @Test fun restartedBluetoothProcessCannotReuseTheSameChannelToResume() = runBlocking {
+        val route = Restart()
+        assertEquals(AudioRecoveryResult.UNCONFIRMED, route.run { if (it == 2) server = "replacement" })
+        assertTrue(route.paused)
+        assertFalse(route.resumed)
+    }
+
+    @Test fun handoverDuringAnyStatusQueryInvalidatesTheRestart() = runBlocking {
+        for (stage in listOf(1, 2, 4)) {
+            val route = Restart()
+            val result = route.run { if (it == stage) interruptions++ }
+            assertEquals(if (stage == 1) AudioRecoveryResult.NOT_AVAILABLE else AudioRecoveryResult.UNCONFIRMED, result)
+            assertEquals(stage > 1, route.paused)
+            assertEquals(stage == 4, route.resumed)
         }
     }
 

@@ -31,8 +31,10 @@ import me.kavishdevar.librepods.core.devices.Battery
 import me.kavishdevar.librepods.core.devices.BatteryComponent
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.core.devices.ChargeToFullOutcome
+import me.kavishdevar.librepods.core.devices.ChargeReading
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
+import me.kavishdevar.librepods.presentation.viewmodel.FullChargeFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -49,6 +51,31 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class BatteryHealthScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun unknownLimitDoesNotShowAnOffSwitchAndAReceiptDoesNotHideCurrentAvailability() {
+        val action = mutableStateOf(ChargeToFullUiState(unavailableReason = ChargeToFullOutcome.NOT_READY,
+            requestedUntilSeconds = 1_796_889_600))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                BatteryHealthScreen(BatteryHealth(), emptySet(), onBack = {}) {
+                    ChargingSettings(null, false, {}, chargeToFull = action.value)
+                }
+            }
+        }
+        compose.onNodeWithText("Waiting for the current setting from your AirPods.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("charge-to-full").assertIsNotEnabled()
+        compose.onNodeWithText("Full charge requested until", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No recent earbud readings", substring = true).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            action.value = action.value.copy(unavailableReason = ChargeToFullOutcome.CHARGE_LIMIT_NOT_ENABLED,
+                readings = listOf(ChargeReading(Battery(BatteryComponent.LEFT, 85, BatteryStatus.CHARGING), 78),
+                    ChargeReading(Battery(BatteryComponent.RIGHT, 80, BatteryStatus.OPTIMIZED_CHARGING), 80)))
+        }
+        compose.onNodeWithText("Turn on Optimized Charge Limit", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Left 78% → 85% · Charging").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Right 80% · Dynamic charging active").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No recent earbud readings", substring = true).assertDoesNotExist()
+    }
 
     @Test fun fullChargeActionKeepsTheSavedSettingAndShowsRequestProgressAndFailure() {
         val action = mutableStateOf(ChargeToFullUiState())
@@ -87,7 +114,12 @@ class BatteryHealthScreenTest {
     }
 
     @Test fun fullChargeActionRequiresLiveEnabledChargingSettings() {
-        val action = mutableStateOf(ChargeToFullUiState(unavailableReason = ChargeToFullOutcome.NOT_READY))
+        val failed = FullChargeFailure(8, ChargeToFullOutcome.WRITE_FAILED)
+        assertEquals(ChargeToFullOutcome.WRITE_FAILED, failed.forSession(8))
+        assertEquals(null, failed.forSession(0))
+        assertEquals(null, failed.forSession(9))
+        val action = mutableStateOf(ChargeToFullUiState(unavailableReason = ChargeToFullOutcome.NOT_READY,
+            failure = failed.forSession(8)))
         var requests = 0
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Material) {
@@ -99,7 +131,9 @@ class BatteryHealthScreenTest {
         compose.onNodeWithText("Connect your AirPods and wait for their charging settings to load.")
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("charge-to-full").assertIsNotEnabled().performClick()
-        compose.runOnIdle { action.value = ChargeToFullUiState(unavailableReason = ChargeToFullOutcome.CHARGE_LIMIT_NOT_ENABLED) }
+        compose.runOnIdle { action.value = ChargeToFullUiState(
+            unavailableReason = ChargeToFullOutcome.CHARGE_LIMIT_NOT_ENABLED, failure = failed.forSession(9)) }
+        compose.onNodeWithText("Request interrupted. Reconnect your AirPods and try again.").assertDoesNotExist()
         compose.onNodeWithText("Turn on Optimized Charge Limit to request a temporary full charge.")
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("charge-to-full").assertIsNotEnabled()

@@ -25,6 +25,9 @@ internal class NativeGameTransportClient private constructor(private val context
     private val bluetoothPackage: String) : AutoCloseable {
     data class Reply(val status: Int, val values: LongArray = longArrayOf(), val server: String? = null) {
         val successful get() = status == NativeGameTransportRules.OK
+        fun volumeProof(expectedServer: String): VolumeProof? =
+            if (BuildConfig.HEARING_BENCH && successful && server == expectedServer) VolumeProof.parse(values)
+            else null
     }
     private data class Pending(val continuation: CancellableContinuation<Reply>, val operation: Int,
         val server: String?, val timeout: Runnable, val restoreSerial: Long)
@@ -65,6 +68,20 @@ internal class NativeGameTransportClient private constructor(private val context
     }
 
     suspend fun query() = request(NativeGameTransportRules.QUERY)
+    suspend fun hearingBench(peer: ByteArray, trial: Int, server: String) =
+        request(NativeGameTransportRules.HEARING_BENCH, peer = peer, interval = trial,
+            expectedServer = server, timeoutMs = 1500L)
+    suspend fun exactVolume(peer: ByteArray, action: Int, server: String, target: Int? = null): Reply =
+        if (BuildConfig.HEARING_BENCH)
+            request(NativeGameTransportRules.EXACT_VOLUME, peer = peer, interval = action,
+                expectedServer = server, timeoutMs = 1500L, volumeTarget = target)
+        else Reply(NativeGameTransportRules.UNAVAILABLE)
+    suspend fun volumeSnapshot(peer: ByteArray, server: String): VolumeProof? {
+        if (!BuildConfig.HEARING_BENCH || !ownsServer(server)) return null
+        val reply = exactVolume(peer, NativeGameTransportRules.VOLUME_SNAPSHOT, server)
+        // A new QUERY may have changed the server while the coroutine was resuming.
+        return if (ownsServer(server)) reply.volumeProof(server) else null
+    }
     suspend fun readFlush(peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int) =
         request(NativeGameTransportRules.READ_FLUSH, peer, mediaGeneration, encoderGeneration, aclHandle)
     suspend fun probeFlush(peer: ByteArray, mediaGeneration: Long, encoderGeneration: Long, aclHandle: Int) =
@@ -102,9 +119,10 @@ internal class NativeGameTransportClient private constructor(private val context
         encoderGeneration: Long = 0, aclHandle: Int = 0, nativeSerial: Long = 0,
         holdSerial: Long = 0, interval: Int = 0, drift: Int = 0,
         expectedServer: String? = null, timeoutMs: Long = RESPONSE_TIMEOUT_MS,
-        retryOnTimeout: Boolean = false): Reply {
+        retryOnTimeout: Boolean = false, volumeTarget: Int? = null): Reply {
         if (!NativeGameTransportRules.validPayload(operation, peer, generation, nativeSerial,
-                encoderGeneration, aclHandle, holdSerial, interval, drift)) return Reply(NativeGameTransportRules.INVALID)
+                encoderGeneration, aclHandle, holdSerial, interval, drift, volumeTarget))
+            return Reply(NativeGameTransportRules.INVALID)
         return suspendCancellableCoroutine { continuation ->
             synchronized(guard) {
                 val rejection = rejectRequest(operation, expectedServer)
@@ -133,7 +151,7 @@ internal class NativeGameTransportClient private constructor(private val context
                 if (!continuation.isActive || pending[id] == null) return@synchronized
                 try {
                     send(envelope(operation, id, peer, generation, encoderGeneration, aclHandle, nativeSerial,
-                        holdSerial, interval, drift))
+                        holdSerial, interval, drift, volumeTarget))
                 } catch (failure: RuntimeException) {
                     diagnostic("send-exception type=${failure.javaClass.simpleName}")
                     pending.remove(id)
@@ -155,7 +173,7 @@ internal class NativeGameTransportClient private constructor(private val context
 
     private fun envelope(operation: Int, id: Long, peer: ByteArray? = null, generation: Long = 0,
         encoderGeneration: Long = 0, aclHandle: Int = 0, nativeSerial: Long = 0,
-        holdSerial: Long = 0, interval: Int = 0, drift: Int = 0): Intent {
+        holdSerial: Long = 0, interval: Int = 0, drift: Int = 0, volumeTarget: Int? = null): Intent {
         val extras = Bundle().apply {
             putInt("version", NativeGameTransportRules.VERSION)
             putString("client", clientNonce)
@@ -165,13 +183,16 @@ internal class NativeGameTransportClient private constructor(private val context
             serverNonce?.let { putString("server", it) }
             if (peer != null) {
                 putByteArray("peer", peer.copyOf())
-                putLong("generation", generation)
-                putLong("encoder", encoderGeneration)
-                putInt("acl", aclHandle)
+                if (operation != NativeGameTransportRules.EXACT_VOLUME) {
+                    putLong("generation", generation)
+                    putLong("encoder", encoderGeneration)
+                    putInt("acl", aclHandle)
+                }
             }
             if (nativeSerial != 0L) putLong("serial", nativeSerial)
             if (holdSerial != 0L) putLong("hold", holdSerial)
-            if (interval != 0) putInt("interval", interval)
+            if (interval != 0 || operation == NativeGameTransportRules.EXACT_VOLUME) putInt("interval", interval)
+            if (volumeTarget != null) putInt("volumeTarget", volumeTarget)
             if (drift != 0) putInt("drift", drift)
         }
         return Intent(NativeGameTransportRules.REQUEST).setPackage(bluetoothPackage)

@@ -10,6 +10,19 @@ import org.junit.Test
 class ControlReportsTest {
     private val id = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
 
+    @Test fun malformedPersonalizedVolumeAndProtectionReportsLeaveTheLastReadingAndPendingChoiceIntact() {
+        for (id in listOf(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG, ControlCommandIdentifier.PPE_TOGGLE_CONFIG)) {
+            val original = AppleState().withControlReport(id, byteArrayOf(2))
+            val requested = original.withControlRequest(id, byteArrayOf(1), original.controlStates[id])
+            for (bad in listOf(byteArrayOf(), byteArrayOf(0), byteArrayOf(3), byteArrayOf(1, 1), byteArrayOf(1, 0, 0, 0, 0))) {
+                assertSame(requested, requested.withControlReport(id, bad))
+            }
+            val confirmed = requested.withControlReport(id, byteArrayOf(1, 0, 0, 0))
+            assertFalse(id in confirmed.requestedControls)
+            assertArrayEquals(byteArrayOf(1), confirmed.controlStates[id])
+        }
+    }
+
     @Test fun requestsRemainSeparateUntilAMatchingDeviceReportArrives() {
         val id = ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG
         val original = AppleState().withControlReport(id, byteArrayOf(2, 0, 0, 0))

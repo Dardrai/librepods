@@ -9,12 +9,15 @@ internal object MticDiagnosticTestData {
     data class Row(val metadata: ByteArray, val payload: ByteArray, val tag: Int = CaseMtic.TAG)
     data class Asset(val offer: ByteArray, val bytes: ByteArray)
 
-    fun metadata(event: Int = MticAudioQualityParser.EVENT, model: String = "A3064"): ByteArray =
+    fun metadata(event: Int = MticReportParser.AUDIO, model: String = "A3064"): ByteArray =
         ByteBuffer.allocate(25).putInt(0x20158200).putInt(5).put(model.toByteArray(Charsets.US_ASCII))
             .putInt(0x20158201).putInt(4).putInt(event).array()
 
     fun audio(): Row {
         val payload = ByteBuffer.allocate(451).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(0x35, 1).put(0x50, 2).putInt(0x40, 0x9102f0).putInt(0x4c, MticReportParser.AUDIO)
+            .put(0x51, 2).put(0x52, 3).putShort(0x53, 5)
+        listOf(4, 4, 1, 0, 0).forEachIndexed { index, value -> payload.putShort(0x73 + index * 2, value.toShort()) }
         listOf(1, 257, 32768, 65535).forEachIndexed { index, value -> payload.putShort(0x55 + index * 2, value.toShort()) }
         listOf(2, 258, 32769, 65534).forEachIndexed { index, value -> payload.putShort(0x5f + index * 2, value.toShort()) }
         payload.putShort(0x5d, 1234) // Unassigned fifth slot must not be interpreted.

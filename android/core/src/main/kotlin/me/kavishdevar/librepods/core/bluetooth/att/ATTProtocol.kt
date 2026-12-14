@@ -1,5 +1,6 @@
 package me.kavishdevar.librepods.core.bluetooth.att
 
+import me.kavishdevar.librepods.core.bluetooth.att.types.HearingDiagnosticUuids
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -16,8 +17,15 @@ internal fun UUID.attBytes(): ByteArray = ByteArray(16) { index ->
 
 internal data class ATTCharacteristic(val handle: Int, val writeOpcode: Int?)
 
+private val SILENT_MODE_UUID = UUID.fromString("a4120001-95c5-4d6f-9098-0f0b41457e0a").attBytes()
+private val SAVED_DIAGNOSTICS_UUID = HearingDiagnosticUuids.savedResults.attBytes()
+
 /** Settings service discovery is bounded and never falls back to a firmware-specific handle. */
-internal fun discoverATTSettings(exchange: (ByteArray, Int) -> ByteArray): Map<ATTHandle, ATTCharacteristic> {
+internal fun discoverATTSettings(
+    onSilentMode: (Int) -> Unit = {},
+    onSavedDiagnostics: (Int) -> Unit = {},
+    exchange: (ByteArray, Int) -> ByteArray,
+): Map<ATTHandle, ATTCharacteristic> {
     val service = UUID.fromString("7798082b-b7b7-45a6-9933-563492efe04e").attBytes()
     val request = byteArrayOf(6, 1, 0, -1, -1, 0, 0x28) + service
     val response = exchange(request, 7)
@@ -28,11 +36,20 @@ internal fun discoverATTSettings(exchange: (ByteArray, Int) -> ByteArray): Map<A
     val end = response.u16(3)
     if (start == 0 || start >= end) throw ATTFailure("Invalid ATT service range")
     val found = mutableMapOf<ATTHandle, ATTCharacteristic>()
+    var modeSeen = false
+    var mode: Int? = null
+    var diagnosticsSeen = false
+    var diagnostics: Int? = null
+    fun complete(): Map<ATTHandle, ATTCharacteristic> {
+        mode?.let(onSilentMode)
+        diagnostics?.let(onSavedDiagnostics)
+        return found
+    }
     var previousValue = 0
     repeat(16) {
         val pageRequest = byteArrayOf(8, start.toByte(), (start ushr 8).toByte(), end.toByte(), (end ushr 8).toByte(), 3, 0x28)
         val page = exchange(pageRequest, 9)
-        if (noATTAttribute(page, pageRequest)) return found
+        if (noATTAttribute(page, pageRequest)) return complete()
         if (page.size == 5 && page[0] == 1.toByte()) throw ATTFailure("ATT discovery rejected: 0x${(page[4].toInt() and 255).toString(16)}")
         if (page.size < 2 || page[0] != 9.toByte() || page[1].toInt() !in listOf(7, 21))
             throw ATTFailure("Invalid ATT characteristic response")
@@ -44,13 +61,23 @@ internal fun discoverATTSettings(exchange: (ByteArray, Int) -> ByteArray): Map<A
             val value = page.u16(offset + 3)
             if (declaration <= previous || declaration <= previousValue || declaration > end || value <= declaration || value > end)
                 throw ATTFailure("Invalid ATT characteristic range")
-            val setting = if (each == 21) ATTHandle.entries.firstOrNull {
-                it.uuid?.attBytes()?.contentEquals(page.copyOfRange(offset + 5, offset + each)) == true
-            } else null
-            if (setting != null) {
-                val properties = page[offset + 2].toInt() and 255
-                if (setting in found || properties and 2 == 0) throw ATTFailure("ATT setting is not uniquely readable")
-                found[setting] = ATTCharacteristic(value, when {
+            val uuid = page.copyOfRange(offset + 5, offset + each)
+            val properties = page[offset + 2].toInt() and 255
+            if (uuid.contentEquals(SILENT_MODE_UUID)) {
+                // Duplicate or unsupported declarations disable this optional operation only.
+                mode = value.takeIf { !modeSeen && properties and 6 == 6 }
+                modeSeen = true
+            }
+            if (uuid.contentEquals(SAVED_DIAGNOSTICS_UUID)) {
+                diagnostics = value.takeIf { !diagnosticsSeen && properties and 2 != 0 }
+                diagnosticsSeen = true
+            }
+            val handle = ATTHandle.entries.firstOrNull { candidate ->
+                candidate.uuid?.attBytes()?.contentEquals(uuid) == true
+            }
+            if (handle != null) {
+                if (handle in found || properties and 2 == 0) throw ATTFailure("ATT setting is not uniquely readable")
+                found[handle] = ATTCharacteristic(value, when {
                     properties and 8 != 0 -> 0x12
                     properties and 4 != 0 -> 0x52
                     else -> null
@@ -59,7 +86,7 @@ internal fun discoverATTSettings(exchange: (ByteArray, Int) -> ByteArray): Map<A
             previous = declaration
             previousValue = value
         }
-        if (previous == end) return found
+        if (previous == end) return complete()
         start = previous + 1
     }
     throw ATTFailure("ATT discovery exceeded service limit")
@@ -100,7 +127,8 @@ internal class ATTBearer(
         catch (error: Exception) { retire(error is java.io.IOException); false }
     }
 
-    fun request(pdu: ByteArray, opcode: Int, timeoutMillis: Long = 2000, canSend: () -> Boolean = { true }): ByteArray = lock.withLock {
+    fun request(pdu: ByteArray, opcode: Int, timeoutMillis: Long = 2000,
+                beforeTimeoutClose: () -> Unit = {}, canSend: () -> Boolean = { true }): ByteArray = lock.withLock {
         val validRequest = when (pdu.firstOrNull()?.toInt()) {
             6 -> pdu.size == 23 && opcode == 7
             8 -> pdu.size == 7 && opcode == 9
@@ -116,7 +144,8 @@ internal class ATTBearer(
             if (!isCurrent || !canSend()) throw ATTFailure("ATT request retired", retryable = true)
             transmit(pdu, canSend)
             if (!waiting.done.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
-                retire(retryable = true)
+                // An in-flight test can still send one command without a response before retirement.
+                try { beforeTimeoutClose() } finally { retire(retryable = true) }
                 throw ATTFailure("ATT response timed out", retryable = true)
             }
             synchronized(this) {

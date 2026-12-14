@@ -49,6 +49,9 @@ internal object LegacySettingsMigration {
             }.toMap()
         } else emptyMap()
         val modelNumber = text("airpods_model_number")
+        val defaults = AppleSettings()
+        val speakingVolume = (old["conversational_awareness_volume"] as? Number)?.toFloat()
+            ?.takeIf { it.isFinite() }?.coerceIn(0f, 100f) ?: defaults.conversationAwarenessVolume
         return AppleEntity(MacAddress(address), AppleSettings(
             disconnectWhenNotWearing = bool("disconnect_when_not_wearing", false),
             earDetectionEnabled = bool("automatic_ear_detection", true),
@@ -63,9 +66,10 @@ internal object LegacySettingsMigration {
             takeoverWhenCall = bool("takeover_when_call", false),
             takeoverWhenRingingCall = bool("takeover_when_ringing_call", false),
             takeoverWhenMediaStart = bool("takeover_when_media_start", false),
-            conversationAwarenessPauseMusicEnabled = bool("conversational_awareness_pause_music", false),
-            relativeConversationAwarenessVolumeEnabled = bool("relative_conversational_awareness_volume", true),
-            conversationAwarenessVolume = (old["conversational_awareness_volume"] as? Number)?.toFloat()?.coerceIn(0f, 100f) ?: 43f,
+            conversationAwarenessPauseMusicEnabled = bool("conversational_awareness_pause_music", defaults.conversationAwarenessPauseMusicEnabled),
+            relativeConversationAwarenessVolumeEnabled = bool("relative_conversational_awareness_volume", defaults.relativeConversationAwarenessVolumeEnabled),
+            conversationAwarenessVolume = speakingVolume,
+            conversationAwarenessReducedVolume = defaults.conversationAwarenessReducedVolume.coerceAtMost(speakingVolume),
         ), AppleMetadata(
             name = text("name"), model = AirPodsModel.fromModelNumber(modelNumber), modelNumber = modelNumber,
             manufacturer = text("airpods_manufacturer"), serialNumber = text("airpods_serial_number"),

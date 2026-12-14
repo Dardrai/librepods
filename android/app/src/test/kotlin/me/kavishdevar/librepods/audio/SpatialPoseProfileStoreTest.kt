@@ -56,13 +56,44 @@ class SpatialPoseProfileStoreTest {
         assertNull(reader.load(key))
     }
 
-    @Test fun everySourceIdentityFieldMustMatchAndRoleTwoIsNotInferred() {
+    @Test fun physicalBudAndUnknownFieldsMustMatchAndRoleTwoIsNotInferred() {
         val store = SpatialPoseProfileStore(preferences)
         assertTrue(store.save(key, profile))
         for (other in listOf(key.copy(macAddress = "00:AA:22:33:44:66"), key.copy(rawRole = listOf(2, 0, 1, 0)),
-            key.copy(rawRole = listOf(1, 0, 1, 1)), key.copy(modelNumber = "A3048"),
+            key.copy(rawRole = listOf(1, 1, 1, 0)), key.copy(rawRole = listOf(1, 0)),
+            key.copy(rawRole = listOf(1, 0, 2, 0)), key.copy(modelNumber = "A3048"),
             key.copy(firmware = "other-firmware"), key.copy(formatVersion = 2))) assertNull(store.load(other))
         assertEquals(1, preferences.all.size)
+    }
+
+    @Test fun physicalBasisSurvivesOnlyTheTwoConnectionFlagsButRuntimeIdentityStillChanges() {
+        val store = SpatialPoseProfileStore(preferences)
+        assertTrue(store.save(key, profile))
+        for (secondary in 0..1) for (quick in 0..1) {
+            val role = key.copy(rawRole = listOf(1, 0, secondary, quick))
+            if (secondary != 1 || quick != 0) assertNotEquals(key, role)
+            assertEquals(rows, store.load(role)?.headFromRaw)
+            assertNull(store.load(role.copy(rawRole = listOf(2, 0, secondary, quick))))
+        }
+        val right = key.copy(rawRole = listOf(2, 0, 0, 1))
+        assertTrue(store.save(right, checkNotNull(SpatialPoseProfile.fromBasis(identityRows))))
+        assertEquals(identityRows, store.load(right.copy(rawRole = listOf(2, 0, 1, 0)))?.headFromRaw)
+        assertEquals(rows, store.load(key)?.headFromRaw)
+        assertEquals(2, preferences.all.size)
+    }
+
+    @Test fun legacyConnectionFlagsAndModelAliasesMustAgreeUntilFreshCalibration() {
+        val old = key.copy(modelNumber = "AIRPODS_PRO_3")
+        legacy(old)
+        val changed = key.copy(rawRole = listOf(1, 0, 0, 1))
+        val reader = SpatialPoseProfileStore(preferences)
+        assertEquals(rows, reader.load(changed)?.headFromRaw)
+        legacy(changed, identityRows)
+        assertNull(reader.load(changed))
+        assertNull(reader.load(old))
+        assertTrue(reader.save(changed, profile))
+        assertEquals(1, preferences.all.size)
+        assertEquals(rows, reader.load(old)?.headFromRaw)
     }
 
     @Test fun unknownCorruptOrMismatchedStoredDataIsIgnored() {
@@ -102,7 +133,7 @@ class SpatialPoseProfileStoreTest {
         }
         assertEquals(1, preferences.all.size) // Loading is read-only.
         for (other in listOf(key.copy(macAddress = "00:AA:22:33:44:66"),
-            key.copy(rawRole = listOf(2, 0, 1, 0)), key.copy(rawRole = listOf(1, 0, 1, 1)),
+            key.copy(rawRole = listOf(2, 0, 1, 0)), key.copy(rawRole = listOf(1, 1, 1, 1)),
             key.copy(firmware = "other-firmware"), key.copy(formatVersion = 2))) assertNull(store.load(other))
     }
 

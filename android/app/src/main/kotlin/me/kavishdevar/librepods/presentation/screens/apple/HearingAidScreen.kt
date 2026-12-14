@@ -40,6 +40,7 @@ import me.kavishdevar.librepods.core.bluetooth.att.types.parseHearingAidSettings
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseTransparencySettingsResponse
 import me.kavishdevar.librepods.core.devices.HearingMode
 import me.kavishdevar.librepods.core.devices.HearingModes
+import me.kavishdevar.librepods.core.devices.hearingModeRequestAllowed
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.SettingsReadStatus
@@ -61,14 +62,22 @@ fun HearingAidScreen(
     val uiState by viewModel.uiState.collectAsState()
     val connection by viewModel.connectionState.collectAsState()
     HearingAidContent(uiState, connection == ConnectionState.CONNECTED, viewModel.transparencyTransportAvailable,
-        navigateBack, navigateToHearingAidAdjustments, navigateToHearingTest, setHearingMode = viewModel::setHearingMode)
+        navigateBack, navigateToHearingAidAdjustments, navigateToHearingTest,
+        writable = !uiState.state.hearingRestoreUnconfirmed, backup = {
+            if (uiState.metadata.model == AirPodsModel.AIRPODS_PRO_3) {
+                HearingBackupSection(viewModel, uiState.state, connection == ConnectionState.CONNECTED)
+                if (connection == ConnectionState.CONNECTED && !uiState.state.hearingRestoreUnconfirmed)
+                    HearingDiagnosticsSection(viewModel, uiState.state)
+            }
+        }, setHearingMode = viewModel::setHearingMode)
 }
 
 @Composable
 internal fun HearingAidContent(uiState: me.kavishdevar.librepods.presentation.viewmodel.AppleUiState,
     connected: Boolean, transportAvailable: Boolean, navigateBack: (() -> Unit)?,
     navigateToHearingAidAdjustments: () -> Unit, navigateToHearingTest: () -> Unit = {},
-    showHearingTest: Boolean = true, writable: Boolean = true, setHearingMode: (HearingMode, Boolean) -> Unit) {
+    showHearingTest: Boolean = true, writable: Boolean = true, backup: @Composable () -> Unit = {},
+    setHearingMode: (HearingMode, Boolean) -> Unit) {
     val state = uiState.state
     val modes = state.hearingModes
     val canReadProfile = transportAvailable && uiState.metadata.model != AirPodsModel.UNKNOWN &&
@@ -91,13 +100,21 @@ internal fun HearingAidContent(uiState: me.kavishdevar.librepods.presentation.vi
                 else -> null
             }
             status?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
-            StyledList(title = stringResource(R.string.hearing_aid), key = Triple(modes, connected, canReadProfile)) {
-                HearingModeRows(modes, connected && writable, canReadProfile,
+            val canChange = connected && writable && state.hearingModeRequestAllowed(false)
+            val canEnable = canReadProfile && state.hearingModeRequestAllowed(true)
+            StyledList(title = stringResource(R.string.hearing_aid), key = Triple(modes, canChange, canEnable)) {
+                HearingModeRows(modes, canChange, canEnable,
                     onEnable = { mode -> setHearingMode(mode, true) },
                     onDisable = { mode -> setHearingMode(mode, false) })
                 styledListItem(contentText = stringResource(R.string.adjustments), onClick = navigateToHearingAidAdjustments)
             }
-            if (showHearingTest) StyledListItem(contentText = stringResource(R.string.update_hearing_test), onClick = navigateToHearingTest)
+            backup()
+            if (showHearingTest) {
+                AudiogramImportRow(state.controlSession, state.hearingAidData.takeIf {
+                    connected && transportAvailable && state.hearingAidReadStatus == SettingsReadStatus.AVAILABLE
+                })
+                StyledListItem(contentText = stringResource(R.string.update_hearing_test), onClick = navigateToHearingTest)
+            }
             Spacer(Modifier.height(bottom))
         }
     }

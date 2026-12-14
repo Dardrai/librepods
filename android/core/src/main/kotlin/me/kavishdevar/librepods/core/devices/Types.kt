@@ -73,7 +73,11 @@ data class Battery(
     val rawAacpStatus: Int? = null,
 ): Parcelable {
     fun isLive(now: Long = System.currentTimeMillis()): Boolean = present && observedAt != null &&
-        now >= observedAt && now - observedAt < 90_000
+        now >= observedAt && now - observedAt < LIVE_WINDOW_MS
+
+    companion object {
+        const val LIVE_WINDOW_MS = 90_000L
+    }
 }
 
 /** Presentation only: device state must still retain every accepted observation's timestamp. */
@@ -83,9 +87,18 @@ fun Set<Battery>.hasSameDisplayValues(other: Set<Battery>): Boolean = size == ot
         battery.present == next.present && (battery.observedAt == null) == (next.observedAt == null)
 }
 
+// AACP sends changes, so a connected bud can be quiet for longer than the BLE expiry.
+// Charge progress still uses isLive() and requires a report after the request.
+internal fun Battery.currentForDisplay(connected: Boolean, now: Long): Boolean =
+    present && status != BatteryStatus.DISCONNECTED && (isLive(now) ||
+        (connected && rawAacpStatus != null && status != BatteryStatus.UNKNOWN &&
+            level in 0..100 && observedAt != null && observedAt in 0..now))
+
 /** Omitted components keep their age; unavailable or unknown reports retain only their last known percentage. */
-fun mergeBatteryReports(previous: Set<Battery>, reported: Set<Battery>, retainUnavailable: Boolean = true): Set<Battery> {
-    val merged = previous.filter { retainUnavailable || it.isLive() && it.status != BatteryStatus.DISCONNECTED }
+fun mergeBatteryReports(previous: Set<Battery>, reported: Set<Battery>, retainUnavailable: Boolean = true,
+                        connected: Boolean = false): Set<Battery> {
+    val now = System.currentTimeMillis()
+    val merged = previous.filter { retainUnavailable || it.currentForDisplay(connected, now) }
         .associateBy { it.component }.toMutableMap()
     for (battery in reported) {
         val old = merged[battery.component]

@@ -2,14 +2,16 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>ComplexCondition:AcousticSealScreen.kt:page != HearingCheckPage.FIT || checks.busy || pair == null || unavailable != null</ID>
     <ID>ComplexCondition:AirPodsQSService.kt:AirPodsQSService$!destroyed &amp;&amp; generation == pickerGeneration &amp;&amp; !isLocked &amp;&amp; (dongle?.isCurrent(currentSource.dongleControls) == true || device != null &amp;&amp; !currentSource.dongleControls.state.value.usesDongleListeningControls &amp;&amp; devices.value[device.macAddress] === device &amp;&amp; canControl(device))</ID>
+    <ID>ComplexCondition:BlindTrialPanel.kt:BlindComparisons$running || previous !== existing || (existing != null &amp;&amp; existing.trials !== trials)</ID>
     <ID>ComplexCondition:BluetoothVolumeSync.kt:BluetoothVolumeSync$(currentBehavior != behavior &amp;&amp; !(allowAbsolute &amp;&amp; currentBehavior == 3)) || current.maximum != initial.maximum</ID>
-    <ID>ComplexCondition:BluetoothVolumeSync.kt:BluetoothVolumeSync$value.maximum &lt;= 0 || value.volume !in 0..value.maximum || route?.role != 2 || route.type != 8 || !route.address.equals(selected, true)</ID>
     <ID>ComplexCondition:CalibratedHeadMotion.kt:metadata.model != AirPodsModel.AIRPODS_PRO_3 || role.firstOrNull() !in listOf(1, 2) || metadata.modelNumber.isBlank() || metadata.version1.isBlank()</ID>
     <ID>ComplexCondition:CallPcmConsumer.kt:CallPcmConsumer$closed || stopped || muted || epoch == 0L</ID>
     <ID>ComplexCondition:CommunicationAudioController.kt:CommunicationAudioController$!supported || !deviceCurrent() || !audio.isConnected || !hasPermissions()</ID>
     <ID>ComplexCondition:CommunicationAudioController.kt:CommunicationAudioController.Companion$uid &lt;= 0 || packageName.isBlank() || (expectedKind == 1 &amp;&amp; session != 0) || (expectedKind == 2 &amp;&amp; session &lt;= 0) || expectedKind !in 1..2</ID>
     <ID>ComplexCondition:ConversationVolume.kt:ConversationVolume$captureActive || stage !in 1..3 || (stage != 1 &amp;&amp; (!owns(owner) || !speaking))</ID>
+    <ID>ComplexCondition:ConversationVolume.kt:ConversationVolume$maximum &lt; 0 || current !in 0..maximum || first !in 0.0..100.0 || (second != null &amp;&amp; second !in 0.0..100.0)</ID>
     <ID>ComplexCondition:DongleController.kt:DongleController$!value.usb || !value.connected || !value.usbAudioAvailable || !volumeAuthority || status.microphoneActive || callActive</ID>
     <ID>ComplexCondition:DongleController.kt:DongleController$mutableState.value.usb &amp;&amp; volumeAuthority &amp;&amp; (controlsVisible || volumeRequested())</ID>
     <ID>ComplexCondition:DongleHearingRecords.kt:DongleHearingRecords$base != null &amp;&amp; !request.pending &amp;&amp; report != null &amp;&amp; report.receptionRevision &gt; request.baselineRevision</ID>
@@ -25,13 +27,22 @@
     <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume$baseline.value.authorityActive || baseline.value.confirmed == null || baseline.value.pending || baseline.value.inflight || !baseline.value.usbScopeReady</ID>
     <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume$fresh.value.confirmed != null &amp;&amp; !fresh.value.pending &amp;&amp; !fresh.value.inflight &amp;&amp; fresh.value.observationRevision != lastRevision</ID>
     <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume$observation.value.ownToken == token &amp;&amp; observation.value.usbGeneration == usbGeneration &amp;&amp; !observation.value.pending &amp;&amp; !observation.value.inflight &amp;&amp; observation.value.confirmed != null &amp;&amp; observation.value.observationRevision != revision</ID>
-    <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume$requested.nativeEpoch != nativeEpoch.get() || fresh.observationRevision != revision || fresh.confirmed == null || fresh.confirmed != baseline.confirmed || fresh.pending || fresh.inflight</ID>
     <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume$wanted || now() - probedAt &lt; 10_000 &amp;&amp; probedTarget == selected || !probing.compareAndSet(false, true)</ID>
     <ID>ComplexCondition:DongleUsbVolume.kt:DongleUsbVolume.&lt;no name provided&gt;$Binder.getCallingUid() == 1000 &amp;&amp; connection == selected.controlSession &amp;&amp; policyOwner === owner &amp;&amp; current() &amp;&amp; level in 0..127</ID>
+    <ID>ComplexCondition:EarTipFitPlayer.kt:EarTipFitPlayer$audible &amp;&amp; (now - startedAt &gt;= LIMIT_MS || offset == clip.size &amp;&amp; track.playbackHeadPosition &gt;= queued)</ID>
+    <ID>ComplexCondition:EarTipFitPlayer.kt:EarTipFitPlayer$data.int != 0x20746d66 || data.int != 16 || data.short.toInt() != 1 || data.short.toInt() != 2 || data.int != RATE || data.int != RATE * 4 || data.short.toInt() != 4 || data.short.toInt() != 16</ID>
+    <ID>ComplexCondition:EarTipFitPlayer.kt:EarTipFitPlayer$routeLost.get() || manager.mode != AudioManager.MODE_NORMAL || manager.isVolumeFixed || manager.getStreamMaxVolume(music) != maximum || manager.isStreamMute(music)</ID>
     <ID>ComplexCondition:EldCodecOverrideGuard.kt:EldCodecOverrideGuard.Companion$Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() || it == '\u2028' || it == '\u2029'</ID>
     <ID>ComplexCondition:EldCodecOverrideGuard.kt:EldCodecOverrideGuard.Companion$context == null || attribution == null || device == null || codec == null</ID>
     <ID>ComplexCondition:EldFailurePolicy.kt:EldFailurePolicy$selected != null &amp;&amp; selected.first in connected &amp;&amp; codecs[selected.first] == EldCodecIdentity.MODULE_CODEC_ID &amp;&amp; health != null &amp;&amp; health.peer == selected.first &amp;&amp; validPeer(health.peer) &amp;&amp; health.generation &gt; lastAttemptedGeneration</ID>
     <ID>ComplexCondition:EldFailureWatchdog.kt:EldFailureWatchdog.&lt;no name provided&gt;$policy.candidate() == owner &amp;&amp; (tick.keepPolling &amp;&amp; streaming.contains(owner.peer) || SystemClock.elapsedRealtime() &lt; pendingDeadline)</ID>
+    <ID>ComplexCondition:ExactVolumeCheck.kt:ExactVolumeCheck$!owns() || level &lt;= 0 || audio.isVolumeFixed || audio.isStreamMute(media) || audio.getStreamVolume(media) != level || audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive || audio.activePlaybackConfigurations.isNotEmpty() || audio.activeRecordingConfigurations.isNotEmpty()</ID>
+    <ID>ComplexCondition:ExactVolumeCheck.kt:ExactVolumeCheck$before !in 2L..127L || temporary !in 1L until before || temporary != (requested?.toLong() ?: (before - 1)) || restored != before || (state == 5L &amp;&amp; set != temporary)</ID>
+    <ID>ComplexCondition:ExactVolumeRoundTrip.kt:ExactVolumeRoundTrip$p.generation != base.generation || p.serial !in expected-1..expected || (p.serial == expected &amp;&amp; (p.request != wanted || p.label !in 0..15))</ID>
+    <ID>ComplexCondition:ExactVolumeRoundTrip.kt:ExactVolumeRoundTrip.Companion$base.generation &lt;= 0 || base.serial &lt;= 0 || base.confirmedMs &lt;= 0 || now - base.confirmedMs !in 250L..300_000L || base.pending || base.level !in 2..127 || target !in 1 until base.level</ID>
+    <ID>ComplexCondition:ExactVolumeRoundTrip.kt:VolumeProof.Companion$fields == null || fields.size != 8 || fields[0] &lt;= 0 || fields[1] &lt; 0 || fields[2] &lt; 0 || (3..5).any { fields[it] !in -1L..127L } || fields[6] !in -1L..15L || fields[7] !in 0L..1L</ID>
+    <ID>ComplexCondition:ExactVolumeSession.kt:ExactVolumeSession$!BuildConfig.HEARING_BENCH || owner &lt;= 0 || peer.size != 6 || action !in 0..2</ID>
+    <ID>ComplexCondition:HearingBackupSection.kt:BackupSession$saved == null || reviewed == null || previous.status != needed || previous.saved?.changesFrom(saved)?.isEmpty() != true</ID>
     <ID>ComplexCondition:HfpBatteryNegotiation.kt:HfpBatteryNegotiation$arguments?.size != 2 || arguments[1] !is Int || (arguments[1] as Int) &lt; 0 || (arguments[1] as Int) and 2 == 0</ID>
     <ID>ComplexCondition:HfpCallSuppression.kt:HfpCallSuppression$!rootOwner.isBinderAlive || !appOwner.isBinderAlive || currentService() !== service || closed.get()</ID>
     <ID>ComplexCondition:HfpCallSuppression.kt:HfpSuppressionState$it.root == lease.root &amp;&amp; it.app == lease.app &amp;&amp; it.peer == lease.peer &amp;&amp; it.service === lease.service</ID>
@@ -42,7 +53,6 @@
     <ID>ComplexCondition:IslandStatusBarCoverage.kt:widthPx &lt; minimumWidthPx - 0.5f || iconCenterYpx &lt; clearance || heightPx &lt; iconCenterYpx + clearance || !background.isSpecified || !(background.alpha &gt;= 0.9f &amp;&amp; background.luminance() &lt;= 0.18f)</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$!isActive || generation != connectGeneration || ownerAddress != address || islandState == IslandState.CLOSE</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$!isVisible || !nearby || connectState == IslandConnectState.CONNECTING || (connectState == IslandConnectState.IDLE &amp;&amp; connectActionDeferred) || type != IslandType.CONNECTED || statusText != null</ID>
-    <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; it in 1..4 &amp;&amp; (it != 4 || BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities) &amp;&amp; (it != 1 || device.state.value.effectiveAllowOff(device.settings.value, device.metadata.value.modelNumber) == true)</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; it in 1..4 &amp;&amp; (it != 4 || BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities) &amp;&amp; (it != 1 || device.state.value.offListeningModeAvailable(device.settings.value, device.metadata.value))</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device != null &amp;&amp; canControlListening(device) &amp;&amp; mode == 4 &amp;&amp; it in 0..100 &amp;&amp; BaseCapability.ADAPTIVE_AUDIO in AirPodsSpecs.getSpec(device.metadata.value.model).baseCapabilities</ID>
     <ID>ComplexCondition:IslandWindow.kt:IslandWindow$device == null || ownerDevice !== device || !isVisible || type != IslandType.CONNECTED || nearby || listeningPickerTokens.isNotEmpty() || device.connectionState.value != ConnectionState.CONNECTED</ID>
@@ -57,12 +67,12 @@
     <ID>ComplexCondition:KotlinModule.kt:KotlinModule.&lt;no name provided&gt;$arguments.size != 4 || arguments[0] &lt;= 0 || arguments[1] !in 0..0xeff || arguments[2] !in setOf(9L, 11L) || arguments[3] !in 1..500</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$!destroying &amp;&amp; devices.value[device.macAddress] === device &amp;&amp; device.aacp.ownsAudioSocket(owner) &amp;&amp; device.state.value.controlStates[ControlCommandIdentifier.LISTENING_MODE] ?.singleOrNull()?.toInt()?.and(255) == mode</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$!destroying &amp;&amp; hasNearbyDevicesPermissions(this@LibrePodsService) &amp;&amp; device is AppleDevice &amp;&amp; devices.value[device.macAddress] === device &amp;&amp; device.connectionState.value == ConnectionState.CONNECTED</ID>
+    <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$!eligible || owner !== socket || ownerSession != state.controlSession || ownerGeneration != state.stemOwnerGeneration || wearPause</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$!started.get() &amp;&amp; !microphoneStarts.containsKey(address) &amp;&amp; audioControllers[address] === controller &amp;&amp; gameControllers[address] === game</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$conversationEnabled &amp;&amp; !requestedMode &amp;&amp; modeReport?.singleOrNull() == 3.toByte() &amp;&amp; previousModeReport?.singleOrNull() != 3.toByte()</ID>
-    <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$destroying || !companionHolds.ready || dongleControls.inhibitsAutomaticNative() || handoffHost.operationActive(address) || !hasNativeAudioOutput(bluetoothDevice)</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$destroying || communicationControllers[address] !== owner || !controller.bridge.hasRootPrivileges || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || controller.bridge.isMicrophonePrivacyBlocked() || !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$destroying || devices.value[device.macAddress] !== device || device.connectionState.value != ConnectionState.CONNECTED || !settings.hrmAlertEnabled || state.hrmState != BuddyState.ACTIVE || sample == null || sample.bpm &lt;= settings.hrmAlertThreshold</ID>
-    <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$event == null || !eligible || event.sourceSocket !== socket || !device.aacp.ownsAudioSocket(event.sourceSocket)</ID>
+    <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$event == null || !eligible || event.sourceSocket !== socket || event.sourceSession != state.controlSession || event.ownerGeneration != state.stemOwnerGeneration || !device.aacp.ownsAudioSocket(event.sourceSocket)</ID>
     <ID>ComplexCondition:LibrePodsService.kt:LibrePodsService$game == null || game.state.value.let { !it.desiredOn &amp;&amp; !it.active &amp;&amp; !it.restoring &amp;&amp; !it.remoteRestorePending }</ID>
     <ID>ComplexCondition:ListeningModeDialog.kt:ListeningModeDialog$!control.enabled || (control.checked == null &amp;&amp; !control.recoveryOff) || (control.recoveryOff &amp;&amp; enabled) || control.checked == enabled</ID>
     <ID>ComplexCondition:ListeningModeDialog.kt:ListeningModeDialog$current !== device || device.connectionState.value != ConnectionState.CONNECTED || !supportsListening(device.metadata.value) || service?.dongleControls?.state?.value?.usesDongleListeningControls == true</ID>
@@ -71,30 +81,21 @@
     <ID>ComplexCondition:LiveRecordEditor.kt:LiveRecordEditor$expectedRevision != revision || source.owner == null || !source.writable &amp;&amp; inFlight == null &amp;&amp; desired == null || !valid(confirmed)</ID>
     <ID>ComplexCondition:LiveRecordEditor.kt:LiveRecordEditor$previous.revision == revision &amp;&amp; previous.pending == (inFlight != null) &amp;&amp; previous.data.contentEquals(source.data) &amp;&amp; previous.requested.contentEquals(desired)</ID>
     <ID>ComplexCondition:LiveValueEditor.kt:LiveValueEditor$expectedRevision != revision || source.owner == null || !source.writable &amp;&amp; inFlight == null &amp;&amp; desired == null</ID>
+    <ID>ComplexCondition:MediaController.kt:MediaController$first &amp;&amp; conversationVolume.pauseOnly &amp;&amp; conversationPause == ConversationPause.NONE &amp;&amp; sendPause(force = true)</ID>
+    <ID>ComplexCondition:MediaController.kt:MediaController$fitVolumeActive || microphoneCaptureActive || !settings.validConversationLevels() || audioManager.mode != AudioManager.MODE_NORMAL</ID>
+    <ID>ComplexCondition:MediaController.kt:MediaController$fitVolumeActive || microphoneCaptureActive || conversationVolume.speaking || volumeTransition != null</ID>
     <ID>ComplexCondition:MediaController.kt:MediaController$stage !in 1..3 || (stage != 1 &amp;&amp; (!conversationVolume.owns(owner) || !conversationVolume.speaking))</ID>
+    <ID>ComplexCondition:MeterPlan.kt:MeterVolume$!pending || p.generation != original.generation || p.serial != confirmed.serial + 1 || p.pending || p.request != absolute(index) || p.level != p.request || p.accepted != p.request || p.label !in 0..15 || p.confirmedMs !in changedAt..now</ID>
+    <ID>ComplexCondition:MeterPlayer.kt:MeterPlayer$blindHalf != null &amp;&amp; (!volume.matches(prior) || lost.get() || feed.drain() == null || audio.isMusicActive || audio.activeRecordingConfigurations.isNotEmpty() || audio.activePlaybackConfigurations.isNotEmpty())</ID>
+    <ID>ComplexCondition:MeterPlayer.kt:MeterPlayer$routeLost || audio.isVolumeFixed || audio.isStreamMute(media) || audio.mode != AudioManager.MODE_NORMAL || audio.getStreamMaxVolume(media) != 25</ID>
+    <ID>ComplexCondition:MeterPlayer.kt:MeterPlayer$selected() == MeterVolume.BASE &amp;&amp; p.level == base.level &amp;&amp; !p.pending &amp;&amp; p.request == base.level &amp;&amp; p.accepted == base.level &amp;&amp; p.label in 0..15 &amp;&amp; p.serial == prior.serial + 1 &amp;&amp; p.confirmedMs &gt;= issued</ID>
+    <ID>ComplexCondition:NativeAudioRestart.kt:reply.server == null || !ownsServer(reply.server) || (server != null &amp;&amp; server != reply.server)</ID>
     <ID>ComplexCondition:NativeGameModeController.kt:NativeGameModeController$peer.size != 6 || peer.any { it !in 0..255 } || peer.all { it == 0 } || peer.all { it == 255 }</ID>
-    <ID>ComplexCondition:NativeGameModeController.kt:NativeGameModeController.AndroidPorts$closed.get() || !desired.value || blocked() || !eligible() || !owns(owner)</ID>
-    <ID>ComplexCondition:NativeGameModeController.kt:NativeGameModeController.AndroidPorts$closed.get() || blocked() || (!restoring &amp;&amp; !desired.value) || !owns(owner)</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$!blocked &amp;&amp; ownsRemote(control, value) &amp;&amp; value.host.streaming &amp;&amp; (value.host.startedMs != lastRestoreStart || becameUnblocked || desiredChanged || restoreRetryRequested)</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$!blocked &amp;&amp; value.host.streaming &amp;&amp; value.host.encoderReady &amp;&amp; !value.host.scoOrMicrophone</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$(eligible &amp;&amp; (!capabilityKnown || desired)) || holdSerial &gt; 0 || remoteRestorePending</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$(stage == Stage.REPORT_ON || stage == Stage.CLOCK_ON || activeHold) &amp;&amp; (value == null || !verifiedHold(value))</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$remoteRestorePending &amp;&amp; restoreWriteMayHaveReachedRemote &amp;&amp; !restoreReportSeen &amp;&amp; ownsRemote(control, value) &amp;&amp; NativeGameModePolicy.freshRestoreReport(policyOwner()!!, owner!!.session, value!!.host, beforeReport, sentAt, ports.nowMs(), sentAtNs)</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$remoteRestorePending || holdSerial &lt;= 0 || value == null || !sameNativeOwner(value) || !value.noControllerMutation</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$retryAllowed &amp;&amp; (target != gameTargetMs || failedTargetMs != null) &amp;&amp; NativeGameModePolicy.canTarget(value.host, target, ports.nowMs())</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.ACTIVE &amp;&amp; stage != Stage.RETARGET &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; ports.nowMs() &gt;= transitionDeadline</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.ACTIVE &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; ports.nowMs() &gt;= transitionDeadline</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$stage != Stage.IDLE &amp;&amp; stage != Stage.UNRESOLVED &amp;&amp; (!desired || blocked || !eligible || !sameControl(owner, control) || !ports.owns(owner!!) || value == null || !sameRoute(value) || !value.host.streaming || value.host.scoOrMicrophone)</ID>
     <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value != null &amp;&amp; sameNativeOwner(value) &amp;&amp; value.clockRequest == clockRequest &amp;&amp; !value.clockPending</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value != null &amp;&amp; sameNativeOwner(value) &amp;&amp; value.restored &amp;&amp; !remoteRestorePending</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value == null || !sameNativeOwner(value) || !value.holding || !value.hasExpectedFlush(keepFlushBaseline)</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameModeEngine$value.host.startedMs != lastRestoreStart || becameUnblocked || desiredChanged || restoreRetryRequested</ID>
-    <ID>ComplexCondition:NativeGameModeEngine.kt:NativeGameTargetGuard$target !in setOf(60, 150) || serial &lt;= 0 || value.serial != serial || value.requestPeer != owner.peer || value.requestMedia != route.host.mediaGeneration || value.requestEncoder != route.encoderGeneration || value.requestAcl != route.acl || value.host.peer != owner.peer || value.host.mediaGeneration != route.host.mediaGeneration || nowMs - value.observedMs !in 0..100</ID>
-    <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$!((input.size == 79 &amp;&amp; input[0] == 1L) || (input.size == 86 &amp;&amp; input[0] == 2L)) || input[61] != 1L</ID>
-    <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$input.size == 86 &amp;&amp; (listOf(79, 82, 83, 84).any { input[it] !in 0L..1L } || input[80] !in 0L..65535L || input[81] !in 0L..65535L || input[85] !in 0L..7L)</ID>
     <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$listOf(1, 2, 9, 11, 13, 14, 56, 57).any { input[it] !in 0L..1L } || input[3] !in 0L..11L || input[4] !in 1L..3L || input[7] !in 0L..7L || input[10] !in 0L..2047L || input[12] !in 0L..2047L || input[17] !in 0L..65535L || input[31] !in 0L..65535L || input[30] !in 0L..65535L || input[32] !in 0L..65535L || input[33] !in 0L..255L || input[34] !in 0L..255L || input[35] !in 0L..63L || input[43] !in 0L..6L || input[45] !in 9L..11L || input[46] !in 0L..500L || input[53] !in 0L..65535L || input[54] !in 0L..255L || input[55] !in 0L..65535L || input[62] !in 0L..6L || input[71] !in 9L..11L || input[72] !in 9L..11L || input[73] !in 0L..500L || ((18..23) + (36..41) + (65..70)).any { input[it] !in 0L..255L }</ID>
-    <ID>ComplexCondition:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$size == 91 &amp;&amp; (input[90] !in 0L..1L || (input[90] == 0L &amp;&amp; input[88] != 0L))</ID>
-    <ID>ComplexCondition:NativeGameTransportClient.kt:NativeGameTransportClient$serial &lt;= 0 || closed || serverNonce == null || requestId == Long.MAX_VALUE</ID>
     <ID>ComplexCondition:NativeSpatialAudioSetting.kt:!headTracking.busy &amp;&amp; !headTracking.spatialBusy &amp;&amp; snapshot?.writable == true &amp;&amp; current() &amp;&amp; (headTracking.spatialEnabled != null || !enabled)</ID>
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController$!consentReady() || candidates.ambiguous || receivedAt &gt; now || now &gt;= pending.deadline || device.bondState != BluetoothDevice.BOND_BONDING || device.type !in setOf(BluetoothDevice.DEVICE_TYPE_CLASSIC, BluetoothDevice.DEVICE_TYPE_DUAL) || !NearbyAirPods.matchesName(model, device.name) || selected?.device?.address?.let { it != device.address } == true</ID>
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController$(bondState !in setOf(BluetoothDevice.BOND_NONE, BluetoothDevice.BOND_BONDING) &amp;&amp; !(bondState == BluetoothDevice.BOND_BONDED &amp;&amp; device.address in bondingSeen)) || device.name?.let { !NearbyAirPods.matchesName(session.modelId ?: 0, it) } == true</ID>
@@ -103,6 +104,7 @@
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController.&lt;no name provided&gt;$hints.putIfAbsent(address, ConsentHint(SystemClock.elapsedRealtime()).also { it.awaitingGate = isOrderedBroadcast &amp;&amp; consentGate?.isWatching == true &amp;&amp; consentReady() &amp;&amp; changed.type in setOf(BluetoothDevice.DEVICE_TYPE_CLASSIC, BluetoothDevice.DEVICE_TYPE_DUAL) &amp;&amp; NearbyAirPods.matchesName(model, changed.name) }) == null</ID>
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController.&lt;no name provided&gt;$nativeState == BluetoothDevice.BOND_BONDING &amp;&amp; (hints.size &lt; 16 || address in hints) &amp;&amp; (bondingSeen.size &lt; 16 || address in bondingSeen)</ID>
     <ID>ComplexCondition:NoiseControlSettings.kt:enabled &amp;&amp; mode in 1..4 &amp;&amp; (mode != 4 || showAdaptiveMode) &amp;&amp; (mode != 1 || showOffListeningMode)</ID>
+    <ID>ComplexCondition:NoisePanel.kt:instant != null &amp;&amp; steady != null &amp;&amp; live.spectrumDb.size == 16 &amp;&amp; live.primaryRole != null &amp;&amp; (!running || check.phase == NoisePhase.MEASURING)</ID>
     <ID>ComplexCondition:OwnedMediaPause.kt:OwnedMediaPause$!current() || !claim.mayResume() || sessions.firstOrNull()?.sessionToken != player.sessionToken || player.playbackState?.state != PlaybackState.STATE_PAUSED</ID>
     <ID>ComplexCondition:OwnedMediaPause.kt:OwnedMediaPause.Companion$player.playbackState?.state != PlaybackState.STATE_PLAYING || player.playbackInfo?.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL || player.playbackState!!.actions and PlaybackState.ACTION_PAUSE == 0L || !selectedPlayer(context, selected, player)</ID>
     <ID>ComplexCondition:PairedBatteryTracker.kt:PairedBatteryTracker$destroying() || captureBlocked() || devices.value[device.macAddress] !== device || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED || device.aacp.captureAudioSocket() !== socket || device.state.value.magicKeys[MagicKeyType.IRK]?.contentEquals(irk) != true || device.state.value.magicKeys[MagicKeyType.ENC_KEY]?.contentEquals(encryption) != true</ID>
@@ -119,19 +121,17 @@
     <ID>ComplexCondition:QuickSettingsState.kt:!value.supported || value.recoveryOff || value.checked != null || known?.checked == null</ID>
     <ID>ComplexCondition:RichText.kt:(icons is MaterialIcons &amp;&amp; !icons.isAppleIcon(name) || icons is AppleIcons &amp;&amp; icons.isMaterialIcon(name))</ID>
     <ID>ComplexCondition:RootDongleHid.kt:RootDongleHid.AndroidAccess$!DongleUsb.candidate(device) || device.productId != target.product || (0 until device.interfaceCount).none { val intf = device.getInterface(it) intf.id == target.interfaceId &amp;&amp; intf.interfaceClass == UsbConstants.USB_CLASS_HID &amp;&amp; intf.interfaceSubclass == 0 &amp;&amp; intf.interfaceProtocol == 0 }</ID>
+    <ID>ComplexCondition:SensorPanel.kt:trials != null &amp;&amp; (trials.pair != pair || !trials.ready(session) || source != MeterSource.BANDS || quiet || pattern != MeterPlan.Pattern.MODE)</ID>
     <ID>ComplexCondition:SettingsRefresher.kt:SettingsRefresher$captureBusy() || device.state.value.recordingState.isRecording || device.state.value.microphoneState.isActive || !controller.canRefreshSettings()</ID>
     <ID>ComplexCondition:ShizukuAudioClient.kt:ShizukuAudioClient$!closed &amp;&amp; bridge === remote &amp;&amp; request.active.get() &amp;&amp; stillCurrent()</ID>
     <ID>ComplexCondition:ShizukuAudioClient.kt:ShizukuAudioClient$closed || bridge != null || bound || connecting</ID>
-    <ID>ComplexCondition:ShizukuAudioClient.kt:ShizukuAudioClient$closed || bridge == null || settingsRefresh || playbackRequest != null || communicationRequest != null</ID>
     <ID>ComplexCondition:ShizukuAudioClient.kt:ShizukuAudioClient$closed || requireRoot || bridge != null || connecting</ID>
     <ID>ComplexCondition:ShizukuAudioService.kt:ShizukuAudioService$mutation &amp;&amp; (spatialMutating || volumeChecking || playbackRecovery != null || playbackRelease != null || callConnection != null || !probeIsQuiet())</ID>
-    <ID>ComplexCondition:SpatialPoseConverter.kt:SpatialPoseConverter$fenceStartupZeros &amp;&amp; !producedPose &amp;&amp; (attitudeWasZero || initialHeadInverse == null)</ID>
     <ID>ComplexCondition:SpatialPoseProfileStore.kt:SpatialPoseProfileStore$key.formatVersion != 1 || key.rawRole.size !in 1..64 || key.rawRole.first() !in 1..2 || key.rawRole.any { it !in 0..255 } || key.modelNumber.isBlank() || key.firmware.isBlank() || key.modelNumber.length &gt; 256 || key.firmware.length &gt; 256</ID>
     <ID>ComplexCondition:StyledSlider.kt:currentEnabled &amp;&amp; !dragCanceled &amp;&amp; userChangeStarted &amp;&amp; (currentValue == lastUserValue || currentValue == dragObservedValue)</ID>
     <ID>ComplexCondition:UpdateHearingTestScreen.kt:index !in 0..7 || !value.isFinite() || value !in 0f..90f || !hearingAidSettingsWritable(data)</ID>
     <ID>ComplexCondition:UsbAbsoluteVolumeBroker.kt:UsbAbsoluteVolumeBroker$now() &gt;= current.deadline || !runCatching { current.policy.stillOwned() }.getOrDefault(false) || route?.target != current.target || !route.soleUsbOutput || !route.selected || !route.normalMode</ID>
     <ID>ComplexCondition:UsbVolumeMute.kt:UsbPhysicalVolumeState$nextMute &amp;&amp; this.muted &amp;&amp; nextIndex != this.hostIndex &amp;&amp; index in 1..127</ID>
-    <ID>ComplexCondition:WearMediaController.kt:WearMediaController$!owner.paused || owner.transport !== transport || wearMediaEpochs[pod.macAddress] !== owner || !pod.aacp.ownsAudioSocket(transport) || pod.state.value.componentState != newComponentState</ID>
     <ID>CyclomaticComplexMethod:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$@SuppressLint("MissingPermission") internal fun connectProfile: Boolean</ID>
     <ID>CyclomaticComplexMethod:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$@SuppressLint("MissingPermission", "SoonBlockedPrivateApi") fun run: Boolean</ID>
     <ID>CyclomaticComplexMethod:AirPodsMicrophone.kt:AirPodsMicrophone$private fun capture</ID>
@@ -166,8 +166,15 @@
     <ID>CyclomaticComplexMethod:DongleUsb.kt:DongleUsb.Link$fun exchange: ByteArray</ID>
     <ID>CyclomaticComplexMethod:DongleUsbVolume.kt:DongleUsbVolume$fun probe</ID>
     <ID>CyclomaticComplexMethod:DongleUsbVolume.kt:DongleUsbVolume$private suspend fun run</ID>
+    <ID>CyclomaticComplexMethod:EarTipFitPlayer.kt:EarTipFitPlayer$@RequiresApi(36) private suspend fun prepare: Outcome</ID>
+    <ID>CyclomaticComplexMethod:EarTipFitPlayer.kt:EarTipFitPlayer$internal fun pcmOffset: Int?</ID>
+    <ID>CyclomaticComplexMethod:ExactVolumeCheck.kt:ExactVolumeCheck$@RequiresApi(36) suspend fun run: Result</ID>
+    <ID>CyclomaticComplexMethod:ExactVolumeRoundTrip.kt:ExactVolumeRoundTrip$fun observe: Int?</ID>
+    <ID>CyclomaticComplexMethod:ExactVolumeSession.kt:ExactVolumeSession$@Synchronized fun request: LongArray</ID>
     <ID>CyclomaticComplexMethod:FirmwareUpdateNotifications.kt:FirmwareUpdateNotifications$suspend fun observe</ID>
     <ID>CyclomaticComplexMethod:GameNativeGateway.kt:NativeGameTransportRules$fun validPayload</ID>
+    <ID>CyclomaticComplexMethod:HearingBackupSection.kt:BackupSession$suspend fun perform: BackupView</ID>
+    <ID>CyclomaticComplexMethod:HearingBench.kt:HearingBench$@RequiresApi(36) private suspend fun measure: Boolean</ID>
     <ID>CyclomaticComplexMethod:HfpCallSuppression.kt:HfpCallSuppression$@Synchronized override fun acquire: Bundle</ID>
     <ID>CyclomaticComplexMethod:HfpCallTransport.kt:HfpCallTransport$suspend fun discover: IHfpCallControl?</ID>
     <ID>CyclomaticComplexMethod:IslandListeningMode.kt:IslandListeningMode$fun observeReport: Int?</ID>
@@ -178,8 +185,6 @@
     <ID>CyclomaticComplexMethod:KotlinModule.kt:KotlinModule$private fun installUsbVolumePolicy</ID>
     <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$fun observeAppleState: Job</ID>
     <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$fun observeConversationAwareness: Job</ID>
-    <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$fun updateWidgets</ID>
-    <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$override fun onStartCommand: Int</ID>
     <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$private fun attachExperimentalAudio</ID>
     <ID>CyclomaticComplexMethod:LibrePodsService.kt:LibrePodsService$private fun checkBluetoothVolumeSync</ID>
@@ -191,7 +196,10 @@
     <ID>CyclomaticComplexMethod:ListeningModeDialog.kt:ListeningModeDialog$internal fun writeControl: Boolean</ID>
     <ID>CyclomaticComplexMethod:ListeningModeDialog.kt:ListeningModeDialog$internal fun writeQuickSetting: Boolean</ID>
     <ID>CyclomaticComplexMethod:LivePcmConsumer.kt:BoundedPcmDelivery$private fun deliver</ID>
+    <ID>CyclomaticComplexMethod:MediaController.kt:MediaController$@Synchronized fun startSpeaking</ID>
+    <ID>CyclomaticComplexMethod:MeterPlayer.kt:MeterPlayer$private suspend fun compare</ID>
     <ID>CyclomaticComplexMethod:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$private suspend fun runProbe</ID>
+    <ID>CyclomaticComplexMethod:NativeAudioRestart.kt:internal suspend fun restartVerifiedAudio: AudioRecoveryResult</ID>
     <ID>CyclomaticComplexMethod:NativeCallConnection.kt:NativeCallConnection$@SuppressLint("MissingPermission", "SoonBlockedPrivateApi") fun run: Int</ID>
     <ID>CyclomaticComplexMethod:NativeCallConnection.kt:NativeCallConnection.Companion$internal fun connectSelected: Boolean</ID>
     <ID>CyclomaticComplexMethod:NativeGameModeController.kt:NativeGameModeController.AndroidPorts$override suspend fun target: GameTargetWrite</ID>
@@ -200,6 +208,8 @@
     <ID>CyclomaticComplexMethod:NativeGameProbeReceiver.kt:NativeGameProbeReceiver$override fun onReceive</ID>
     <ID>CyclomaticComplexMethod:NativeGameSnapshot.kt:NativeGameSnapshot.Companion$fun parse: NativeGameSnapshot?</ID>
     <ID>CyclomaticComplexMethod:NativeGameTransportClient.kt:NativeGameTransportClient$private fun accept</ID>
+    <ID>CyclomaticComplexMethod:NativeGameTransportServer.kt:NativeGameTransportServer$private fun decode: Request?</ID>
+    <ID>CyclomaticComplexMethod:NativeGameTransportServer.kt:NativeGameTransportServer$private fun handle</ID>
     <ID>CyclomaticComplexMethod:NativeHeadTrackingController.kt:NativeHeadTrackingController$private suspend fun runSensor</ID>
     <ID>CyclomaticComplexMethod:NativePlaybackRelease.kt:NativePlaybackRelease$@SuppressLint("MissingPermission", "SoonBlockedPrivateApi") fun run: Boolean</ID>
     <ID>CyclomaticComplexMethod:NativePlaybackRelease.kt:NativePlaybackRelease.Companion$internal fun releaseProfiles: Boolean</ID>
@@ -219,7 +229,7 @@
     <ID>CyclomaticComplexMethod:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$fun state: Bundle</ID>
     <ID>CyclomaticComplexMethod:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$private fun run</ID>
     <ID>CyclomaticComplexMethod:RootUsbAbsoluteVolume.kt:RootUsbAbsoluteVolume$private fun proof: Proof</ID>
-    <ID>CyclomaticComplexMethod:SettingsRefresher.kt:SettingsRefresher$suspend fun refresh: DeviceSettingsRefreshResult</ID>
+    <ID>CyclomaticComplexMethod:SealTestVolume.kt:SealTestVolume$fun prepare: State</ID>
     <ID>CyclomaticComplexMethod:ShizukuAudioClient.kt:ShizukuAudioClient$@androidx.annotation.WorkerThread fun checkVolumeSync: Boolean</ID>
     <ID>CyclomaticComplexMethod:ShizukuAudioClient.kt:ShizukuAudioClient$internal suspend fun prepareCommunication: CommunicationLease</ID>
     <ID>CyclomaticComplexMethod:ShizukuAudioClient.kt:ShizukuAudioClient$internal suspend fun prepareMicrophoneProbe: MicrophoneProbeLease</ID>
@@ -244,9 +254,6 @@
     <ID>EmptyElseBlock:ListeningModeDialog.kt:ListeningModeSnapshot$if (adaptive) add(4)</ID>
     <ID>EmptyElseBlock:ListeningModeDialog.kt:ListeningModeSnapshot$if (allowOff) add(1)</ID>
     <ID>ImplicitDefaultLocale:BatteryIndicator.kt:String.format( "%08X", color.toArgb() )</ID>
-    <ID>ImplicitDefaultLocale:SpatialPoseProfileStore.kt:SpatialPoseProfileStore$"%02x".format(it.toInt() and 255)</ID>
-    <ID>ImplicitDefaultLocale:StyledListItem.kt:String.format("#%08X", color.toArgb())</ID>
-    <ID>ImplicitDefaultLocale:StyledListItem.kt:String.format("%08X", color.toArgb())</ID>
     <ID>InstanceOfCheckForException:DongleController.kt:DongleController$error is DongleUsbControlsUnavailable</ID>
     <ID>InstanceOfCheckForException:DongleProtocol.kt:DongleSession$error !is DongleBusyException</ID>
     <ID>InstanceOfCheckForException:NativeHeadTrackingController.kt:NativeHeadTrackingController$error is CalibratedHeadMotionFault</ID>
@@ -271,6 +278,7 @@
     <ID>LongMethod:DongleHearingRecords.kt:DongleHearingRecords$suspend fun writeAccommodations</ID>
     <ID>LongMethod:DongleProtocol.kt:DongleSession$private suspend fun transactBeforeDeadline: ByteArray</ID>
     <ID>LongMethod:DongleUsbVolume.kt:DongleUsbVolume$private suspend fun run</ID>
+    <ID>LongMethod:EarTipFitPlayer.kt:EarTipFitPlayer$@RequiresApi(36) private suspend fun prepare: Outcome</ID>
     <ID>LongMethod:IslandWindow.kt:IslandWindow$fun show</ID>
     <ID>LongMethod:IslandWindow.kt:IslandWindow$private fun setupComposeView</ID>
     <ID>LongMethod:KotlinModule.kt:KotlinModule$private fun installEldCodecBridge</ID>
@@ -278,16 +286,17 @@
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService$fun showIsland</ID>
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService$fun startForegroundNotification</ID>
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService$fun updateDeviceNotification</ID>
-    <ID>LongMethod:LibrePodsService.kt:LibrePodsService$fun updateWidgets</ID>
-    <ID>LongMethod:LibrePodsService.kt:LibrePodsService$override fun onCreate</ID>
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService$private fun attachExperimentalAudio</ID>
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService$private suspend fun createDevice: Device&lt;*, *, *&gt;?</ID>
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService.&lt;no name provided&gt;$@SuppressLint("MissingPermission") override fun onReceive</ID>
     <ID>LongMethod:ListeningModeDialog.kt:ListeningModeDialog$internal fun writeQuickSetting: Boolean</ID>
     <ID>LongMethod:ListeningModeDialog.kt:ListeningModeDialog.&lt;no name provided&gt;$override fun onServiceConnected</ID>
     <ID>LongMethod:MediaController.kt:MediaController.&lt;no name provided&gt;$override fun onPlaybackConfigChanged</ID>
+    <ID>LongMethod:MeterPlayer.kt:MeterPlayer$private suspend fun compare</ID>
+    <ID>LongMethod:MeterPlayer.kt:MeterPlayer$suspend fun playTrack: Long</ID>
     <ID>LongMethod:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$private suspend fun runProbe</ID>
     <ID>LongMethod:NativeGameModeEngine.kt:NativeGameModeEngine$suspend fun tick: NativeGameModeController.State</ID>
+    <ID>LongMethod:NativeGameTransportServer.kt:NativeGameTransportServer$private fun handle</ID>
     <ID>LongMethod:NativeHeadTrackingController.kt:NativeHeadTrackingController$private suspend fun runSensor</ID>
     <ID>LongMethod:NearbyConnector.kt:NearbyConnector$suspend fun connect: Boolean</ID>
     <ID>LongMethod:NearbyPairingController.kt:NearbyPairingController$private fun confirmSelectedConsent</ID>
@@ -295,7 +304,6 @@
     <ID>LongMethod:NoiseControlWidgetConfigurationActivity.kt:NoiseControlWidgetConfigurationActivity$override fun onCreate</ID>
     <ID>LongMethod:ReleaseNotesScreen.kt:fun createTopWavyRectPath: Path</ID>
     <ID>LongMethod:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$private fun run</ID>
-    <ID>LongMethod:SettingsRefresher.kt:SettingsRefresher$suspend fun refresh: DeviceSettingsRefreshResult</ID>
     <ID>LongMethod:SpatialHeadTrackingProbe.kt:SpatialHeadTrackingProbe$suspend fun run: SpatialHeadTrackingProbeResult</ID>
     <ID>LongParameterList:BleScanController.kt:BleScanController</ID>
     <ID>LongParameterList:CalibratedHeadMotion.kt:internal suspend fun streamCalibratedHeadMotion</ID>
@@ -310,7 +318,8 @@
     <ID>LongParameterList:IslandStatusBarCoverage.kt:internal fun islandCoversStatusBar: Boolean</ID>
     <ID>LongParameterList:KotlinModule.kt:NativeBridge$external fun beginNativeGameClock: LongArray</ID>
     <ID>LongParameterList:KotlinModule.kt:NativeBridge$external fun submitNativeGame: LongArray</ID>
-    <ID>LongParameterList:MediaController.kt:MediaController$@Synchronized fun startSpeaking</ID>
+    <ID>LongParameterList:MeterPlan.kt:MeterPlan.BlindTrials.Trial</ID>
+    <ID>LongParameterList:NativeAudioRestart.kt:internal suspend fun restartVerifiedAudio: AudioRecoveryResult</ID>
     <ID>LongParameterList:NativeGameModeEngine.kt:NativeGameTargetGuard$fun finalWrite</ID>
     <ID>LongParameterList:NativeGameModeEngine.kt:NativeGameTargetGuard$fun preflight: Boolean</ID>
     <ID>LongParameterList:NativeGameModePolicy.kt:NativeGameModePolicy$fun freshReport</ID>
@@ -336,13 +345,17 @@
     <ID>LoopWithTooManyJumpStatements:LivePcmConsumer.kt:BoundedPcmDelivery$while</ID>
     <ID>LoopWithTooManyJumpStatements:LiveRecordEditor.kt:LiveRecordEditor$while</ID>
     <ID>LoopWithTooManyJumpStatements:LiveValueEditor.kt:LiveValueEditor$while</ID>
+    <ID>LoopWithTooManyJumpStatements:NativeAudioRestart.kt:while</ID>
     <ID>LoopWithTooManyJumpStatements:NativeHeadTrackingController.kt:NativeHeadTrackingController$while</ID>
     <ID>LoopWithTooManyJumpStatements:RichText.kt:while</ID>
     <ID>LoopWithTooManyJumpStatements:SwipeBack.kt:while</ID>
     <ID>NestedBlockDepth:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$@SuppressLint("MissingPermission") internal fun connectProfile: Boolean</ID>
     <ID>NestedBlockDepth:DongleUsbVolume.kt:DongleUsbVolume$private suspend fun run</ID>
+    <ID>NestedBlockDepth:EarTipFitPlayer.kt:EarTipFitPlayer$@RequiresApi(36) private suspend fun prepare: Outcome</ID>
     <ID>NestedBlockDepth:KotlinModule.kt:KotlinModule$@SuppressLint("UnsafeDynamicallyLoadedCode") override fun onPackageLoaded</ID>
+    <ID>NestedBlockDepth:MeterPlayer.kt:MeterPlayer$private suspend fun compare</ID>
     <ID>NestedBlockDepth:NativeGameModeEngine.kt:NativeGameModeEngine$suspend fun tick: NativeGameModeController.State</ID>
+    <ID>NestedBlockDepth:NativeGameTransportServer.kt:NativeGameTransportServer$private fun handle</ID>
     <ID>NestedBlockDepth:NearbyPairingController.kt:NearbyPairingController$private fun startScan</ID>
     <ID>NoNameShadowing:AboutCard.kt:serialNumbers</ID>
     <ID>NoNameShadowing:DongleController.kt:DongleController${ it.observe() }</ID>
@@ -350,7 +363,6 @@
     <ID>NoNameShadowing:DongleSettings.kt:value</ID>
     <ID>NoNameShadowing:HfpCallTransport.kt:HfpCallTransport.&lt;no name provided&gt;$context</ID>
     <ID>NoNameShadowing:LibrePodsService.kt:LibrePodsService$device</ID>
-    <ID>NoNameShadowing:NativeGameTransportClient.kt:NativeGameTransportClient${ handler.removeCallbacks(it.timeout) sendOwnedRestore(it.restoreSerial) }</ID>
     <ID>NoNameShadowing:NoiseControlSettings.kt:{ when { dragOffset &lt;= it.start -&gt; 0 dragOffset &gt;= it.endInclusive -&gt; 100 else -&gt; null } }</ID>
     <ID>NoNameShadowing:OpenSourceLicensesScreen.kt:expanded</ID>
     <ID>NoNameShadowing:UsbAbsoluteVolumeTransport.kt:UsbAbsoluteVolumeTransport.&lt;no name provided&gt;$context</ID>
@@ -369,8 +381,11 @@
     <ID>SuspendFunSwallowedCancellation:DongleUsb.kt:DongleUsb$catch (error: Exception) { runCatching { selected?.close() }; throw error }</ID>
     <ID>SuspendFunSwallowedCancellation:DongleUsbVolume.kt:DongleUsbVolume$catch (failure: Exception) { if (policyOwner === owner &amp;&amp; settingsCheckpoint === activeCheckpoint) { failed = wanted &amp;&amp; target() == selected wanted = false; job?.cancel() } throw failure }</ID>
     <ID>SuspendFunSwallowedCancellation:DongleUsbVolume.kt:DongleUsbVolume$runCatching</ID>
+    <ID>SuspendFunSwallowedCancellation:EarTipFitPlayer.kt:EarTipFitPlayer$runCatching</ID>
     <ID>SuspendFunSwallowedCancellation:LibrePodsService.kt:LibrePodsService$catch (e: Exception) { Log.e(TAG, "Error inserting heart rate record", e) }</ID>
-    <ID>SuspendFunSwallowedCancellation:LibrePodsService.kt:LibrePodsService$runCatching</ID>
+    <ID>SuspendFunSwallowedCancellation:MeterPlayer.kt:MeterPlayer$catch (e: CancellationException) { result = "Comparison interrupted." throw e }</ID>
+    <ID>SuspendFunSwallowedCancellation:MeterPlayer.kt:MeterPlayer$catch (e: Exception) { // Do not wait for a blocking ATT heartbeat before silencing a cancelled tone. stop() throw e }</ID>
+    <ID>SuspendFunSwallowedCancellation:MeterPlayer.kt:MeterPlayer$runCatching</ID>
     <ID>SuspendFunSwallowedCancellation:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$catch (cancelled: CancellationException) { Log.i(TAG, "Own microphone check cancelled") throw cancelled }</ID>
     <ID>SuspendFunSwallowedCancellation:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$catch (failure: Exception) { Log.w(TAG, "Root microphone cleanup failed: ${failure.javaClass.simpleName}") }</ID>
     <ID>SuspendFunSwallowedCancellation:NativeGameProbeReceiver.kt:NativeGameProbeReceiver$catch (failure: Exception) { Log.w(TAG, "$operation failed: ${failure.message}") }</ID>
@@ -378,10 +393,9 @@
     <ID>SuspendFunSwallowedCancellation:NativeHeadTrackingController.kt:NativeHeadTrackingController$runCatching</ID>
     <ID>SuspendFunSwallowedCancellation:NearbyConnector.kt:NearbyConnector$catch (error: Exception) { if (error is CancellationException) { outcome = "cancelled"; throw error } outcome = "failed" Log.w(TAG, "Nearby media connection failed", error) return false }</ID>
     <ID>SuspendFunSwallowedCancellation:NearbyPairingController.kt:NearbyPairingController$catch (error: Exception) { if (error is CancellationException) throw error Log.w(TAG, "Consent confirmation unavailable", error) }</ID>
-    <ID>SuspendFunSwallowedCancellation:SettingsRefresher.kt:SettingsRefresher$catch (cancelled: CancellationException) { request?.let { device.aacp.cancelControlSessionRefresh(it) } throw cancelled }</ID>
+    <ID>SuspendFunSwallowedCancellation:SensorPanel.kt:catch (cancelled: CancellationException) { meter = "Check interrupted. Timer state unverified." throw cancelled }</ID>
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (_: Exception) { 0 }</ID>
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (_: Exception) { false }</ID>
-    <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (cancelled: CancellationException) { request.active.set(false); throw cancelled }</ID>
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (error: Exception) { // Blocking Binder can return after cancellation, before withContext delivers its result. request?.active?.set(false) runCatching { opened?.close() } throw error }</ID>
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (error: Exception) { if (error is CancellationException) throw error false }</ID>
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$catch (error: Exception) { if (error is CancellationException) throw error synchronized(lock) { if (!closed) mutableState.update { it.copy(detail = error.message.orEmpty()) } } false }</ID>
@@ -392,13 +406,15 @@
     <ID>SuspendFunSwallowedCancellation:ShizukuAudioClient.kt:ShizukuAudioClient$runCatching</ID>
     <ID>SuspendFunSwallowedCancellation:SpatialHeadTrackingProbe.kt:SpatialHeadTrackingProbe$catch (cancelled: CancellationException) { diagnosticReason = "cancelled" reason = "Calibration stopped." throw cancelled }</ID>
     <ID>SuspendFunSwallowedCancellation:SpatialHeadTrackingProbe.kt:SpatialHeadTrackingProbe$runCatching</ID>
-    <ID>SuspendFunSwallowedCancellation:SwipeBack.kt:catch (_: CancellationException) { // A gesture may interrupt the animation without disposing this scene's receiver. currentCoroutineContext().ensureActive() }</ID>
-    <ID>SuspendFunSwallowedCancellation:SwipeBack.kt:catch (_: CancellationException) { animatedOffset.animateTo( 0f, tween(150) ) }</ID>
+    <ID>SuspendFunSwallowedCancellation:TableBenchPanel.kt:catch (cancelled: CancellationException) { result = ExactVolumeCheck.Result.Unconfirmed throw cancelled }</ID>
     <ID>SwallowedException:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$_: Exception</ID>
+    <ID>SwallowedException:AcousticSealScreen.kt:_: Exception</ID>
     <ID>SwallowedException:AirPodsMicrophone.kt:AirPodsMicrophone$_: Exception</ID>
     <ID>SwallowedException:AirPodsMicrophone.kt:AirPodsMicrophone$_: IllegalArgumentException</ID>
     <ID>SwallowedException:AppleRepository.kt:AppleRepository$e: Exception</ID>
     <ID>SwallowedException:AppleViewModel.kt:AppleViewModel$_: Exception</ID>
+    <ID>SwallowedException:AudiogramImportScreen.kt:_: Exception</ID>
+    <ID>SwallowedException:AudiogramImportScreen.kt:_: android.content.ActivityNotFoundException</ID>
     <ID>SwallowedException:BleScanController.kt:BleScanController$_: Exception</ID>
     <ID>SwallowedException:BleScanController.kt:BleScanController$_: SecurityException</ID>
     <ID>SwallowedException:BleScanController.kt:BleScanController.&lt;no name provided&gt;$_: SecurityException</ID>
@@ -413,7 +429,13 @@
     <ID>SwallowedException:DongleProtocol.kt:DongleSession$_: Exception</ID>
     <ID>SwallowedException:DongleUsbVolume.kt:DongleUsbVolume$_: Exception</ID>
     <ID>SwallowedException:DongleUsbVolume.kt:DongleUsbVolume$_: SupersededHostRequest</ID>
+    <ID>SwallowedException:EarTipFitPlayer.kt:EarTipFitPlayer$_: RuntimeException</ID>
+    <ID>SwallowedException:EarTipFitPlayer.kt:EarTipFitPlayer$_: java.io.IOException</ID>
     <ID>SwallowedException:FirmwareUpdateNotifications.kt:FirmwareUpdateNotifications$_: SecurityException</ID>
+    <ID>SwallowedException:HearingBackupSection.kt:BackupSession$_: Exception</ID>
+    <ID>SwallowedException:HearingBackupStore.kt:HearingBackupStore$_: NoSuchFileException</ID>
+    <ID>SwallowedException:HearingDiagnosticStore.kt:HearingDiagnosticStore$_: NoSuchFileException</ID>
+    <ID>SwallowedException:HearingDiagnosticsSection.kt:_: Exception</ID>
     <ID>SwallowedException:HfpCallSuppression.kt:HfpCallSuppression$_: android.os.RemoteException</ID>
     <ID>SwallowedException:HfpCallTransport.kt:HfpCallTransport$_: RuntimeException</ID>
     <ID>SwallowedException:IslandWindow.kt:IslandWindow$_: TimeoutCancellationException</ID>
@@ -425,6 +447,7 @@
     <ID>SwallowedException:LivePcmConsumer.kt:BoundedPcmDelivery$_: Exception</ID>
     <ID>SwallowedException:LiveRecordEditor.kt:LiveRecordEditor$_: Exception</ID>
     <ID>SwallowedException:LiveValueEditor.kt:LiveValueEditor$_: Exception</ID>
+    <ID>SwallowedException:MeterPlayer.kt:MeterPlayer$_: Exception</ID>
     <ID>SwallowedException:NativeGameModeController.kt:NativeGameModeController$_: Exception</ID>
     <ID>SwallowedException:NativeGameTransportClient.kt:NativeGameTransportClient$_: IllegalArgumentException</ID>
     <ID>SwallowedException:NativeGameTransportClient.kt:NativeGameTransportClient$_: RuntimeException</ID>
@@ -439,11 +462,13 @@
     <ID>SwallowedException:NativeGameTransportServer.kt:NativeGameTransportServer.Companion$_: PackageManager.NameNotFoundException</ID>
     <ID>SwallowedException:NativeGameTransportServer.kt:NativeGameTransportServer.Companion$_: RuntimeException</ID>
     <ID>SwallowedException:NativeHeadTrackingController.kt:NativeHeadTrackingController$_: Exception</ID>
+    <ID>SwallowedException:NoisePanel.kt:_: Exception</ID>
     <ID>SwallowedException:PopupWindow.kt:PopupWindow$error: RuntimeException</ID>
     <ID>SwallowedException:RecordingScreen.kt:_: Exception</ID>
     <ID>SwallowedException:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$_: Exception</ID>
     <ID>SwallowedException:RootUsbAbsoluteVolume.kt:RootUsbAbsoluteVolume$_: Exception</ID>
     <ID>SwallowedException:RootUsbAbsoluteVolume.kt:RootUsbAbsoluteVolume$_: android.os.RemoteException</ID>
+    <ID>SwallowedException:SensorPanel.kt:_: Exception</ID>
     <ID>SwallowedException:ShizukuAudioClient.kt:ShizukuAudioClient$_: Exception</ID>
     <ID>SwallowedException:ShizukuAudioService.kt:ShizukuAudioService$_: Exception</ID>
     <ID>SwallowedException:ShizukuAudioService.kt:ShizukuAudioService$_: ReflectiveOperationException</ID>
@@ -451,7 +476,7 @@
     <ID>SwallowedException:SpatialAudioAccess.kt:SpatialAudioAccess$_: Exception</ID>
     <ID>SwallowedException:SpatialAudioAccess.kt:SpatialAudioAccess.Framework$_: NoSuchMethodException</ID>
     <ID>SwallowedException:SpatialHeadTrackingProbe.kt:SpatialHeadTrackingProbe$_: TimeoutCancellationException</ID>
-    <ID>SwallowedException:SwipeBack.kt:_: CancellationException</ID>
+    <ID>SwallowedException:TableBenchPanel.kt:_: Exception</ID>
     <ID>SwallowedException:UsbAbsoluteVolumeSystemPolicy.kt:UsbAbsoluteVolumeSystemPolicy$_: android.os.RemoteException</ID>
     <ID>SwallowedException:UsbAbsoluteVolumeTransport.kt:UsbAbsoluteVolumeTransport$_: RuntimeException</ID>
     <ID>SwallowedException:UsbAudioDevices.kt:UsbAudioDevices.Framework$_: NoSuchMethodException</ID>
@@ -467,12 +492,14 @@
     <ID>ThrowsCount:DongleUsbVolume.kt:DongleUsbVolume$private suspend fun run</ID>
     <ID>ThrowsCount:PipePcmConsumer.kt:PipePcmConsumer$override fun onPcm</ID>
     <ID>TooGenericExceptionCaught:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:AcousticSealScreen.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:AirPodsMicrophone.kt:AirPodsMicrophone$_: Exception</ID>
     <ID>TooGenericExceptionCaught:AirPodsMicrophone.kt:AirPodsMicrophone$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppDataRepository.kt:AppDataRepository$error: Exception</ID>
     <ID>TooGenericExceptionCaught:AppSettingsScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppleRepository.kt:AppleRepository$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppleViewModel.kt:AppleViewModel$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:AudiogramImportScreen.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:BackgroundAudioAccess.kt:BackgroundAudioAccess$error: Exception</ID>
     <ID>TooGenericExceptionCaught:BleScanController.kt:BleScanController$_: Exception</ID>
     <ID>TooGenericExceptionCaught:BluetoothIdentitySettings.kt:IdentityPreferenceController$_: Exception</ID>
@@ -494,9 +521,12 @@
     <ID>TooGenericExceptionCaught:DongleUsb.kt:DongleUsb.Link$error: Exception</ID>
     <ID>TooGenericExceptionCaught:DongleUsbVolume.kt:DongleUsbVolume$_: Exception</ID>
     <ID>TooGenericExceptionCaught:DongleUsbVolume.kt:DongleUsbVolume$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:EarTipFitPlayer.kt:EarTipFitPlayer$_: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:EldDecoder.kt:EldDecoder$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ExperimentalAudioController.kt:ExperimentalAudioController$error: Exception</ID>
     <ID>TooGenericExceptionCaught:ExternalSpatialMotion.kt:ExternalSpatialMotion$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:HearingBackupSection.kt:BackupSession$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:HearingDiagnosticsSection.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:HfpCallTransport.kt:HfpCallTransport$_: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:IslandStatusBarAppearance.kt:IslandStatusBarAppearance$error: Exception</ID>
     <ID>TooGenericExceptionCaught:IslandWindow.kt:IslandWindow$e: Exception</ID>
@@ -505,7 +535,6 @@
     <ID>TooGenericExceptionCaught:KotlinModule.kt:KotlinModule$e: Exception</ID>
     <ID>TooGenericExceptionCaught:KotlinModule.kt:KotlinModule$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:KotlinModule.kt:KotlinModule$failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:LibrePodsAccessibilityService.kt:LibrePodsAccessibilityService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:LibrePodsService.kt:LibrePodsService$_: Exception</ID>
     <ID>TooGenericExceptionCaught:LibrePodsService.kt:LibrePodsService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:LibrePodsService.kt:LibrePodsService$error: Exception</ID>
@@ -518,6 +547,8 @@
     <ID>TooGenericExceptionCaught:LiveValueEditor.kt:LiveValueEditor$_: Exception</ID>
     <ID>TooGenericExceptionCaught:MainActivity.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:MediaController.kt:MediaController.&lt;no name provided&gt;$error: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:MeterPlayer.kt:MeterPlayer$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:MeterPlayer.kt:MeterPlayer$e: Exception</ID>
     <ID>TooGenericExceptionCaught:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:NativeGameModeController.kt:NativeGameModeController$_: Exception</ID>
     <ID>TooGenericExceptionCaught:NativeGameProbeReceiver.kt:NativeGameProbeReceiver$failure: Exception</ID>
@@ -535,6 +566,7 @@
     <ID>TooGenericExceptionCaught:NearbyConnector.kt:NearbyConnector$error: Exception</ID>
     <ID>TooGenericExceptionCaught:NearbyPairingController.kt:NearbyPairingController$error: Exception</ID>
     <ID>TooGenericExceptionCaught:NoiseControlWidgetConfigurationActivity.kt:NoiseControlWidgetConfigurationActivity$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:NoisePanel.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:OwnedMediaPause.kt:OwnedMediaPause.Companion$error: Exception</ID>
     <ID>TooGenericExceptionCaught:PairingArtwork.kt:PairingArtwork$error: Exception</ID>
     <ID>TooGenericExceptionCaught:PairingArtwork.kt:PairingArtwork$error: RuntimeException</ID>
@@ -552,6 +584,7 @@
     <ID>TooGenericExceptionCaught:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$_: Exception</ID>
     <ID>TooGenericExceptionCaught:RootHeadTrackerProbe.kt:RootHeadTrackerProbe.Lease$error: Exception</ID>
     <ID>TooGenericExceptionCaught:RootUsbAbsoluteVolume.kt:RootUsbAbsoluteVolume$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:SensorPanel.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:SettingsRefresher.kt:SettingsRefresher$error: Exception</ID>
     <ID>TooGenericExceptionCaught:ShizukuAudioClient.kt:ShizukuAudioClient$_: Exception</ID>
     <ID>TooGenericExceptionCaught:ShizukuAudioClient.kt:ShizukuAudioClient$error: Exception</ID>
@@ -562,6 +595,8 @@
     <ID>TooGenericExceptionCaught:SpatialAudioAccess.kt:SpatialAudioAccess$_: Exception</ID>
     <ID>TooGenericExceptionCaught:SpatialAudioAccess.kt:SpatialAudioAccess$error: Exception</ID>
     <ID>TooGenericExceptionCaught:SpatialHeadTrackingProbe.kt:SpatialHeadTrackingProbe$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:TableBenchPanel.kt:_: Exception</ID>
+    <ID>TooGenericExceptionCaught:TableBenchPanel.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:UsbAbsoluteVolumeSystemPolicy.kt:UsbAbsoluteVolumeSystemPolicy.NativeOwned$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:UsbAbsoluteVolumeTransport.kt:UsbAbsoluteVolumeTransport$_: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:UsbAudioDevices.kt:UsbAudioDevices$failure: Exception</ID>
@@ -576,7 +611,6 @@
     <ID>UnnecessarySafeCall:IslandContent.kt:onConnect?.invoke()</ID>
     <ID>UnnecessarySafeCall:ListeningModeDialog.kt:snapshot?.pending</ID>
     <ID>UnnecessarySafeCall:OwnedMediaPause.kt:OwnedMediaPause.Companion$player.playbackInfo?.playbackType</ID>
-    <ID>UnnecessarySafeCall:QuickSettingsState.kt:game?.available</ID>
     <ID>UnnecessarySafeCall:QuickSettingsState.kt:spatial?.desiredSpatialEnabled</ID>
     <ID>UnnecessarySafeCall:QuickSettingsState.kt:spatial?.desiredTrackingEnabled</ID>
     <ID>UnnecessarySafeCall:QuickSettingsState.kt:spatial?.enabled</ID>
@@ -629,7 +663,6 @@
     <ID>UnsafeCallOnNullableType:MaterialIcons.kt:MaterialIcons$_volumeMute!!</ID>
     <ID>UnsafeCallOnNullableType:MaterialIcons.kt:MaterialIcons$_volumeUp!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameModeEngine.kt:NativeGameModeEngine$owner!!</ID>
-    <ID>UnsafeCallOnNullableType:NativeGameModeEngine.kt:NativeGameModeEngine$policyOwner()!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameModeEngine.kt:NativeGameModeEngine$route!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameModeEngine.kt:NativeGameModeEngine$value!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameProbeReceiver.kt:NativeGameProbeReceiver$expected!!</ID>
@@ -647,36 +680,17 @@
     <ID>UnusedImport:AirPodsQSService.kt:import kotlinx.coroutines.flow.collect</ID>
     <ID>UnusedImport:AppleViewModel.kt:import kotlinx.coroutines.flow.collect</ID>
     <ID>UnusedImport:AppleViewModel.kt:import me.kavishdevar.librepods.core.bluetooth.att.types.parseHearingAidSettingsResponse</ID>
-    <ID>UnusedImport:BatteryWidget.kt:import kotlin.io.encoding.ExperimentalEncodingApi</ID>
     <ID>UnusedImport:DeviceViewModel.kt:import androidx.lifecycle.ViewModel</ID>
     <ID>UnusedImport:HeadphoneAccommodationsScreen.kt:import androidx.compose.foundation.layout.fillMaxWidth</ID>
     <ID>UnusedImport:LibrePodsDatabase.kt:import androidx.room3.AutoMigration</ID>
     <ID>UnusedImport:LibrePodsDatabase.kt:import androidx.room3.ColumnInfo</ID>
-    <ID>UnusedImport:LibrePodsService.kt:import me.kavishdevar.librepods.core.data.recording.Recording</ID>
-    <ID>UnusedImport:LibrePodsService.kt:import me.kavishdevar.librepods.core.utils.redactMac</ID>
-    <ID>UnusedImport:LibrePodsService.kt:import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider</ID>
     <ID>UnusedImport:ListeningModeDialog.kt:import kotlinx.coroutines.flow.collect</ID>
     <ID>UnusedImport:NativeHeadTrackingController.kt:import kotlinx.coroutines.flow.collect</ID>
-    <ID>UnusedImport:RenderScreenContent.kt:import androidx.compose.ui.res.stringResource</ID>
-    <ID>UnusedImport:RenderScreenContent.kt:import me.kavishdevar.librepods.R</ID>
-    <ID>UnusedImport:RenderScreenContent.kt:import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier</ID>
     <ID>UnusedImport:SpatialHeadTrackingProbe.kt:import kotlinx.coroutines.flow.collect</ID>
     <ID>UnusedImport:StyledButton.kt:import androidx.compose.material3.MaterialTheme</ID>
     <ID>UnusedImport:TransparencySettingsScreen.kt:import androidx.compose.foundation.layout.fillMaxWidth</ID>
     <ID>UnusedParameter:AppInfoCard.kt:navigateToReleaseNotesScreen: (() -&gt; Unit)? = null</ID>
     <ID>UnusedParameter:AppleSettingsScreen.kt:refreshDeviceSettings: suspend (AppleDevice) -&gt; DeviceSettingsRefreshResult</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenCallChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenDisconnectedChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenIdleChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenMediaStartChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenMusicChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:onTakeoverWhenRingingCallChanged: (Boolean) -&gt; Unit</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenCall: Boolean</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenDisconnected: Boolean</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenIdle: Boolean</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenMediaStart: Boolean</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenMusic: Boolean</ID>
-    <ID>UnusedParameter:ConnectionSettings.kt:takeoverWhenRingingCall: Boolean</ID>
     <ID>UnusedParameter:HeadphoneAccommodationsScreen.kt:refreshDeviceSettings: suspend (AppleDevice) -&gt; DeviceSettingsRefreshResult</ID>
     <ID>UnusedParameter:HeartRateScreen.kt:setHrRange: (ClosedRange&lt;Long&gt;) -&gt; Unit</ID>
     <ID>UnusedParameter:PressAndHoldSettingsScreen.kt:writing: Boolean</ID>

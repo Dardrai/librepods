@@ -65,6 +65,7 @@ import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
+import me.kavishdevar.librepods.presentation.viewmodel.hearingEditorIdle
 
 @Composable
 fun UpdateHearingTestRoute(
@@ -79,10 +80,9 @@ fun UpdateHearingTestRoute(
 
     UpdateHearingTestScreen(
         data = live.displayed, session = state.controlSession, revision = live.revision,
-        enabled = connection == ConnectionState.CONNECTED && !state.microphoneState.isActive &&
-            !state.recordingState.isRecording && !state.accommodationsRequest.pending &&
-            state.hearingModes.pending == null && state.hearingModes.uncertain == null &&
+        enabled = connection == ConnectionState.CONNECTED && state.hearingEditorIdle() &&
             state.hearingModes.enrolled == true && state.hearingModes.clinicalReportsKnown,
+        restoreUnconfirmed = state.hearingRestoreUnconfirmed,
         navigateBack = navigateBack,
         onEdit = { editor.edit(live.revision, it) }
     )
@@ -94,6 +94,7 @@ fun UpdateHearingTestScreen(
     session: Long,
     revision: Long = 0,
     enabled: Boolean = false,
+    restoreUnconfirmed: Boolean = false,
     navigateBack: (() -> Unit)?,
     onEdit: ((ByteArray) -> ByteArray?) -> Unit
 ) {
@@ -112,15 +113,21 @@ fun UpdateHearingTestScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
-            Text(
-                text = stringResource(R.string.hearing_test_value_instruction),
-                style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center,
-            )
-            val writable = enabled && hearingAidSettingsWritable(data)
+            if (restoreUnconfirmed) {
+                Text(stringResource(R.string.hearing_backup_partial))
+                return@Column
+            }
             val settings = remember(data.toList()) { parseHearingAidSettingsResponse(data) }
-            if (settings == null) Text(stringResource(R.string.accommodations_waiting), style = MaterialTheme.typography.bodySmall)
-            else if (!hearingAidSettingsWritable(data)) Text(stringResource(R.string.hearing_settings_read_only), style = MaterialTheme.typography.bodySmall)
+            val supported = hearingAidSettingsWritable(data)
+            val writable = session > 0 && enabled && supported
+            val instruction = when {
+                session <= 0 -> R.string.settings_connect_airpods
+                settings == null -> R.string.accommodations_waiting
+                !supported -> R.string.hearing_settings_read_only
+                !enabled -> R.string.accommodations_read_only
+                else -> R.string.hearing_test_value_instruction
+            }
+            Text(stringResource(instruction), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
             val frequencies =
                 listOf("250Hz", "500Hz", "1kHz", "2kHz", "3kHz", "4kHz", "6kHz", "8kHz")
 

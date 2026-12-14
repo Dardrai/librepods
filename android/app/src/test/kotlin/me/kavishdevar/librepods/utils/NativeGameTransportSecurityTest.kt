@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.utils
 
+import me.kavishdevar.librepods.BuildConfig
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -10,6 +11,99 @@ class NativeGameTransportSecurityTest {
     private val client = "22222222-2222-4222-8222-222222222222"
     private val other = "33333333-3333-4333-8333-333333333333"
     private val peer = byteArrayOf(1, 2, 3, 4, 5, 6)
+
+    @Test fun hearingBenchOnlyAcceptsItsPeerAndFixedTrialNumbers() {
+        val op = rules.HEARING_BENCH
+        assertEquals(11, op)
+        // Trial 0 stops the current check. It requires the same well-formed peer as the starts.
+        for (trial in 0..6) assertTrue(rules.validPayload(op, peer, 0, 0, interval = trial))
+        for (trial in listOf(Int.MIN_VALUE, -1, 7, 9, 11, Int.MAX_VALUE))
+            assertFalse(rules.validPayload(op, peer, 0, 0, interval = trial))
+        for (bad in listOf(null, ByteArray(6), ByteArray(6) { -1 }, peer.copyOf(5), peer.copyOf(7)))
+            for (trial in listOf(0, 1)) assertFalse(rules.validPayload(op, bad, 0, 0, interval = trial))
+    }
+
+    @Test fun exactVolumeAcceptsOnlyKnownActionsAndOnlyStartTakesATarget() {
+        fun allowed(n: Int, action: Int = 1, operation: Int = rules.EXACT_VOLUME) =
+            rules.validPayload(operation, peer, 0, 0, interval = action, volumeTarget = n)
+        assertTrue(allowed(1) && allowed(79) && allowed(126))
+        assertFalse(allowed(0) || allowed(-1) || allowed(127) || allowed(128))
+        assertFalse(allowed(79, 0) || allowed(79, 2) || allowed(79, 1, rules.HEARING_BENCH))
+        assertEquals(3, rules.VOLUME_SNAPSHOT)
+        for (target in 1..126) assertFalse(allowed(target, rules.VOLUME_SNAPSHOT))
+        val op = rules.EXACT_VOLUME
+        assertEquals(12, op)
+        for (action in 0..rules.VOLUME_SNAPSHOT) {
+            assertTrue(rules.validPayload(op, peer, 0, 0, interval = action))
+            for (bad in listOf(null, ByteArray(6), ByteArray(6) { -1 }, peer.copyOf(5), peer.copyOf(7)))
+                assertFalse(rules.validPayload(op, bad, 0, 0, interval = action))
+        }
+        // A wire volume, UI index or hearing encoder trial cannot become a raw volume write.
+        for (action in listOf(Int.MIN_VALUE, -1, 4, 6, 16, 81, 103, 127, 128, Int.MAX_VALUE))
+            assertFalse(rules.validPayload(op, peer, 0, 0, interval = action))
+    }
+
+    @Test fun snapshotRequiresTheExpectedServerAndAValidObserverReplyInAPrivateBuild() {
+        val fields = longArrayOf(7, 42, 1100, 80, 80, 80, 15, 0)
+        val reply = NativeGameTransportClient.Reply(rules.OK, fields, process)
+        val expected = VolumeProof(7, 42, 1100, 80, 80, 80, 15, false)
+        assertEquals(if (BuildConfig.HEARING_BENCH) expected else null, reply.volumeProof(process))
+        assertNull(reply.volumeProof(other))
+        assertNull(reply.copy(server = null).volumeProof(process))
+        assertNull(reply.copy(status = rules.UNAVAILABLE).volumeProof(process))
+        // A missing or ambiguous control channel has generation zero.
+        assertNull(reply.copy(values = fields.copyOf().apply { this[0] = 0 }).volumeProof(process))
+        assertNull(reply.copy(values = fields.copyOf().apply { this[3] = 128 }).volumeProof(process))
+        assertNull(reply.copy(values = longArrayOf()).volumeProof(process))
+        assertNull(reply.copy(values = longArrayOf(5, 81, 80, 80, 81)).volumeProof(process))
+    }
+
+    @Test fun privateChecksRejectGameModeFieldsAndCannotRestoreAnUnrelatedHold() {
+        for ((op, last) in listOf(rules.HEARING_BENCH to 6, rules.EXACT_VOLUME to rules.VOLUME_SNAPSHOT)) {
+            for (trial in 0..last) rejectGameModeFields(op, trial)
+            assertEquals(0L, rules.timeoutRestoreSerial(op, 17, 18))
+        }
+    }
+
+    private fun rejectGameModeFields(op: Int, trial: Int) {
+        assertFalse(rules.validPayload(op, peer, 1, 0, interval = trial))
+        assertFalse(rules.validPayload(op, peer, 0, 1, interval = trial))
+        assertFalse(rules.validPayload(op, peer, 0, 0, encoderGeneration = 1, interval = trial))
+        assertFalse(rules.validPayload(op, peer, 0, 0, aclHandle = 1, interval = trial))
+        assertFalse(rules.validPayload(op, peer, 0, 0, holdSerial = 1, interval = trial))
+        assertFalse(rules.validPayload(op, peer, 0, 0, interval = trial, drift = 1))
+    }
+
+    @Test fun privateChecksNeedTheCurrentQueriedSessionAndAUniqueRequest() {
+        for (op in listOf(rules.HEARING_BENCH, rules.EXACT_VOLUME)) requireCurrentSession(op)
+    }
+
+    private fun requireCurrentSession(op: Int) {
+        val session = NativeGameSession(process)
+        val token = Any()
+        assertEquals(rules.STALE, session.accept(token, client, 1, op, process))
+        assertEquals(rules.OK, session.accept(token, client, 1, rules.QUERY, null))
+        assertEquals(rules.STALE, session.accept(token, client, 2, op, null))
+        assertEquals(rules.STALE, session.accept(token, client, 2, op, other))
+        assertEquals(rules.BUSY, session.accept(Any(), client, 2, op, process))
+        assertEquals(rules.OK, session.accept(token, client, 2, op, process))
+        assertEquals(rules.STALE, session.accept(token, client, 2, op, process))
+        assertTrue(session.release(token))
+        assertEquals(rules.STALE, session.accept(token, client, 3, op, process))
+        val restarted = NativeGameSession(other)
+        assertEquals(rules.OK, restarted.accept(token, client, 4, rules.QUERY, null))
+        assertEquals(rules.STALE, restarted.accept(token, client, 5, op, process))
+        assertEquals(rules.OK, restarted.accept(token, client, 5, op, other))
+    }
+
+    @Test fun ordinaryServerBuildExcludesPrivateHearingAndVolumeCalls() {
+        // Inspect the actual compiled server without loading Bluetooth or invoking JNI.
+        val server = javaClass.getResourceAsStream("NativeGameTransportServer.class")
+            ?.use { it.readBytes().toString(Charsets.ISO_8859_1) } ?: error("Missing transport server")
+        assertEquals(BuildConfig.HEARING_BENCH, server.contains("hearingBench"))
+        assertEquals(BuildConfig.HEARING_BENCH, server.contains("ExactVolumeSession"))
+        assertEquals(BuildConfig.HEARING_BENCH, server.contains("volumeProof"))
+    }
 
     @Test fun signaturePermissionDoesNotReplaceUidAndPackageChecks() {
         assertTrue(rules.requestSender(10345, rules.APP, 10345))

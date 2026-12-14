@@ -23,6 +23,23 @@ import org.robolectric.annotation.LooperMode
 class NativeHeadTrackingSettingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun missingProfileIdentifiesTheCurrentBudAndOnlyActiveCalibratedTrackingShowsRates() {
+        val state = mutableStateOf(NativeHeadTrackingState(enabled = true))
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+                StyledList {
+                    NativeHeadTrackingSetting(state.value, true, {}, {}, primary = 2,
+                        readings = { "Received 47 reports/s · Sent 45 poses/s · Sensor setting 50" })
+                }
+            }
+        }
+        compose.onNodeWithText("Calibrate the right side", substring = true).assertExists()
+        compose.onNodeWithText("47 reports/s", substring = true).assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(active = true, calibrated = true) }
+        compose.onNodeWithText("Calibrate the right side", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("47 reports/s · Sent 45 poses/s · Sensor setting 50", substring = true).assertExists()
+    }
+
     @Test fun setupRequiresAnExplicitTapAndOffersNoUncalibratedOnSwitch() {
         var setups = 0
         val changes = mutableListOf<Boolean>()

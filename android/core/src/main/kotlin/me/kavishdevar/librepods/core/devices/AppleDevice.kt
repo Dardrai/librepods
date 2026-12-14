@@ -7,6 +7,8 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -32,6 +34,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
+import me.kavishdevar.librepods.core.bluetooth.aacp.NoiseCheck
+import me.kavishdevar.librepods.core.bluetooth.aacp.NoisePhase
+import me.kavishdevar.librepods.core.bluetooth.aacp.SplNoise
+import me.kavishdevar.librepods.core.bluetooth.att.SilentModeResult
 import me.kavishdevar.librepods.core.bluetooth.aacp.MticDiagnosticsArchive
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.ControlCommandPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
@@ -90,6 +96,14 @@ class AppleDevice(
 
     val audioDiagnostics = MticDiagnosticsArchive()
 
+    /** A null observation retires any interval when the Android media route changes. */
+    fun observeMticPlayback(playing: Boolean?) {
+        val token = audioDiagnostics.captureToken ?: return
+        val connected = connectionState.value == ConnectionState.CONNECTED && aacp.captureAudioSocket() != null
+        audioDiagnostics.observePlayback(state.value, playing.takeIf { connected },
+            System.currentTimeMillis(), SystemClock.elapsedRealtime(), token)
+    }
+
     private val _microphoneFrames = MutableSharedFlow<MicrophoneFrame>(
         extraBufferCapacity = 64
     )
@@ -119,32 +133,39 @@ class AppleDevice(
         }
     }
 
-    fun receiveNearbyBattery(batteries: Set<Battery>) = receiveNearbyBattery(batteries, allowNewerCase = true)
+    fun receiveNearbyBattery(batteries: Set<Battery>, observedAt: Long? = null) =
+        receiveNearbyBattery(batteries, allowNewerCase = true, observedAt)
 
     fun receiveCaseBattery(batteries: Set<Battery>, observedAt: Long) =
-        receiveNearbyBattery(batteries, allowNewerCase = false, caseObservedAt = observedAt)
+        receiveNearbyBattery(batteries, allowNewerCase = false, observedAt)
 
-    private fun receiveNearbyBattery(batteries: Set<Battery>, allowNewerCase: Boolean, caseObservedAt: Long? = null) {
+    private fun receiveNearbyBattery(batteries: Set<Battery>, allowNewerCase: Boolean, observedAt: Long?) {
         synchronized(aacp) {
             val keepLive = connectionState.value == ConnectionState.CONNECTED && aacp.captureAudioSocket() != null
             val now = System.currentTimeMillis()
             var accepted = emptySet<Battery>()
             _state.update { state ->
-                val fresh = if (caseObservedAt == null) batteries else batteries.filter { incoming ->
-                    state.battery.none { it.component == incoming.component && it.observedAt != null && it.observedAt > caseObservedAt }
+                // Case and proximity advertisements can arrive in either order. An absent
+                // component has no level timestamp, so compare the enclosing scan too.
+                val fresh = batteries.filter { incoming ->
+                    val time = observedAt ?: incoming.observedAt ?: return@filter true
+                    state.battery.none { old ->
+                        old.component == incoming.component && old.status != BatteryStatus.UNKNOWN &&
+                            old.observedAt != null && old.observedAt > time && old.observedAt <= now
+                    }
                 }.toSet()
                 val reported = if (!keepLive) fresh else fresh.filter { incoming ->
                     ((incoming.isLive(now) && incoming.status != BatteryStatus.UNKNOWN && incoming.level in 0..100) ||
                         (!allowNewerCase && !incoming.present && incoming.status == BatteryStatus.DISCONNECTED)) &&
                         state.battery.none { old ->
                             old.component == incoming.component && old.level in 0..100 &&
-                                old.status != BatteryStatus.UNKNOWN && old.isLive(now) &&
+                                old.status != BatteryStatus.UNKNOWN && old.currentForDisplay(keepLive, now) &&
                                 (allowNewerCase || nearbyBatteryComponents[old.component] !== old) &&
                                 // The case reports independently of the connected earbuds over BLE.
                                 (!allowNewerCase || incoming.component != BatteryComponent.CASE || incoming.observedAt!! <= old.observedAt!!)
                         }
                 }.toSet()
-                val merged = mergeBatteryReports(state.battery, reported, settings.value.cacheDisconnectedComponentBattery)
+                val merged = mergeBatteryReports(state.battery, reported, settings.value.cacheDisconnectedComponentBattery, keepLive)
                 accepted = reported
                 state.copy(battery = merged)
             }
@@ -164,10 +185,11 @@ class AppleDevice(
     fun expireNearbyBattery(now: Long) {
         synchronized(aacp) {
             val connected = connectionState.value == ConnectionState.CONNECTED
-            _state.update { state -> state.copy(battery = state.battery.map {
-                val stale = it.present && !it.isLive(now)
-                if (stale && (!connected || nearbyBatteryComponents[it.component] === it))
-                    it.copy(status = BatteryStatus.DISCONNECTED, present = false) else it
+            val retain = settings.value.cacheDisconnectedComponentBattery
+            _state.update { state -> state.copy(battery = state.battery.mapNotNull {
+                if (!it.present || it.currentForDisplay(connected, now)) it
+                else if (retain) it.copy(status = BatteryStatus.DISCONNECTED, present = false)
+                else null
             }.toSet()) }
             nearbyBatteryComponents.entries.removeAll { entry -> _state.value.battery.none { it === entry.value } }
             if (!connected && _state.value.battery.none { it.isLive(now) })
@@ -204,6 +226,7 @@ class AppleDevice(
                         else if (freshPme) null else AccommodationsResult.UNCONFIRMED)
             else next.accommodationsRequest
             next.copy(aacpPackets = retainedPacketHistory(next.aacpPackets), accommodationsRequest = request,
+                stemOwnerGeneration = next.stemGenerationAfter(current),
                 accommodationsAudiogramSource = next.accommodationsAudiogramSource?.takeIf { it.session == next.controlSession })
         }
     }
@@ -218,8 +241,13 @@ class AppleDevice(
         transform: (AppleSettings) -> AppleSettings
     ) {
         _settings.update(transform)
-        if (!settings.value.cacheDisconnectedComponentBattery)
-            _state.update { it.copy(battery = it.battery.filter { battery -> battery.isLive() && battery.status != BatteryStatus.DISCONNECTED }.toSet()) }
+        if (!settings.value.cacheDisconnectedComponentBattery) {
+            val now = System.currentTimeMillis()
+            _state.update { state ->
+                val connected = connectionState.value == ConnectionState.CONNECTED && aacp.captureAudioSocket() != null
+                state.copy(battery = state.battery.filter { it.currentForDisplay(connected, now) }.toSet())
+            }
+        }
     }
 
     /** Call only inside the successful write's current-transport publication. */
@@ -329,15 +357,9 @@ class AppleDevice(
         disconnectControl(temporaryFirmwareLoss, clearStemDelegation = false)
 
     private fun disconnectControl(temporaryFirmwareLoss: Boolean, clearStemDelegation: Boolean) {
-        clearHeadGestureDetection()
-        _connectionState.update {
-            ConnectionState.DISCONNECTING
-        }
-
-        aacp.disconnect(temporaryFirmwareLoss = temporaryFirmwareLoss, clearStemDelegation = clearStemDelegation)
-        att.disconnect()
-
-        _connectionState.update { ConnectionState.DISCONNECTED }
+        // A replacement may connect while the retired socket closes. Publish only during retirement.
+        aacp.disconnect(notifyDevice = true, temporaryFirmwareLoss = temporaryFirmwareLoss,
+            clearStemDelegation = clearStemDelegation)
     }
 
     /** Release the app's control sessions and delegated buttons while keeping Android's audio route. */
@@ -357,9 +379,9 @@ class AppleDevice(
     }
 
     internal fun onAacpDisconnected() {
+        _connectionState.value = ConnectionState.DISCONNECTED
         clearHeadGestureDetection()
         recordingHandler?.invoke(null)
-        _connectionState.value = ConnectionState.DISCONNECTED
     }
 
     fun setControlCommand(identifier: ControlCommandIdentifier, value: ByteArray): Boolean {
@@ -395,7 +417,7 @@ class AppleDevice(
         if (preset != null && audiogram || (preset != null || audiogram) && !att.available) return@withLock AccommodationsResult.NOT_SENT
         val transport = aacp.captureAudioSocket() ?: return@withLock AccommodationsResult.NOT_SENT
         val snapshot = state.value
-        if (expectedTransport != null && transport !== expectedTransport ||
+        if (snapshot.hearingRestoreUnconfirmed || expectedTransport != null && transport !== expectedTransport ||
             expectedSession != null && snapshot.controlSession != expectedSession) return@withLock AccommodationsResult.NOT_SENT
         val original = snapshot.hearingModes.accommodationsReport(snapshot.controlSession)
             ?: return@withLock AccommodationsResult.NOT_SENT
@@ -581,6 +603,86 @@ class AppleDevice(
     internal fun canRefreshAccommodationsConfirmation(owner: Any): Boolean =
         confirmationAudioIdle() && synchronized(aacp) { ownsAccommodationsConfirmation(owner) && confirmationAudioIdle() }
 
+    /** Read Android audio state on the diagnostic worker, outside the sensor and AACP locks. */
+    internal fun idleForStemTest(): Boolean = readyForStemDiscovery(playing = false)
+
+    /** A foreground-only SPL0 check. Never edit a fitting, mode preference, listening mode or volume. */
+    suspend fun checkNoise(session: Long, expected: SplNoise, stop: () -> Boolean,
+                           progress: (NoiseCheck) -> Unit): NoiseCheck = withContext(Dispatchers.IO) {
+        val busy = NoiseCheck(NoisePhase.BUSY)
+        val sensors = aacp.noiseSession(session) ?: return@withContext busy
+        val transport = aacp.captureSettingsSocket() ?: return@withContext busy
+        fun sameLink() = aacp.captureSettingsSocket() === transport && aacp.noiseSession(session) === sensors
+        fun idle(): Boolean {
+            val live = state.value
+            return sameLink() && live.hearingModes.pending == null && live.hearingModes.uncertain == null &&
+                !live.accommodationsRequest.pending && live.localControlPermitted &&
+                DeviceComponentState(DeviceComponent.LEFT, ComponentStatus.IN_EAR) in live.componentState &&
+                DeviceComponentState(DeviceComponent.RIGHT, ComponentStatus.IN_EAR) in live.componentState &&
+                idleForStemTest()
+        }
+        fun monitoring() = !stop() && idle()
+        fun ready() = monitoring() && sensors.noiseReady(expected)
+        if (!ready() || !hearingLock.tryLock()) return@withContext busy
+        try {
+            val reserved = synchronized(aacp) {
+                if (attOperationPending || !sameLink()) false else { attOperationPending = true; true }
+            }
+            if (!reserved) return@withContext busy
+            try {
+                // Compare in memory only. Do not retain, log or return the fitting itself.
+                val before = att.readCharacteristic(ATTHandle.HEARING_AID, ::idle)
+                if (!ready()) return@withContext busy
+                var result = busy
+                if (before == null) return@withContext busy.copy(mode = SilentModeResult.UNAVAILABLE)
+                val mode = att.withSilentMode(::ready) { heartbeat ->
+                    result = sensors.measureNoise(expected, ::monitoring, heartbeat, progress)
+                }
+                val after = if (idle()) att.readCharacteristic(ATTHandle.HEARING_AID, ::idle) else null
+                result.copy(mode = mode, profileMatches = after?.contentEquals(before))
+            } finally { attOperationPending = false }
+        } finally { hearingLock.unlock() }
+    }
+
+    /** Exclusive with fitting edits, mode changes, microphone admission and the silent noise check. */
+    internal suspend fun <T> withHearingBackup(
+        session: Long, pair: String, writing: Boolean, run: suspend (HearingAccess) -> T,
+    ): T? = withContext(Dispatchers.IO) {
+        val transport = aacp.captureSettingsSocket() ?: return@withContext null
+        if (!hearingLock.tryLock()) return@withContext null
+        try {
+            val reserved = synchronized(aacp) {
+                if (attOperationPending || state.value.controlSession != session ||
+                    aacp.captureSettingsSocket() !== transport) false
+                else { attOperationPending = true; true }
+            }
+            if (!reserved) return@withContext null
+            try {
+                val access = HearingAccess(this@AppleDevice, transport, session, pair, writing, ::publishATTValue)
+                if (access.current()) run(access) else null
+            } finally { attOperationPending = false }
+        } finally { hearingLock.unlock() }
+    }
+
+    internal fun readyForStemDiscovery(playing: Boolean): Boolean =
+        confirmationAudioIdle() && matchesStemPlayback(playing)
+
+    // The watchdog checks calls independently. It must not publish a second, pending
+    // SettingsAudioIdle snapshot while the connection worker is checking the first.
+    fun matchesStemPlayback(playing: Boolean): Boolean = runCatching {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        if (audio.isMusicActive != playing) {
+            Log.i(TAG, "Stem discovery playback changed, expected active=$playing")
+            return false
+        }
+        if (audio.activeRecordingConfigurations.isNotEmpty()) return false
+        if (!playing) return true
+        val route = audio.getAudioDevicesForAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        ).singleOrNull() ?: return false
+        route.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && route.address.equals(macAddress.value, true)
+    }.getOrDefault(false)
+
     private fun confirmationAudioIdle(): Boolean = !state.value.microphoneState.isActive &&
         !aacp.isMicrophoneRequested() && !state.value.recordingState.isRecording &&
         state.value.audioSource.type != AudioSourceType.CALL && settingsAudioIdle.isIdle()
@@ -607,10 +709,7 @@ class AppleDevice(
         val requestedSession = expectedSession ?: state.value.controlSession
         return hearingLock.withLock {
             if (aacp.captureAudioSocket() !== requestedTransport || state.value.controlSession != requestedSession) return@withLock false
-            if (state.value.accommodationsRequest.pending) return@withLock false
-            if (enabled && state.value.accommodationsRequest.requested != null) return@withLock false
-            if (enabled && state.value.accommodationsRequest.result == AccommodationsResult.UNCONFIRMED &&
-                !state.value.accommodationsRequest.editable(state.value.hearingModes.accommodationsReport(state.value.controlSession))) return@withLock false
+            if (!state.value.hearingModeRequestAllowed(enabled)) return@withLock false
             if (metadata.value.model == AirPodsModel.UNKNOWN ||
                 BaseCapability.HEARING_AID !in AirPodsSpecs.getSpec(metadata.value.model).baseCapabilities) return@withLock false
             var transport = requestedTransport
@@ -700,6 +799,7 @@ class AppleDevice(
         val transport = aacp.captureAudioSocket() ?: return false
         if (expectedTransport != null && transport !== expectedTransport) return false
         return hearingLock.withLock {
+            if (handle != ATTHandle.LOUD_SOUND_REDUCTION && state.value.hearingRestoreUnconfirmed) return@withLock false
             val modes = state.value.hearingModes
             var attSession: Any? = null
             val requiresModes = handle == ATTHandle.HEARING_AID ||
@@ -994,23 +1094,32 @@ class AppleDevice(
 
     /** Compatibility entry point; click, hold, camera and swipe controls share one owner. */
     fun configureHoldActions(expected: BluetoothSocket): Boolean = synchronized(stemGestureLock) {
-        val session = state.value.controlSession
+        val source = state.value
+        val session = source.controlSession
         if (!ownsStemSession(expected, session)) return@synchronized false
-        val requested = stemGestures.configure(expected, session, settings.value) {
+        val requested = stemGestures.configure(expected, session, settings.value,
+            source.stemActionGeneration, source.stemPrimarySwitching) {
             requestStemGestureMask(expected, session, it)
         }
         _stemGestureControlState.value = stemGestures.state
-        requested
+        // A primary swap racing an initialization write must not abort the entire
+        // connection. The context observer will apply this generation after settling.
+        requested || (ownsStemSession(expected, session) && state.value.stemActionGeneration != source.stemActionGeneration)
     }
 
     private fun ownsStemSession(expected: BluetoothSocket, session: Long): Boolean =
         session > 0 && aacp.ownsAudioSocket(expected) && state.value.controlSession == session
 
+    private fun currentStemBinding(): Boolean {
+        val source = state.value
+        return !source.stemPrimarySwitching && source.stemActionGeneration == stemGestures.contextOwnerGeneration
+    }
+
     private fun requestStemGestureMask(expected: BluetoothSocket, session: Long, mask: Int): Boolean {
         if (!ownsStemSession(expected, session) || mask !in 0..0x0f) return false
         val packet = ControlCommandPacket.create(ControlCommand(
             ControlCommandIdentifier.RAW_GESTURES_CONFIG, byteArrayOf(mask.toByte())))
-        return sendStemControl(packet, expected, session)
+        return sendStemControl(packet, expected, session) { currentStemBinding() && (mask == 0 || state.value.localControlPermitted) }
     }
 
     private fun requestStemButtonSend(expected: BluetoothSocket, session: Long, enabled: Boolean): Boolean {
@@ -1018,7 +1127,7 @@ class AppleDevice(
         // Unlike other Boolean controls, Button Send is zero/nonzero; 2 does not disable it.
         val packet = ControlCommandPacket.create(ControlCommand(ControlCommandIdentifier.BUTTON_SEND_MODE,
             byteArrayOf(if (enabled) 1 else 0)))
-        return sendStemControl(packet, expected, session)
+        return sendStemControl(packet, expected, session) { currentStemBinding() && (!enabled || state.value.localControlPermitted) }
     }
 
     private fun sendStemControl(packet: ControlCommandPacket, expected: BluetoothSocket, session: Long,
@@ -1044,8 +1153,10 @@ class AppleDevice(
                                  foregroundAppPackage: String? = null,
                                  scrollingAvailable: Boolean = false): Boolean = synchronized(stemGestureLock) {
         val expected = expectedSocket?.takeIf { ownsStemSession(it, expectedSession) } ?: return@synchronized false
-        val context = StemGestureContext(localControlConnection, callActive, foregroundCameraPackage,
-            foregroundAppPackage, scrollingAvailable && supportsStemSwipeScrolling(metadata.value))
+        val source = state.value
+        val context = StemGestureContext(localControlConnection && source.localControlPermitted, callActive,
+            foregroundCameraPackage, foregroundAppPackage, scrollingAvailable && supportsStemSwipeScrolling(metadata.value),
+            source.stemActionGeneration, primarySwitching = source.stemPrimarySwitching)
         val requested = stemGestures.updateContext(expected, expectedSession, context, settings.value) {
             requestStemGestureMask(expected, expectedSession, it)
         }
@@ -1064,12 +1175,12 @@ class AppleDevice(
 
     private fun changeStemSettings(expectedSocket: BluetoothSocket?, expectedSession: Long,
                                    transform: (AppleSettings) -> AppleSettings): Boolean {
-        val expected = expectedSocket?.takeIf { ownsStemSession(it, expectedSession) } ?: return false
+        val expected = expectedSocket?.takeIf { ownsStemSession(it, expectedSession) && currentStemBinding() } ?: return false
         val requested = stemGestures.updateSettings(expected, expectedSession, transform(settings.value)) {
             requestStemGestureMask(expected, expectedSession, it)
         }
         _stemGestureControlState.value = stemGestures.state
-        if (!requested || !ownsStemSession(expected, expectedSession)) return false
+        if (!requested || !ownsStemSession(expected, expectedSession) || !currentStemBinding()) return false
         updateSettings(transform)
         return true
     }
@@ -1139,19 +1250,34 @@ class AppleDevice(
                           expectedSession: Long = state.value.controlSession): Boolean =
         setStemAction(side, StemPressType.LONG_PRESS, action, expectedSocket, expectedSession)
 
+    /** Passive reports remain observable, but cannot acquire an action while delivery is suspended. */
+    fun captureStemPress(socket: BluetoothSocket, type: StemPressType, bud: StemPressBud): AppleEvent.StemPress {
+        val source = state.value
+        val press = AppleEvent.StemPress(type, bud, socket, source.controlSession, source.stemActionGeneration,
+            bindingRevision = stemGestures.bindingRevision ?: 0)
+        return if (hostStemAction(press) != null) press else press.copy(configuredAtReceipt = false)
+    }
+
+    private fun currentStemSource(event: AppleEvent.StemPress): Boolean {
+        val source = state.value
+        return event.configuredAtReceipt && source.stemControlPermitted && source.stemActionGeneration == event.ownerGeneration &&
+            stemGestures.executionGeneration == event.ownerGeneration && stemGestures.bindingRevision == event.bindingRevision &&
+            ownsStemSession(event.sourceSocket, event.sourceSession)
+    }
+
     /** Safe for Main-thread callbacks even while a gesture control write is blocked. */
     fun hostStemAction(event: AppleEvent.StemPress): StemAction? {
-        if (!ownsStemSession(event.sourceSocket, event.sourceSession)) return null
+        if (!currentStemSource(event)) return null
         val action = stemGestures.action(event.sourceSocket, event.sourceSession, event.pressType, event.bud)
-        return if (ownsStemSession(event.sourceSocket, event.sourceSession)) action else null
+        return if (currentStemSource(event)) action else null
     }
 
     /** A foreground change invalidates the old policy even before its replacement write completes. */
     fun hostStemAction(event: AppleEvent.StemPress, expectedForegroundPackage: String?): StemAction? {
-        if (!ownsStemSession(event.sourceSocket, event.sourceSession)) return null
+        if (!currentStemSource(event)) return null
         val action = stemGestures.action(event.sourceSocket, event.sourceSession, event.pressType, event.bud,
             expectedForegroundPackage)
-        return if (ownsStemSession(event.sourceSocket, event.sourceSession)) action else null
+        return if (currentStemSource(event)) action else null
     }
 
     fun hostHoldAction(event: AppleEvent.StemPress): StemAction? =

@@ -4,8 +4,9 @@ This standalone project normally builds the unmodified S16 FDK encoder and a sma
 adapter, `eld/owned_fdk_encoder.cpp`. It does not inspect Android's private FDK
 symbols or depend on a particular phone build. Normal LibrePods APKs use the
 same owned encoder source with PCM32/Q31 enabled. Debug and Release app variants
-both use optimized native Release builds, retain the captured Game Mode flush
-baseline and keep verbose native tracing off.
+both use optimized native Release builds and keep verbose native tracing off.
+On supported Pixels, Game Mode requests a 96-slot flush timeout and restores
+the previous value on exit. See [Game Mode](../../GAME-MODE.md).
 
 The shared `eld/owned_fdk.cmake` file owns the source pin and builds FDK as a
 hidden static target without changing the parent's shared-library options.
@@ -17,6 +18,14 @@ The adapter returns the existing `EldFdkApi` table. Its caller must still use
 existing platform-bound Note8 binding unchanged. Each encoder is owned by
 one thread; separate encoders may run on separate threads. The module must stay
 loaded until all its encoders are closed.
+
+For quiet test signals, open a separate Q31 encoder with
+`eld_owned_hearing_fdk_api()`. Before it consumes PCM, this instance uses
+`PCM_QUANT_NOISE >> 12` to initialize its band thresholds and pre-echo history.
+Reset and bitrate changes reapply this setting. Keep ordinary music on
+`eld_owned_fdk_api()`. The tests compare concurrent encoders with serial
+references and decode low-level tones in each channel. They check digital
+precision only. Acoustic calibration needs a separate measurement.
 
 ## Reproduce without a phone
 

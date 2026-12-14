@@ -543,10 +543,10 @@ class AppleStateObserverTest {
     }
 
     private suspend fun assertEarDetectionPause(initial: AppleState, saved: Boolean, pauses: Boolean) {
-        states.value = initial
+        states.value = initial.copy(controlSession = 1, liveWearReport = true)
         settings.value = settings.value.copy(earDetectionEnabled = saved)
         observe()
-        states.value = initial.copy(componentState = full.map {
+        states.value = states.value.copy(componentState = full.map {
             if (it.component == DeviceComponent.RIGHT) it.copy(status = ComponentStatus.OUT_OF_EAR) else it
         }.toSet())
         await { calls(notifications, "notify") > 0 }

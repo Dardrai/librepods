@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use English until translations are available for this screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="vent_title">AirPods diagnostics</string>
+    <string name="vent_read">Read saved diagnostics</string>
+    <string name="vent_detail">Uses past AirPods checks to estimate which hearing test calibration each ear would use. History stays on this phone. Reading it does not start a check or change your hearing profile.</string>
+    <string name="vent_busy">Reading saved diagnostics…</string>
+    <string name="vent_unavailable">Could not read the AirPods. Pause audio and microphone use, then try again.</string>
+    <string name="vent_storage">Could not verify local history. No estimate is available.</string>
+    <string name="vent_invalid">The saved results are incomplete, outdated or inconsistent. No estimate is available.</string>
+    <string name="vent_incomplete">Another measurement is needed before estimating calibration.</string>
+    <string name="vent_blocked">Repeated hardware flags prevent a calibration estimate.</string>
+    <string name="vent_normal">Estimated calibration · Standard for both ears</string>
+    <string name="vent_left">Estimated calibration · Rear vent adjustment on the left</string>
+    <string name="vent_right">Estimated calibration · Rear vent adjustment on the right</string>
+    <string name="vent_both">Estimated calibration · Rear vent adjustment on both sides</string>
+    <string name="vent_counts">History %1$d/3 · Consecutive rear vent flags\nLeft %2$d · Right %3$d</string>
+    <string name="vent_retest">Provisional until a new measurement is available. Reading the same result again does not count.</string>
+    <string name="vent_flags">Saved status codes · Left %1$d · Right %2$d</string>
+</resources>

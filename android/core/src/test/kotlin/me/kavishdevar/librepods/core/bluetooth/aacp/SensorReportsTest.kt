@@ -147,6 +147,21 @@ class SensorReportsTest {
         assertTrue(unsupportedRestart.receive(command(16, movement()), 16).motions.isEmpty())
     }
 
+    @Test fun invalidPoseHeadersCannotDriveGesturesOrRefreshMotion() {
+        val legacy = SensorReports()
+        val mapped = SensorReports()
+        mapped.receive(announcement(3, 27, dictionary()), 16)
+        for (size in listOf(56, 58)) {
+            for (bad in listOf(movement(size).also { it[0] = 2 }, movement(size).also { it[8] = 0x80.toByte() })) {
+                assertTrue(legacy.receive(command(16, bad), 16).motions.isEmpty())
+                assertTrue(mapped.receive(command(27, bad), 16).motions.isEmpty())
+                val packed = SensorDataWX.newBuilder().setLogType(3)
+                    .addAnotherSensorStream(ByteString.copyFrom(byteArrayOf(27, 0) + bad)).build()
+                assertTrue(mapped.receive(packed, 16).motions.isEmpty())
+            }
+        }
+    }
+
     @Test fun motionUsesSignedCapturedOffsetsAcrossCommandAndPackedReportForms() {
         val parser = SensorReports()
         val expected = SensorReports.Motion(-2, -32768)

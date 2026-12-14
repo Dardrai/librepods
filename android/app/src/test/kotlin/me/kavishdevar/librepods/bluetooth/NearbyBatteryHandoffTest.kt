@@ -113,6 +113,30 @@ class NearbyBatteryHandoffTest {
         } finally { device.aacp.disconnect(); socket.close() }
     }
 
+    @Test fun disablingDisconnectedHistoryKeepsQuietDirectBudsAcrossEditsAndPartialReports() {
+        val device = createDevice()
+        val socket = Shadow.newInstanceOf(BluetoothSocket::class.java).apply { connect() }
+        bind(device, socket)
+        try {
+            val now = System.currentTimeMillis()
+            val direct = Battery(BatteryComponent.LEFT, 99, BatteryStatus.NOT_CHARGING, now - 91_000, rawAacpStatus = 2)
+            val stale = Battery(BatteryComponent.RIGHT, 40, BatteryStatus.CHARGING, now - 91_000)
+            device.loadInitialState(AppleState(battery = setOf(direct, stale)), AppleSettings(), AppleMetadata())
+            device.updateSettings { it.copy(cacheDisconnectedComponentBattery = false) }
+            device.updateSettings { it.copy(earDetectionEnabled = false) }
+            assertEquals(setOf(direct), device.state.value.battery)
+            device.receiveNearbyBattery(setOf(stale.copy(observedAt = now), direct.copy(level = 20,
+                observedAt = now, rawAacpStatus = null)))
+            device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, 4, 0, 1, 8, 1, 65, 1, 1), socket)
+            device.expireNearbyBattery(now + 91_000)
+            assertEquals(setOf(direct, device.state.value.battery.single { it.component == BatteryComponent.CASE }),
+                device.state.value.battery)
+            assertTrue(!direct.isLive(now))
+            device.aacp.disconnect()
+            assertTrue(device.state.value.battery.isEmpty())
+        } finally { device.aacp.disconnect(); socket.close() }
+    }
+
     @Test fun nearbyReadingsExpireDuringAnActiveSessionWithoutExpiringTheirControlReplacements() {
         val device = createDevice()
         val socket = Shadow.newInstanceOf(BluetoothSocket::class.java).apply { connect() }

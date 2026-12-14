@@ -81,6 +81,7 @@ import me.kavishdevar.librepods.audio.LivePcmConsumer
 import me.kavishdevar.librepods.audio.MicrophonePhase
 import me.kavishdevar.librepods.audio.nativeSpatialVersion
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.StemDiscoveryMode
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
@@ -114,6 +115,7 @@ import me.kavishdevar.librepods.presentation.activities.MainActivity
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandListeningMode
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
+import me.kavishdevar.librepods.presentation.utils.BatteryReadings
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.utils.MediaController
 import java.util.concurrent.ConcurrentHashMap
@@ -196,7 +198,8 @@ class LibrePodsService: Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val firmwareNotifications by lazy { FirmwareUpdateNotifications(this) }
     private val settingsRefresher: SettingsRefresher = SettingsRefresher(serviceScope, { destroying }, { audioControllers[it] },
-        ::refreshDeviceIsCurrent, ::callBlocksSettingsRefresh, { microphoneOwners.isNotEmpty() || bleCaptureBlocked })
+        ::refreshDeviceIsCurrent, ::callBlocksSettingsRefresh, { microphoneOwners.isNotEmpty() || bleCaptureBlocked },
+        ::stemDiscoveryBusy)
     private val wearMedia: WearMediaController = WearMediaController(serviceScope, { destroying }, devices, { audioBridge },
         ::callBlocksSettingsRefresh,
         ::isNearbyDeviceAudioConnected, { appDataRepository.settings.value.islandSettings.keepCompactVisible },
@@ -237,7 +240,10 @@ class LibrePodsService: Service() {
     @Volatile private var bleCaptureBlocked = false
     private val connectionHaptics by lazy { ConnectionHaptics(this) }
     private val stemContextRevision = MutableStateFlow(0L)
-    private val audioModeListener = AudioManager.OnModeChangedListener { refreshStemContexts() }
+    private val audioModeListener = AudioManager.OnModeChangedListener { mode ->
+        if (mode != AudioManager.MODE_NORMAL) MediaController.retireConversationForCall()
+        refreshStemContexts()
+    }
     private val nativeAudioCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             retireWearMediaForOtherRoute()
@@ -290,14 +296,19 @@ class LibrePodsService: Service() {
 
     @Volatile private var isCallRinging = false
     private var headGestureOwner: AppleDevice? = null
-    private var headGestureSession: Any? = null
+    private class CallGestureSession(val controlSession: Long)
+    private var headGestureSession: CallGestureSession? = null
     private var heartRateAlertOwner: AppleDevice? = null
 
-    private fun canControlCall(device: AppleDevice): Boolean =
-        !destroying && isCallRinging && devices.value[device.macAddress] === device &&
+    private fun canControlCall(device: AppleDevice): Boolean {
+        val state = device.state.value
+        return !destroying && isCallRinging && devices.value[device.macAddress] === device &&
             device.settings.value.headGesturesEnabled &&
             device.connectionState.value == ConnectionState.CONNECTED &&
-            device.state.value.componentState.any { it.status == ComponentStatus.IN_EAR }
+            state.controlSession > 0 && state.liveWearReport &&
+            (headGestureOwner !== device || headGestureSession?.controlSession == state.controlSession) &&
+            state.componentState.any { it.status == ComponentStatus.IN_EAR }
+    }
 
     @Synchronized private fun retireHeadGestures(device: AppleDevice? = null) {
         val owner = headGestureOwner ?: return
@@ -318,6 +329,7 @@ class LibrePodsService: Service() {
         override fun onCallStateChanged(state: Int) {
             if (destroying) return
             telephonyCallState = state
+            if (state != TelephonyManager.CALL_STATE_IDLE) MediaController.retireConversationForCall()
             refreshStemContexts()
             dongleControls.callStateChanged(state != TelephonyManager.CALL_STATE_IDLE)
             if (state != TelephonyManager.CALL_STATE_IDLE) wearMedia.retireAll()
@@ -329,7 +341,11 @@ class LibrePodsService: Service() {
                     retireHeadGestures()
                     devices.value.values.filterIsInstance<AppleDevice>().firstOrNull(::canControlCall)?.let { device ->
                         headGestureOwner = device
-                        val session = Any().also { headGestureSession = it }
+                        val session = CallGestureSession(device.state.value.controlSession).also { headGestureSession = it }
+                        if (!canControlCall(device)) {
+                            retireHeadGestures(device)
+                            return
+                        }
                         device.detectHeadGestures(session) { accept ->
                             synchronized(this@LibrePodsService) {
                                 if (headGestureOwner !== device || headGestureSession !== session) return@detectHeadGestures
@@ -690,6 +706,15 @@ class LibrePodsService: Service() {
 
     suspend fun refreshDeviceSettings(device: AppleDevice): DeviceSettingsRefreshResult = settingsRefresher.refresh(device)
 
+    suspend fun refreshStemDiscovery(device: AppleDevice, session: Long, mode: StemDiscoveryMode): DeviceSettingsRefreshResult =
+        settingsRefresher.refreshStemDiscovery(device, session, mode)
+
+    private fun stemDiscoveryBusy(device: AppleDevice, playing: Boolean): Boolean = runCatching {
+        val tracking = headTrackingControllers[device.macAddress]
+        microphoneStarts.containsKey(device.macAddress) || tracking?.state?.value?.active == true ||
+            tracking?.isCalibrationActive() == true || !device.matchesStemPlayback(playing)
+    }.getOrDefault(true)
+
     private fun refreshDeviceIsCurrent(device: AppleDevice): Boolean = runCatching {
         !destroying && devices.value[device.macAddress] === device && audioDevices[device.macAddress] === device &&
             device.bluetoothDevice.bondState == BluetoothDevice.BOND_BONDED &&
@@ -1027,6 +1052,10 @@ class LibrePodsService: Service() {
             try {
                 when (intent.action) {
                     A2DP_ACTIVE_DEVICE_CHANGED -> {
+                        val active = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        devices.value.values.filterIsInstance<AppleDevice>().forEach {
+                            if (it.bluetoothDevice != active) it.observeMticPlayback(null)
+                        }
                         retireWearMediaForOtherRoute()
                         checkBluetoothVolumeSync()
                         return
@@ -1076,6 +1105,7 @@ class LibrePodsService: Service() {
                             onDeviceDisconnected(address)
                             deviceJobs.remove(address)?.forEach { it.cancel() }
                             _devices.update { it - address }
+                            wearMedia.retireIfIneligible(address)
                             updateWidgets()
                             firmwareNotifications.forget(address)
                             updateConnectedAudioOutputs()
@@ -1094,6 +1124,10 @@ class LibrePodsService: Service() {
 
                 if (bluetoothDevice != null) {
                     when (action) {
+                        BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED -> {
+                            val device = devices.value[MacAddress(bluetoothDevice.address)] as? AppleDevice ?: return
+                            if (device.audioDiagnostics.isEnabled) device.observeMticPlayback(a2dpPlayingEdge(intent))
+                        }
                         BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
                             if (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) in setOf(
                                     BluetoothProfile.STATE_DISCONNECTING, BluetoothProfile.STATE_DISCONNECTED)) {
@@ -1102,6 +1136,7 @@ class LibrePodsService: Service() {
                             }
                             checkBluetoothVolumeSync()
                             (devices.value[MacAddress(bluetoothDevice.address)] as? AppleDevice)?.let {
+                                it.observeMticPlayback(null)
                                 nearbyDeferral.observeMedia(it, intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1))
                                 islandWindow.updatePairedBattery(it)
                             }
@@ -1118,7 +1153,8 @@ class LibrePodsService: Service() {
                             val address = MacAddress(bluetoothDevice.address)
                             val transport = intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO)
                             val apple = devices.value[address] as? AppleDevice
-                            if (transport != BluetoothDevice.TRANSPORT_LE || apple?.aacp?.captureAudioSocket() == null)
+                            if (apple != null) observeStemDisconnect(apple, transport)
+                            if (transport != BluetoothDevice.TRANSPORT_LE || apple?.aacp?.hasClassicControl() != true)
                                 onDeviceDisconnected(address, temporaryFirmwareLoss = true)
                         }
 
@@ -1126,6 +1162,28 @@ class LibrePodsService: Service() {
                     }
                 }
             } catch (_: SecurityException) { stopSelf() }
+        }
+    }
+
+    private fun observeStemDisconnect(apple: AppleDevice, transport: Int) {
+        if (apple.aacp.stemLinkDeadline.value == 0L && !apple.settings.value.automaticStemDiscovery) return
+        val classic = when (transport) {
+            BluetoothDevice.TRANSPORT_BREDR -> true
+            BluetoothDevice.TRANSPORT_AUTO -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                apple.bluetoothAdapter.isEnabled && !apple.bluetoothDevice.isConnected(BluetoothDevice.TRANSPORT_BREDR)
+            else -> false
+        }
+        Log.i(TAG, "Stem discovery ACL transport=$transport classicEnded=$classic")
+        apple.aacp.observeStemLinkLoss(classic)
+    }
+
+    private fun a2dpPlayingEdge(intent: Intent): Boolean? {
+        val previous = intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, -1)
+        val current = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+        return when {
+            previous == BluetoothA2dp.STATE_NOT_PLAYING && current == BluetoothA2dp.STATE_PLAYING -> true
+            previous == BluetoothA2dp.STATE_PLAYING && current == BluetoothA2dp.STATE_NOT_PLAYING -> false
+            else -> null
         }
     }
 
@@ -1137,6 +1195,7 @@ class LibrePodsService: Service() {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED)
             addAction(A2DP_ACTIVE_DEVICE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -1193,7 +1252,7 @@ class LibrePodsService: Service() {
             islandWindow.observePairedCaseLid(device.macAddress.value, open, observed)
             nearbyDeferral.observeCase(device, open)
         } == true
-        device.receiveNearbyBattery(report.batteries)
+        device.receiveNearbyBattery(report.batteries, observedAt)
         islandWindow.updatePairedBattery(device, report.model)
         if (opening && device.settings.value.showIslandPopup) {
             islandWindow.showPairedLid(device, report.model, observed,
@@ -1268,6 +1327,7 @@ class LibrePodsService: Service() {
                             },
                             serviceScope.launch {
                                 device.connectionState.collect {
+                                    wearMedia.retireIfIneligible(address)
                                     retireIneligibleHeadGestures(device)
                                     updateHeartRateAlert(device)
                                     if (!destroying && devices.value[address] === device) {
@@ -1305,16 +1365,13 @@ class LibrePodsService: Service() {
         }
     }
 
-    private fun stemPeerPermitsControl(state: AppleState): Boolean =
-        state.owns || ControlCommandIdentifier.OWNS_CONNECTION !in state.liveControlReports
-
     private fun ownsStemControlConnection(device: AppleDevice): Boolean = runCatching {
         if (destroying || devices.value[device.macAddress] !== device) return@runCatching false
         if (device.connectionState.value != ConnectionState.CONNECTED ||
             device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED) return@runCatching false
         val state = device.state.value
         // Stem actions use the live control connection even when media is paused or routed elsewhere.
-        state.controlSession > 0 && device.aacp.captureAudioSocket() != null && stemPeerPermitsControl(state)
+        state.controlSession > 0 && device.aacp.captureAudioSocket() != null && state.stemControlPermitted
     }.getOrDefault(false)
 
     private fun observeStemContext(device: AppleDevice): Job = serviceScope.launch(Dispatchers.IO) {
@@ -1323,7 +1380,10 @@ class LibrePodsService: Service() {
         }
         val foregroundContext = combine(LibrePodsAccessibilityService.readyCameraPackage,
             LibrePodsAccessibilityService.foregroundPackage) { camera, app -> camera?.takeIf { it == app } to app }
-        combine(settingsContext, device.state.map { it.controlSession to stemPeerPermitsControl(it) }.distinctUntilChanged(),
+        val stemOwner = device.state.map {
+            Triple(it.controlSession, it.stemControlPermitted, it.stemActionGeneration)
+        }.distinctUntilChanged()
+        combine(settingsContext, stemOwner,
             device.connectionState, foregroundContext, stemContextRevision
         ) { _, _, _, _, _ -> Unit }.collect {
             if (destroying || devices.value[device.macAddress] !== device) return@collect
@@ -1350,6 +1410,7 @@ class LibrePodsService: Service() {
     private fun currentStemEvent(device: AppleDevice, event: AppleEvent.StemPress): Boolean =
         !destroying && devices.value[device.macAddress] === device && event.sourceSession > 0 &&
             device.state.value.controlSession == event.sourceSession && device.aacp.ownsAudioSocket(event.sourceSocket) &&
+            event.configuredAtReceipt && device.state.value.stemActionGeneration == event.ownerGeneration &&
             ownsStemControlConnection(device) && !callBlocksSettingsRefresh()
 
     fun observeStemActions(device: AppleDevice): Job = serviceScope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
@@ -1445,8 +1506,21 @@ class LibrePodsService: Service() {
         }
     }
 
+    private fun conversationAllowed(device: AppleDevice, state: AppleState): Boolean {
+        val id = ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG
+        val choice = state.requestedControls[id] ?: state.controlStates[id]
+        return !destroying && devices.value[device.macAddress] === device &&
+            telephonyCallState == TelephonyManager.CALL_STATE_IDLE && state.localControlPermitted &&
+            (!state.liveWearReport || state.componentState.any { it.status == ComponentStatus.IN_EAR }) &&
+            choice?.firstOrNull() != 2.toByte() &&
+            device.connectionState.value in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING)
+    }
+
     fun observeConversationAwareness(device: AppleDevice): Job = serviceScope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
         var owner: BluetoothSocket? = null
+        var ownerSession = 0L
+        var ownerGeneration = 0L
+        var lastWear: EarPresence? = null
         val updates = Channel<AppleEvent.ConversationAwareness?>(Channel.BUFFERED)
         try {
             // Subscribe before connecting; speech stages cannot pass through the conflated state flow.
@@ -1461,25 +1535,36 @@ class LibrePodsService: Service() {
             for (event in updates) {
                 val socket = device.aacp.captureAudioSocket()
                 val state = device.state.value
-                val choice = state.requestedControls[ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG]
-                    ?: state.controlStates[ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG]
-                val eligible = !destroying && devices.value[device.macAddress] === device &&
-                    device.connectionState.value in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING) && socket != null &&
-                    choice?.firstOrNull() != 2.toByte()
-                if (!eligible || owner !== socket) {
+                val eligible = socket != null && conversationAllowed(device, state)
+                val wear = if (state.liveWearReport) earPresenceOf(state.componentState) else null
+                val settings = device.settings.value
+                val wearPause = lastWear == EarPresence.FULL && wear == EarPresence.PARTIAL &&
+                    settings.hostAutoPause && state.effectiveEarDetection(settings)
+                lastWear = wear
+                // A short handoff can end before this observer runs. Its generation survives.
+                if (!eligible || owner !== socket || ownerSession != state.controlSession ||
+                    ownerGeneration != state.stemOwnerGeneration || wearPause) {
                     owner?.let { MediaController.cancelConversation(it) }
                     owner = null
                 }
                 if (event == null || !eligible || event.sourceSocket !== socket ||
+                    event.sourceSession != state.controlSession || event.ownerGeneration != state.stemOwnerGeneration ||
                     !device.aacp.ownsAudioSocket(event.sourceSocket)) continue
                 owner = event.sourceSocket
-                val settings = device.settings.value
+                ownerSession = event.sourceSession
+                ownerGeneration = state.stemOwnerGeneration
                 try {
                     when (event.stage) {
-                        1, 2, 3 -> MediaController.startSpeaking(event.stage, event.sourceSocket, device.macAddress.value,
-                            settings.conversationAwarenessVolume.toInt(), settings.relativeConversationAwarenessVolumeEnabled,
-                            settings.conversationAwarenessPauseMusicEnabled, settings.conversationAwarenessReducedVolume.toInt())
-                        4, 6, 7, 8, 9 -> MediaController.stopSpeaking(event.sourceSocket)
+                        1, 2, 3 -> MediaController.startSpeaking(event.stage, event.sourceSocket,
+                            device.macAddress.value, settings)
+                        4, 6, 7, 8, 9 -> MediaController.stopSpeaking(event.sourceSocket) {
+                            val current = device.state.value
+                            conversationAllowed(device, current) &&
+                                current.controlSession == event.sourceSession &&
+                                current.stemOwnerGeneration == event.ownerGeneration &&
+                                device.settings.value.conversationAwarenessPauseMusicEnabled &&
+                                device.aacp.ownsAudioSocket(event.sourceSocket)
+                        }
                     }
                 } catch (error: RuntimeException) {
                     Log.w(TAG, "Could not apply conversation awareness stage", error)
@@ -1503,6 +1588,7 @@ class LibrePodsService: Service() {
             // Capture before any repository suspension; an old emission cannot belong to a later socket.
             val modeTransport = device.aacp.captureAudioSocket()
             val deviceSettings = device.settings.value
+            wearMedia.retireIfIneligible(device.macAddress)
             retireIneligibleHeadGestures(device)
             if (state.hrmState != previousState.hrmState || state.currentHeartRate != previousState.currentHeartRate)
                 updateHeartRateAlert(device)
@@ -1604,45 +1690,6 @@ class LibrePodsService: Service() {
                 updateWidgets()
 
                 updateDeviceNotification(device = device)
-
-                // TODO:Shizuku
-                /* Log.d(TAG, "updating bluetooth metadata")
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_CASE_BATTERY,
-                    state.battery.find { it.component == BatteryComponent.CASE }?.level.toString()
-                        .toByteArray()
-                )
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_CASE_CHARGING,
-                    (if (state.battery.find { it.component == BatteryComponent.CASE }?.status?.isChargingOrManaged == true
-                    ) "1" else "0").toByteArray()
-                )
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_LEFT_BATTERY,
-                    state.battery.find { it.component == BatteryComponent.LEFT }?.level.toString()
-                        .toByteArray()
-                )
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_LEFT_CHARGING,
-                    (if (state.battery.find { it.component == BatteryComponent.LEFT }?.status?.isChargingOrManaged == true
-                    ) "1" else "0").toByteArray()
-                )
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_RIGHT_BATTERY,
-                    state.battery.find { it.component == BatteryComponent.RIGHT }?.level.toString()
-                        .toByteArray()
-                )
-                shizuku.setMetadata(
-                    device.macAddress.value,
-                    BluetoothMetadata.METADATA_UNTETHERED_RIGHT_CHARGING,
-                    (if (state.battery.find { it.component == BatteryComponent.RIGHT }?.status?.isChargingOrManaged == true
-                    ) "1" else "0").toByteArray()
-                ) */
             }
 
             if (state.componentState != previousState.componentState) {
@@ -1651,8 +1698,8 @@ class LibrePodsService: Service() {
                 if (state.effectiveEarDetection(deviceSettings)) {
                     wearMedia.onComponentStateChange(
                         device = device,
-                        previousComponentState = previousState.componentState,
-                        newComponentState = state.componentState,
+                        previous = previousState,
+                        current = state,
                         transport = modeTransport
                     )
                 }
@@ -1687,6 +1734,7 @@ class LibrePodsService: Service() {
     fun observeAppleSettings(device: AppleDevice): Job = serviceScope.launch(Dispatchers.IO) {
         // StateFlow emits the current value first, including writes made before this collector starts.
         device.settings.collect { settings ->
+            wearMedia.retireIfIneligible(device.macAddress)
             retireIneligibleHeadGestures(device)
             updateHeartRateAlert(device)
             withContext(Dispatchers.Main.immediate) {
@@ -1827,7 +1875,7 @@ class LibrePodsService: Service() {
                 is AppleDevice -> {
                     val state = device.state.value
                     val metadata = device.metadata.value
-                    val batteryText = state.battery.joinToString(" ") { "${it.component.name[0]}: ${it.level}%" }
+                    val batteryText = BatteryReadings(state.battery).notificationText(this)
                     val currentMode = (state.requestedControls[ControlCommandIdentifier.LISTENING_MODE]
                         ?: state.controlStates[ControlCommandIdentifier.LISTENING_MODE])?.firstOrNull()?.toInt()
                     val showOff = state.offListeningModeAvailable(device.settings.value, metadata)

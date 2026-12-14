@@ -1,9 +1,22 @@
 import java.util.Properties
+import java.security.MessageDigest
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
 
 val gamePacketPairTrial = providers.gradleProperty("pixelGamePacketPairTrial").orNull == "true"
 val rtpTrial = providers.gradleProperty("pixelRtpTrial").orNull == "true"
+val audiogramTrial = providers.gradleProperty("pixelAudiogramTrial").orNull == "true"
+val hearingBench = providers.gradleProperty("pixelHearingBench").orNull == "true"
+// The iOS stimulus is user-supplied for private builds only. Do not fetch it or include it in CI.
+val fitWav = providers.gradleProperty("earTipFitWav").orNull?.let { path ->
+    val wav = file(path)
+    require(wav.isFile && wav.length() == 3950534L &&
+        MessageDigest.getInstance("SHA-256").digest(wav.readBytes()).joinToString("") { "%02x".format(it) } ==
+            "962d8504c822fd73ea905d1e7a984ab65f17f1fd124b6bb7afe8d08efc545643") {
+        "Expected the verified 24A446 Acoustic Seal Test WAV"
+    }
+    wav
+}
 val shortMotion = providers.gradleProperty("pixelShortMotionTrial").orNull?.toBooleanStrict()
     ?: (!gamePacketPairTrial && !rtpTrial)
 val releaseVersionName = rootProject.extra["appVersionName"] as String
@@ -111,6 +124,9 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("int", "GAME_RECEIVER_TARGET_MS", gameReceiverTargetMs.toString())
+        buildConfigField("boolean", "PRIVATE_AUDIOGRAM_TRIAL", audiogramTrial.toString())
+        buildConfigField("boolean", "HEARING_BENCH", hearingBench.toString())
+        buildConfigField("boolean", "HAS_EAR_TIP_FIT_SOUND", (fitWav != null).toString())
         buildConfigField("boolean", "GAME_RECEIVER_TARGET_LOCKED", lockGameTarget.toString())
         externalNativeBuild {
             cmake {
@@ -123,6 +139,7 @@ android {
                         if (robustGamePackets) "OFF" else "ON",
                     "-DLIBREPODS_NATIVE_TRACE=OFF",
                     "-DLIBREPODS_RTP_TRIAL=" + if (rtpTrial) "ON" else "OFF",
+                    "-DLIBREPODS_HEARING_BENCH=" + if (hearingBench) "ON" else "OFF",
                     "-DLIBREPODS_PACKET_PAIR_TRIAL=" + if (gamePacketPairTrial) "ON" else "OFF",
                     "-DLIBREPODS_SHORT_MOTION_TRIAL=" + if (shortMotion) "ON" else "OFF",
                     "-DLIBREPODS_ELD_ASSETS_DIR=${layout.projectDirectory.dir(".cxx/eld-assets").asFile.invariantSeparatorsPath}"
@@ -211,9 +228,17 @@ val prepareEldAssets = tasks.register<EldAssetsSync>("prepareEldAssets") {
         true
     }
 }
+val prepareFitSound = fitWav?.let { source ->
+    tasks.register<EldAssetsSync>("prepareFitSound") {
+        from(source) { rename { "E+D-US_ML.wav" } }
+        assetsDirectory.set(layout.buildDirectory.dir("generated/private-fit-sound"))
+        into(assetsDirectory)
+    }
+}
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(prepareEldAssets, EldAssetsSync::assetsDirectory)
+        prepareFitSound?.let { variant.sources.assets?.addGeneratedSourceDirectory(it, EldAssetsSync::assetsDirectory) }
     }
 }
 

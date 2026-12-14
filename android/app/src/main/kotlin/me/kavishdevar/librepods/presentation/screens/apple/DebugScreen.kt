@@ -62,6 +62,7 @@ fun DebugRoute(
     navigateBack: (() -> Unit)?,
     navigateToCameraDiagnostics: (() -> Unit)? = null,
     navigateToAudioDiagnostics: (() -> Unit)? = null,
+    navigateToLiveSignals: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -73,6 +74,7 @@ fun DebugRoute(
         recoverAudio = viewModel.gameModeController?.let { it::recoverAudio },
         navigateToCameraDiagnostics = navigateToCameraDiagnostics,
         navigateToAudioDiagnostics = navigateToAudioDiagnostics,
+        navigateToLiveSignals = navigateToLiveSignals,
     )
 }
 
@@ -85,6 +87,7 @@ fun DebugScreen(
     recoverAudio: (suspend () -> AudioRecoveryResult)? = null,
     navigateToCameraDiagnostics: (() -> Unit)? = null,
     navigateToAudioDiagnostics: (() -> Unit)? = null,
+    navigateToLiveSignals: (() -> Unit)? = null,
 ) {
     val state = uiState.state
 
@@ -102,10 +105,13 @@ fun DebugScreen(
         ) {
             Spacer(modifier = Modifier.height(topPadding))
 
-            if (navigateToCameraDiagnostics != null || navigateToAudioDiagnostics != null) {
+            if (navigateToCameraDiagnostics != null || navigateToAudioDiagnostics != null || navigateToLiveSignals != null) {
                 StyledList {
                     navigateToCameraDiagnostics?.let { open ->
                         styledListItem(contentText = stringResource(R.string.camera_diagnostics_title), onClick = open)
+                    }
+                    navigateToLiveSignals?.let { open ->
+                        styledListItem(contentText = stringResource(R.string.signals_title), onClick = open)
                     }
                     navigateToAudioDiagnostics?.let { open ->
                         styledListItem(contentText = stringResource(R.string.audio_diagnostics_title), onClick = open)

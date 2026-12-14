@@ -62,6 +62,7 @@ class GestureDetector {
     private val horizontalTroughs = ArrayList<Triple<Int, Double, Long>>()
     private val verticalPeaks = ArrayList<Triple<Int, Double, Long>>()
     private val verticalTroughs = ArrayList<Triple<Int, Double, Long>>()
+    private var sampleIndex = 0
 
     private var lastPeakTime: Long = 0
     private val peakIntervals = ArrayList<Double>()
@@ -78,9 +79,6 @@ class GestureDetector {
     private val minConfidenceThreshold = 0.7
 
     private var activeSession: Job? = null
-
-    private var significantMotion = false
-    private var lastSignificantMotionTime = 0L
 
     fun startDetection(acceleration: StateFlow<Acceleration>, callback: (Boolean) -> Unit): Boolean = synchronized(stateLock) {
         if (activeSession != null) return false
@@ -171,21 +169,13 @@ class GestureDetector {
             CoroutineScope(Dispatchers.Main + session).launch {
                 GestureFeedback.playDirectional(isVertical = false, value = horizontalDelta)
             }
-            significantMotion = true
-            lastSignificantMotionTime = System.currentTimeMillis()
             if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Significant HORIZONTAL movement: $horizontalDelta")
         }
         else if (significantVertical) {
             CoroutineScope(Dispatchers.Main + session).launch {
                 GestureFeedback.playDirectional(isVertical = true, value = verticalDelta)
             }
-            significantMotion = true
-            lastSignificantMotionTime = System.currentTimeMillis()
             if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Significant VERTICAL movement: $verticalDelta")
-        }
-        else if (significantMotion &&
-                 (System.currentTimeMillis() - lastSignificantMotionTime) > 300) {
-            significantMotion = false
         }
 
         prevHorizontal = horizontal.toDouble()
@@ -200,6 +190,7 @@ class GestureDetector {
         verticalBuffer.add(smoothVertical)
         if (verticalBuffer.size > 100) verticalBuffer.removeAt(0)
 
+        sampleIndex++
         detectPeaksAndTroughs()
     }
 
@@ -246,48 +237,30 @@ class GestureDetector {
 
         val current = buffer.last()
         val prev = buffer[buffer.size - 2]
-        var increasing = isIncreasing ?: (current > prev)
+        val increasing = isIncreasing ?: (current > prev)
 
         val dynamicThreshold = max(50.0, min(directionChangeThreshold.toDouble(), variance / 3))
 
-        val now = System.currentTimeMillis()
-
-        if (increasing && current < prev - dynamicThreshold) {
-            if (abs(prev) > peakThreshold) {
-                peaks.add(Triple(buffer.size - 1, prev, now))
-                if (lastPeakTime > 0) {
-                    val interval = (now - lastPeakTime) / 1000.0
-                    val timeDiff = now - lastPeakTime
-
-                    peakIntervals.add(interval)
-                    if (peakIntervals.size > 5) peakIntervals.removeAt(0)
-
-                    movementSpeedIntervals.add(timeDiff)
-                    if (movementSpeedIntervals.size > 5) movementSpeedIntervals.removeAt(0)
-                }
-                lastPeakTime = now
-            }
-            increasing = false
-        } else if (!increasing && current > prev + dynamicThreshold) {
-            if (abs(prev) > peakThreshold) {
-                troughs.add(Triple(buffer.size - 1, prev, now))
-
-                if (lastPeakTime > 0) {
-                    val interval = (now - lastPeakTime) / 1000.0
-                    val timeDiff = now - lastPeakTime
-
-                    peakIntervals.add(interval)
-                    if (peakIntervals.size > 5) peakIntervals.removeAt(0)
-
-                    movementSpeedIntervals.add(timeDiff)
-                    if (movementSpeedIntervals.size > 5) movementSpeedIntervals.removeAt(0)
-                }
-                lastPeakTime = now
-            }
-            increasing = true
+        val extremes = when {
+            increasing && current < prev - dynamicThreshold -> peaks
+            !increasing && current > prev + dynamicThreshold -> troughs
+            else -> return increasing
         }
-
-        return increasing
+        if (abs(prev) > peakThreshold) {
+            val now = System.nanoTime() / 1_000_000
+            // The rolling buffer stops growing at 100. Keep ordering by sample even after that.
+            extremes.add(Triple(sampleIndex - 1, prev, now))
+            if (extremes.size > MAX_REQUIRED_EXTREMES) extremes.removeAt(0)
+            if (lastPeakTime > 0) {
+                val timeDiff = now - lastPeakTime
+                peakIntervals.add(timeDiff / 1000.0)
+                if (peakIntervals.size > 5) peakIntervals.removeAt(0)
+                movementSpeedIntervals.add(timeDiff)
+                if (movementSpeedIntervals.size > 5) movementSpeedIntervals.removeAt(0)
+            }
+            lastPeakTime = now
+        }
+        return !increasing
     }
 
     private fun calculateVariance(values: List<Double>): Double {
@@ -364,7 +337,7 @@ class GestureDetector {
         val requiredExtremes = getRequiredExtremes()
 
         if (verticalPeaks.size + verticalTroughs.size >= requiredExtremes) {
-            val allExtremes = (verticalPeaks + verticalTroughs).sortedBy { it.first }
+            val allExtremes = verticalPeaks + verticalTroughs
 
             val confidence = calculateConfidenceScore(allExtremes, isVertical = true)
 
@@ -377,7 +350,7 @@ class GestureDetector {
         }
 
         if (horizontalPeaks.size + horizontalTroughs.size >= requiredExtremes) {
-            val allExtremes = (horizontalPeaks + horizontalTroughs).sortedBy { it.first }
+            val allExtremes = horizontalPeaks + horizontalTroughs
 
             val confidence = calculateConfidenceScore(allExtremes, isVertical = false)
 
@@ -393,6 +366,7 @@ class GestureDetector {
     }
 
     private fun clearData() {
+        sampleIndex = 0
         horizontalBuffer.clear()
         verticalBuffer.clear()
         horizontalAvgBuffer.clear()
@@ -407,8 +381,6 @@ class GestureDetector {
         horizontalIncreasing = null
         verticalIncreasing = null
         lastPeakTime = 0
-        significantMotion = false
-        lastSignificantMotionTime = 0L
     }
 
     private fun Double.pow(exponent: Int): Double = this.pow(exponent.toDouble())

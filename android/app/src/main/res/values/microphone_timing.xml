@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="mic_timing_title">Last high-quality microphone session</string>
+    <string name="mic_timing_show">Show timing details</string>
+    <string name="mic_timing_hide">Hide timing details</string>
+    <string name="mic_timing_packets">Packets checked · %1$d\nPackets with four frames · %2$d</string>
+    <string name="mic_timing_gap">Longest arrival gap · %1$.2f ms\nAirPods clock step at that gap · %2$d ms\nFrame step at that gap (ticks) · %3$d</string>
+    <string name="mic_timing_wait">Longest wait for the decoder · %1$.2f ms</string>
+    <string name="mic_timing_inside">180-tick steps within packets · %1$d of %2$d</string>
+    <string name="mic_timing_boundary">180-tick steps between packets · %1$d of %2$d</string>
+    <string name="mic_timing_hint">Most frames should be 180 ticks apart. The AirPods can adjust their clock between packets. A change alone cannot show whether audio was lost.</string>
+</resources>

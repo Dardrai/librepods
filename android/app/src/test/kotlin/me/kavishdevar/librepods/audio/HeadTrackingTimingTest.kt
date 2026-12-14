@@ -14,6 +14,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
 class HeadTrackingTimingTest {
+    @Test fun deliveredPoseRateCountsOnlySubmissionsAndResetsAcrossEpochsAndRates() {
+        val stats = HeadTrackingTiming()
+        stats.begin()
+        stats.requested(20_000)
+        val start = stats.delivery()
+        repeat(100) { stats.sample(sample(it + 1, it + 1L), it + 2L) }
+        repeat(94) { stats.submitted() }
+        assertEquals(47, stats.delivery().rateSince(start, 2_000_000_000L))
+        stats.requested(10_000)
+        assertNull(stats.delivery().rateSince(start, 2_000_000_000L))
+        val changed = stats.delivery()
+        stats.begin()
+        assertNull(stats.delivery().rateSince(changed, 1_000_000_000L))
+    }
+
     @Test fun collectorWorkIncludesFailuresAndKeepsTheFirstMaximumCompletionTime() {
         val stats = HeadTrackingTiming()
         stats.collectorFinished(100, 110)

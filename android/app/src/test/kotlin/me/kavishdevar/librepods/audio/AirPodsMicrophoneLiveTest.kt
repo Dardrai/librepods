@@ -139,6 +139,12 @@ class AirPodsMicrophoneLiveTest {
             assertEquals(MicrophonePhase.IDLE, fixture.microphone.state.value.phase)
             assertEquals(listOf(true), fixture.keepPlayback.toList())
             assertFalse(fixture.microphone.canKeepPlayback(fixture.recoveryGenerations.single()))
+            val timing = checkNotNull(fixture.microphone.timing.value)
+            assertEquals(62L, timing.packets)
+            assertEquals(61L, timing.acrossPackets.repeats)
+            assertEquals(0L, timing.withinPacket.count)
+            fixture.microphone.onDisconnected()
+            assertNull(fixture.microphone.timing.value)
         }
     }
 
@@ -215,6 +221,7 @@ class AirPodsMicrophoneLiveTest {
             assertNull(fixture.microphone.transportFor(previous))
             val replacement = Sink()
             assertTrue(fixture.microphone.startLive(replacement))
+            assertNull(fixture.microphone.timing.value)
             fixture.packet()
             await { replacement.samples.size == 1 }
             assertEquals(previous + 1, fixture.microphone.state.value.generation)
@@ -224,6 +231,8 @@ class AirPodsMicrophoneLiveTest {
             fixture.microphone.stop()
             fixture.awaitFinished()
             assertEquals(1, replacement.closes.get())
+            assertEquals(1L, fixture.microphone.timing.value?.packets)
+            assertNull(fixture.microphone.timing.value?.longestInterval)
             assertFalse(fixture.recordings.exists())
         }
     }
@@ -242,6 +251,7 @@ class AirPodsMicrophoneLiveTest {
             assertEquals(1, sink.timestamps.size)
             assertEquals(MicrophonePhase.ERROR, fixture.microphone.state.value.phase)
             assertTrue(fixture.microphone.state.value.message.contains("access"))
+            assertNull(fixture.microphone.timing.value)
             assertFalse(fixture.recordings.exists())
             assertTrue(sink.closed.await(1, TimeUnit.SECONDS))
             assertEquals(listOf(false), fixture.keepPlayback.toList())

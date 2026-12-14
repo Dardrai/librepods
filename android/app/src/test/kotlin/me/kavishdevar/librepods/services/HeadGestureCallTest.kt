@@ -40,7 +40,7 @@ class HeadGestureCallTest {
     private val gestureOwners = mutableListOf<Any>()
     private val address = MacAddress("00:11:22:33:44:55")
     private val connections = MutableStateFlow(ConnectionState.CONNECTED)
-    private val states = MutableStateFlow(AppleState(componentState = setOf(
+    private val states = MutableStateFlow(AppleState(controlSession = 1, liveWearReport = true, componentState = setOf(
         DeviceComponentState(DeviceComponent.LEFT, ComponentStatus.IN_EAR))))
 
     init {
@@ -57,6 +57,22 @@ class HeadGestureCallTest {
     }
 
     @After fun close() { (field("serviceScope").get(service) as CoroutineScope).cancel() }
+
+    @Test fun ringingCannotArmOnRetainedPositionsOrUseAGestureFromAnEarlierControlSession() {
+        settings.value = settings.value.copy(headGesturesEnabled = true)
+        states.value = states.value.copy(controlSession = 2, liveWearReport = false)
+        ringing()
+        verify(device, never()).detectHeadGestures(anyOwner(), anyGesture())
+        states.value = states.value.copy(liveWearReport = true)
+        ringing()
+        verify(device).detectHeadGestures(anyOwner(), anyGesture())
+        val old = checkNotNull(gesture)
+        // A conflated reconnect may already have fresh, identical positions on the next call.
+        states.value = states.value.copy(controlSession = 3)
+        old(true)
+        verifyNoInteractions(telecom)
+        verify(device).stopHeadTracking(anyOwner())
+    }
 
     @Test fun disabledGesturesNeverStartCallDetectionAndTurningThemOffRetiresItsCallback() {
         ringing()

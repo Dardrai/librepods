@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use English until translations are available for this screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="audiogram_import">Import audiogram</string>
+    <string name="audiogram_preview_only">Preview only</string>
+    <string name="audiogram_privacy">Review both ears without changing your AirPods. Closing the preview discards the draft.</string>
+    <string name="audiogram_file">Choose JSON file</string>
+    <string name="audiogram_manual">Enter manually</string>
+    <string name="audiogram_demo">Try an example</string>
+    <string name="audiogram_format">Use a JSON file up to 64 KB with unit set to “dB HL” and separate left and right objects. Use frequencies in Hz as keys and numeric thresholds from −10 to 90 as values. Include 250, 500, 1000, 2000, 4000 and 8000 Hz for both ears. The 3000 and 6000 Hz points are optional.</string>
+    <string name="audiogram_invalid">Couldn’t read this audiogram. Check the file format and values or enter them manually.</string>
+    <string name="audiogram_instructions">Enter thresholds from −10 to 90 dB HL. Leave a starred field blank to estimate it from its two neighbours.</string>
+    <string name="audiogram_review">Preview audiogram</string>
+    <string name="audiogram_sample_title">Example audiogram</string>
+    <string name="audiogram_compare">Compare with AirPods</string>
+    <string name="audiogram_hide">Hide AirPods values</string>
+    <string name="audiogram_original">The values in parentheses come from your current AirPods profile.</string>
+    <string name="audiogram_interpolation">* Estimated from the average of adjacent thresholds in the same ear.</string>
+    <string name="audiogram_close">Close preview</string>
+</resources>

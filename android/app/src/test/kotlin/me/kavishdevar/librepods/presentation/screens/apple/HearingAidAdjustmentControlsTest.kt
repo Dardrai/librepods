@@ -9,10 +9,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseHearingAidSettingsResponse
 import me.kavishdevar.librepods.presentation.design.DesignSystem
@@ -46,9 +55,9 @@ class HearingAidAdjustmentControlsTest {
     private var confirmed = record()
     private fun thumb(index: Int = 0) = compose.onAllNodesWithTag("styled-slider-thumb", useUnmergedTree = true)[index]
 
-    private fun show() {
+    private fun show(design: DesignSystem = DesignSystem.Apple) {
         compose.setContent {
-            LibrePodsTheme(designSystem = DesignSystem.Apple) {
+            LibrePodsTheme(designSystem = design) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     HearingAidAdjustmentControls(source.value, session.value, revision = revision.value,
                         enabled = enabled.value, gainSwipe = false, onGainSwipe = {},
@@ -69,6 +78,38 @@ class HearingAidAdjustmentControlsTest {
 
     private fun beginDrag() {
         thumb().performTouchInput { down(center); repeat(60) { moveBy(Offset(1f, 0f), delayMillis = 8) } }
+    }
+
+    @Test fun ownVoiceShowsTheFittingAndEditsOnlyItsSharedFloat() {
+        val baseline = record().also { put(it, 44, 1f) }
+        source.value = baseline
+        show()
+        val slider = compose.onNodeWithContentDescription("Own Voice Amplification · 31%")
+        slider.performScrollTo().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(.31f, 0f..1f)))
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(.625f)) }
+        compose.onNodeWithText("Own Voice Amplification · 63%").assertExists()
+        compose.runOnIdle {
+            val sent = edits.single()
+            val expected = baseline.copyOf().also { it[2] = 0x64; put(it, 100, .625f) }
+            assertArrayEquals(baseline, sent.expected)
+            assertArrayEquals(expected, sent.value)
+            assertEquals(1, finished)
+        }
+    }
+
+    @Test fun ownVoiceFollowsReadbackAndStaysReadOnlyForUnfittedOrBusyProfiles() {
+        source.value = record().also { it[1] = 0; put(it, 100, .5f) }
+        show(DesignSystem.Material)
+        compose.onNodeWithContentDescription("Own Voice Amplification · 50%").assertIsNotEnabled()
+        compose.runOnIdle {
+            enabled.value = false
+            source.value = record().also { put(it, 100, 1f) }
+            revision.value++
+        }
+        compose.onNodeWithContentDescription("Own Voice Amplification · 100%").assertIsNotEnabled()
+        compose.runOnIdle { assertTrue(edits.isEmpty()); assertEquals(0, finished) }
     }
 
     @Test fun sliderEditsAreLiveAndPreserveTheCompleteFitting() {

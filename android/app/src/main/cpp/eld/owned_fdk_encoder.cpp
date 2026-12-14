@@ -10,6 +10,10 @@ static_assert(std::is_same<INT, int32_t>::value && std::is_same<UINT, uint32_t>:
 static_assert(std::is_same<HANDLE_AACENCODER, EldFdkHandle>::value);
 static_assert(sizeof(AACENC_InfoStruct::confBuf) == sizeof(EldFdkInfo::confBuf));
 
+#if ELD_OWNED_PCM_BITS == 32
+extern "C" AACENC_ERROR librepods_fdk_hearing_init(HANDLE_AACENCODER);
+#endif
+
 namespace {
 #define ELD_STRINGIFY_INNER(value) #value
 #define ELD_STRINGIFY(value) ELD_STRINGIFY_INNER(value)
@@ -70,8 +74,25 @@ int32_t close_owned(EldFdkHandle* handle) {
     if (!handle) return AACENC_INVALID_HANDLE;
     return static_cast<int32_t>(aacEncClose(handle));
 }
+#if ELD_OWNED_PCM_BITS == 32
+int32_t encode_hearing(EldFdkHandle handle, const EldFdkBufDesc* input, const EldFdkBufDesc* output,
+                       const EldFdkInArgs* args, EldFdkOutArgs* returned) {
+    // configure() initializes each new handle with an empty call before any PCM.
+    if (!input && !output && !args && !returned)
+        return static_cast<int32_t>(librepods_fdk_hearing_init(handle));
+    return encode_owned(handle, input, output, args, returned);
+}
+#endif
 }
 
 EldFdkApi eld_owned_fdk_api(void) {
     return {open_owned, set_owned, get_owned, info_owned, encode_owned, close_owned, sizeof(INT_PCM)};
 }
+
+#if ELD_OWNED_PCM_BITS == 32
+EldFdkApi eld_owned_hearing_fdk_api(void) {
+    auto api = eld_owned_fdk_api();
+    api.encode = encode_hearing;
+    return api;
+}
+#endif

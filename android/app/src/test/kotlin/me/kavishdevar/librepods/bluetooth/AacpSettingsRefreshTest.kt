@@ -10,9 +10,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
+import me.kavishdevar.librepods.core.bluetooth.aacp.StemDiscovery
+import me.kavishdevar.librepods.core.bluetooth.aacp.StemDiscoveryMode
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ConnectedDevice
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
@@ -41,7 +48,9 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBluetoothDevice
 import java.io.IOException
 import java.io.PipedOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
@@ -264,7 +273,7 @@ class AacpSettingsRefreshTest {
         val reports = listOf(
             packet(8, 2, 0, 0, 0), packet(2, 1, 1, 1), packet(4, 1, 2, 1, 72, 2, 1),
             packet(0x23).copyOf(31).apply { this[6] = 3; this[18] = 1; this[19] = 'X'.code.toByte() },
-            packet(9, 0x0d, 4, 0, 0, 0), packet(6, 0, 1), packet(0x4b, 0, 0, 0, 1),
+            packet(9, 0x0d, 4, 0, 0, 0), packet(6, 0, 1), packet(0x4b, 2, 0, 1, 1),
             packet(0x19, 5, 1), packet(0x0e, 1, 2, 3, 4, 5, 6, 2),
             packet(0x2e, 0, 0, 1, 1, 2, 3, 4, 5, 6, 0, 0),
             routing,
@@ -361,6 +370,32 @@ class AacpSettingsRefreshTest {
         } finally { manager.disconnect(); transportScope.cancel(); subscriberScope.cancel(); original.close(); replacement.close() }
     }
 
+    @Test fun replacementBeforeTheOldReaderRetiresStartsANewWearSession() {
+        val device = createDevice()
+        val original = socket(connected = true)
+        val replacement = socket()
+        val manager = AACPManager(device) { replacement }
+        val mode = byteArrayOf(4, 0, 4, 0, 9, 0, 0x0d, 2, 0, 0, 0)
+        val worn = byteArrayOf(4, 0, 4, 0, 6, 0, 0, 0)
+        try {
+            bind(manager, original)
+            manager.processPacket(mode, original)
+            manager.processPacket(worn, original)
+            val first = device.state.value
+            assertTrue(first.liveWearReport)
+            original.close() // The old reader has not called disconnect(original) yet.
+            assertTrue(manager.connect())
+            val nextSession = device.state.value.controlSession
+            assertTrue(nextSession > first.controlSession)
+            assertFalse(manager.disconnect(original, notifyDevice = true))
+            manager.processPacket(mode, replacement)
+            assertEquals(nextSession, device.state.value.controlSession)
+            assertFalse(device.state.value.liveWearReport)
+            manager.processPacket(worn, replacement)
+            assertTrue(device.state.value.liveWearReport)
+        } finally { manager.disconnect(); original.close(); replacement.close() }
+    }
+
     @Test fun aConnectResultCannotRestoreConnectedAfterItsSocketWasRetired() {
         val device = createDevice()
         val manager = device.aacp
@@ -444,6 +479,305 @@ class AacpSettingsRefreshTest {
             assertArrayEquals("A report without a live transport cannot replace pairing keys",
                 ByteArray(16) { 3 }, device.state.value.magicKeys[MagicKeyType.IRK])
         } finally { manager.disconnect(); original.close(); replacement.close(); worker?.join(2_000) }
+    }
+
+    private val handshake = "00000400010003000000000000000000"
+    private val stemInformation = byteArrayOf(4, 0, 4, 0, 0x1d, 0, 0, 0, 0, 0, 0) +
+        listOf("AirPods", "A3064", "Apple", "serial", "9B47", "9B47", "1.0", "update", "left", "right", "9B47")
+            .joinToString("\u0000", postfix = "\u0000").toByteArray()
+
+    private fun accept(socket: BluetoothSocket) {
+        val accepted = byteArrayOf(1, 0, 4, 0, 0, 0, 1, 0, 3, 0) + ByteArray(8)
+        socketShadow(socket).inputStreamFeeder.apply { write(accepted); flush() }
+    }
+
+    private fun awaitFastConnect(manager: AACPManager, session: Long) = runBlocking {
+        withTimeout(5_000) {
+            var ready = manager.prepareStemDiscoveryRefresh(session, StemDiscoveryMode.FAST_CONNECT)
+            while (ready == null) {
+                delay(20)
+                ready = manager.prepareStemDiscoveryRefresh(session, StemDiscoveryMode.FAST_CONNECT)
+            }
+            requireNotNull(ready)
+        }
+    }
+
+    @Test fun retiredStemRouteCanOnlyReopenControlAndIgnoresLateEventsFromTheOriginal() {
+        val device = createDevice(initialState = ConnectionState.CONNECTING)
+        val original = socket()
+        val replacement = socket()
+        val sockets = listOf(original, replacement)
+        val created = AtomicInteger()
+        val manager = AACPManager(device) { sockets[created.getAndIncrement()] }
+        AppleDevice::class.java.getDeclaredField("aacp").apply { isAccessible = true }.set(device, manager)
+        val frames = CopyOnWriteArrayList<String>()
+        val replacementStarted = CountDownLatch(1)
+        for (socket in sockets) {
+            socketShadow(socket).output.onFrame = { frame ->
+                frames += frame
+                if (frame == handshake) {
+                    accept(socket)
+                    if (socket === replacement) replacementStarted.countDown()
+                }
+            }
+        }
+        fun reading() = runBlocking { withTimeout(1_000) { manager.observeStemTelemetry().first() } }
+        val switching = byteArrayOf(4, 0, 4, 0, 0x47, 0)
+        try {
+            assertTrue(manager.connect())
+            val session = device.state.value.controlSession
+            manager.processPacket(stemInformation, original)
+            val oldRequest = awaitFastConnect(manager, session)
+            manager.processPacket(switching, original)
+            assertEquals(StemDiscovery.RETIRED, reading().discovery)
+            assertNull(manager.prepareStemDiscoveryRefresh(session, StemDiscoveryMode.FAST_CONNECT))
+            assertFalse(manager.refreshControlSession(oldRequest) { true })
+            assertSame(original, manager.captureAudioSocket())
+            val reopen = requireNotNull(manager.prepareStemDiscoveryRefresh(session, StemDiscoveryMode.REOPEN))
+            assertTrue(manager.refreshControlSession(reopen) { true })
+            assertTrue(replacementStarted.await(3, TimeUnit.SECONDS))
+            val current = device.state.value.controlSession
+            assertNotEquals(session, current)
+            manager.processPacket(stemInformation, replacement)
+            awaitFastConnect(manager, current)
+
+            manager.processPacket(switching, original)
+            assertNotEquals(StemDiscovery.RETIRED, reading().discovery)
+            assertNotNull(manager.prepareStemDiscoveryRefresh(current, StemDiscoveryMode.FAST_CONNECT))
+            assertNull(manager.prepareStemDiscoveryRefresh(session, StemDiscoveryMode.REOPEN))
+
+            // Confirmed role changes can refresh the catalog without another control connection.
+            manager.processPacket(byteArrayOf(4, 0, 4, 0, 8, 0, 1, 0, 0, 0), replacement)
+            val before = reading()
+            val stale = requireNotNull(manager.prepareStemDiscoveryRefresh(current, StemDiscoveryMode.FAST_CONNECT))
+            manager.processPacket(byteArrayOf(4, 0, 4, 0, 8, 0, 2, 0, 0, 0), replacement)
+            assertFalse(manager.refreshControlSession(stale) { true })
+            val after = reading()
+            assertTrue(after.primaryGeneration > before.primaryGeneration)
+            assertNotEquals(StemDiscovery.RETIRED, after.discovery)
+            assertEquals(current, device.state.value.controlSession)
+            assertSame(replacement, manager.captureAudioSocket())
+            assertEquals(2, created.get())
+            assertEquals(1, socketShadow(original).closes.get())
+            assertEquals(0, socketShadow(replacement).closes.get())
+            assertFalse(frames.contains("040004004500"))
+            assertEquals(0, deviceShadow(device.bluetoothDevice).disconnects.get())
+        } finally { manager.disconnect(); sockets.forEach { it.close() } }
+    }
+
+    @Test fun armedClassicReconnectPrimesBeforeAnySettingsAndNeverRepeats() {
+        val device = createDevice(initialState = ConnectionState.CONNECTING)
+        val original = socket()
+        val prime = socket()
+        val replacement = socket()
+        val ordinary = socket()
+        val sockets = listOf(original, prime, replacement, ordinary)
+        val created = AtomicInteger()
+        val manager = AACPManager(device) { sockets[created.getAndIncrement()] }
+        AppleDevice::class.java.getDeclaredField("aacp").apply { isAccessible = true }.set(device, manager)
+        val first = LinkedBlockingQueue<String>()
+        val frames = CopyOnWriteArrayList<String>()
+        val after = LinkedBlockingQueue<String>()
+        socketShadow(original).output.onFrame = { first += it }
+        socketShadow(prime).output.onFrame = {
+            frames += it
+            if (it == handshake) accept(prime)
+        }
+        socketShadow(replacement).output.onFrame = { after += it }
+        try {
+            assertTrue(manager.connect())
+            assertEquals(handshake, first.poll(3, TimeUnit.SECONDS))
+            val session = device.state.value.controlSession
+            assertFalse(manager.armStemLinkCheck(session, 0))
+            manager.processPacket(stemInformation, original)
+            accept(original)
+            awaitFastConnect(manager, session)
+            assertFalse(manager.armStemLinkCheck(session + 1, 0))
+            assertFalse(manager.armStemLinkCheck(session, 1))
+            assertTrue(manager.armStemLinkCheck(session, 0))
+            manager.observeStemLinkLoss(classic = true)
+            manager.disconnect()
+            assertTrue(manager.connect())
+            assertEquals(listOf(handshake, "040004004500"), frames)
+            assertEquals(1, socketShadow(prime).closes.get())
+            assertSame(replacement, manager.captureAudioSocket())
+            assertEquals(handshake, after.poll(3, TimeUnit.SECONDS))
+            accept(replacement)
+            assertEquals(listOf("040004004d00d700000000000000", "040004000f00ffffffff",
+                "04000400010008", "04000400170000001000040008012200"),
+                List(4) { after.poll(2, TimeUnit.SECONDS) })
+            assertEquals(0L, manager.stemLinkDeadline.value)
+            manager.observeStemLinkLoss(classic = true)
+            manager.disconnect()
+            assertTrue(manager.connect())
+            assertSame(ordinary, manager.captureAudioSocket())
+            assertEquals(4, created.get())
+        } finally { manager.disconnect(); sockets.forEach { it.close() } }
+    }
+
+    private fun connectIdleStemControls(device: AppleDevice, manager: AACPManager, socket: BluetoothSocket,
+        frames: LinkedBlockingQueue<String>): Long {
+        socketShadow(socket).output.onFrame = { frames += it }
+        assertTrue(manager.connect())
+        assertSame(socket, manager.captureAudioSocket())
+        assertEquals(handshake, frames.poll(3, TimeUnit.SECONDS))
+        val session = device.state.value.controlSession
+        manager.processPacket(stemInformation, socket)
+        accept(socket)
+        awaitFastConnect(manager, session)
+        return session
+    }
+
+    @Test fun automaticStemDiscoveryOnlyPrimesOnceOnAnEnabledPairsNewClassicLink() {
+        val device = createDevice(initialState = ConnectionState.CONNECTING)
+        val sockets = List(6) { socket() }
+        val frames = List(sockets.size) { LinkedBlockingQueue<String>() }
+        val created = AtomicInteger()
+        val manager = AACPManager(device) { sockets[created.getAndIncrement()] }
+        AppleDevice::class.java.getDeclaredField("aacp").apply { isAccessible = true }.set(device, manager)
+        val fastConnect = "040004004500"
+        fun attach(index: Int) = connectIdleStemControls(device, manager, sockets[index], frames[index])
+        try {
+            val session = attach(0)
+            assertFalse(device.settings.value.automaticStemDiscovery)
+            assertFalse(manager.setAutomaticStemDiscovery(session + 1, 0, true))
+            assertFalse(manager.setAutomaticStemDiscovery(session, 1, true))
+            assertFalse(device.settings.value.automaticStemDiscovery)
+            assertTrue(manager.setAutomaticStemDiscovery(session, 0, true))
+            assertTrue(device.settings.value.automaticStemDiscovery)
+            assertEquals(1, created.get())
+            assertFalse(frames[0].contains(fastConnect))
+
+            manager.observeStemLinkLoss(classic = false)
+            manager.disconnect()
+            attach(1)
+            assertTrue(device.settings.value.automaticStemDiscovery)
+            assertEquals(2, created.get())
+
+            val prime = sockets[2]
+            socketShadow(prime).output.onFrame = {
+                frames[2] += it
+                if (it == handshake) accept(prime)
+            }
+            manager.observeStemLinkLoss(classic = true)
+            manager.disconnect()
+            attach(3)
+            assertEquals(listOf(handshake, fastConnect), frames[2].toList())
+            assertEquals(1, socketShadow(prime).closes.get())
+            assertEquals(listOf("040004004d00d700000000000000", "040004000f00ffffffff",
+                "04000400010008", "04000400170000001000040008012200"),
+                List(4) { frames[3].poll(2, TimeUnit.SECONDS) })
+            assertTrue(device.settings.value.automaticStemDiscovery)
+
+            manager.disconnect() // Only AACP was lost. This must not spend another Fast Connect.
+            val reopened = attach(4)
+            assertEquals(5, created.get())
+            assertTrue(device.settings.value.automaticStemDiscovery)
+            assertTrue(manager.setAutomaticStemDiscovery(reopened, 0, false))
+            manager.observeStemLinkLoss(classic = true)
+            manager.disconnect()
+            attach(5)
+            assertFalse(device.settings.value.automaticStemDiscovery)
+            assertEquals(6, created.get())
+            assertEquals(1, frames.sumOf { queue -> queue.count { it == fastConnect } })
+            assertEquals(0, deviceShadow(device.bluetoothDevice).disconnects.get())
+        } finally { manager.disconnect(); sockets.forEach { it.close() } }
+    }
+
+    @Test fun automaticStemPrivateFactoryFailureFallsBackToOrdinaryControlsWithoutRetry() {
+        val device = createDevice(initialState = ConnectionState.CONNECTING)
+        val original = socket()
+        val fallback = socket()
+        val created = AtomicInteger()
+        val manager = AACPManager(device) {
+            when (created.getAndIncrement()) {
+                0 -> original
+                1 -> throw NoSuchMethodException("Private socket unavailable")
+                else -> fallback
+            }
+        }
+        AppleDevice::class.java.getDeclaredField("aacp").apply { isAccessible = true }.set(device, manager)
+        try {
+            val session = connectIdleStemControls(device, manager, original, LinkedBlockingQueue())
+            assertTrue(manager.setAutomaticStemDiscovery(session, 0, true))
+            manager.observeStemLinkLoss(classic = true)
+            manager.disconnect()
+            val frames = LinkedBlockingQueue<String>()
+            connectIdleStemControls(device, manager, fallback, frames)
+            assertEquals(3, created.get())
+            assertFalse(frames.contains("040004004500"))
+            assertTrue(device.settings.value.automaticStemDiscovery)
+        } finally { manager.disconnect(); original.close(); fallback.close() }
+    }
+
+    @Test fun fastConnectPrimesOnlyThePrivateSocketThenDiscoversOnTheAcceptedReplacement() {
+        val device = createDevice(initialState = ConnectionState.CONNECTING)
+        val original = socket()
+        val prime = socket()
+        val replacement = socket()
+        val sockets = listOf(original, prime, replacement)
+        val created = AtomicInteger()
+        val manager = AACPManager(device) { sockets[created.getAndIncrement()] }
+        AppleDevice::class.java.getDeclaredField("aacp").apply { isAccessible = true }.set(device, manager)
+
+        val originalStarted = CountDownLatch(1)
+        val privateFrames = CopyOnWriteArrayList<String>()
+        val replacementFrames = LinkedBlockingQueue<String>()
+        val countryRequested = CountDownLatch(1)
+        val privatePublished = AtomicBoolean()
+        socketShadow(original).output.onFrame = { if (it == handshake) originalStarted.countDown() }
+        socketShadow(prime).output.onFrame = { frame ->
+            if (manager.captureAudioSocket() === prime) privatePublished.set(true)
+            privateFrames += frame
+            if (frame == handshake) accept(prime)
+        }
+        socketShadow(replacement).output.onFrame = { frame ->
+            replacementFrames += frame
+            if (frame.startsWith("040004002900")) countryRequested.countDown()
+        }
+        try {
+            assertTrue(manager.connect())
+            assertTrue(originalStarted.await(3, TimeUnit.SECONDS))
+            val session = device.state.value.controlSession
+            val mode = StemDiscoveryMode.FAST_CONNECT
+            manager.processPacket(stemInformation, original)
+            assertEquals("9B47", device.state.value.liveFirmwareMetadata?.publicFirmware)
+            assertNull("Live metadata alone cannot authorize a refresh", manager.prepareStemDiscoveryRefresh(session, mode))
+            accept(original)
+            val request = awaitFastConnect(manager, session)
+            assertNull(manager.prepareStemDiscoveryRefresh(session + 1, mode))
+            runBlocking {
+                val refresh = async(Dispatchers.IO) { manager.refreshControlSession(request) { true } }
+                assertEquals(handshake, replacementFrames.poll(8, TimeUnit.SECONDS))
+                manager.processPacket(byteArrayOf(4, 0, 4, 0, 2, 0, 1, 1, 1), replacement)
+                assertEquals(1, device.state.value.capabilities.size)
+                assertNull("Unsolicited capabilities cannot accept service 4",
+                    replacementFrames.poll(400, TimeUnit.MILLISECONDS))
+                accept(replacement)
+                assertTrue(refresh.await())
+            }
+            assertFalse(privatePublished.get())
+            assertEquals(listOf(handshake, "040004004500"), privateFrames)
+            assertEquals(1, socketShadow(original).closes.get())
+            assertEquals(1, socketShadow(prime).closes.get())
+            assertSame(replacement, manager.captureAudioSocket())
+            assertEquals(listOf("040004004d00d700000000000000", "040004000f00ffffffff",
+                "04000400010008", "04000400170000001000040008012200"), List(4) { replacementFrames.poll() })
+            assertNotEquals(session, device.state.value.controlSession)
+            manager.processPacket(stemInformation, replacement)
+            assertNotNull(manager.prepareStemDiscoveryRefresh(device.state.value.controlSession, mode))
+            assertNull(manager.prepareStemDiscoveryRefresh(session, mode))
+            assertNull("Wait for WX before sending the clock or remaining settings",
+                replacementFrames.poll(1_800, TimeUnit.MILLISECONDS))
+            // WX log type 3, activity service, empty serialized dictionary. No stem pair required.
+            manager.processPacket("040004001700000010001200080110032a0c080e1208d300000000000081".hexToByteArray(), replacement)
+            assertTrue("Ordinary setup resumes after WX", countryRequested.await(3, TimeUnit.SECONDS))
+            assertFalse(replacementFrames.contains("040004004500"))
+            assertFalse(manager.refreshControlSession(request) { true })
+            assertSame(replacement, manager.captureAudioSocket())
+            assertEquals(3, created.get())
+            assertEquals(0, deviceShadow(device.bluetoothDevice).disconnects.get())
+        } finally { manager.disconnect(); sockets.forEach { it.close() } }
     }
 
     @Test fun refreshReopensOnlyControlTransportAndPreservesConfirmedSettingsAndKeys() {
@@ -744,12 +1078,14 @@ class AacpSettingsRefreshTest {
         } finally { manager.disconnect(); original.close() }
     }
 
-    private fun createDevice(address: String = "00:11:22:33:44:55"): AppleDevice {
+    // Keep unrelated initial ATT reads waiting in the AACP-only discovery tests.
+    private fun createDevice(address: String = "00:11:22:33:44:55",
+        initialState: ConnectionState = ConnectionState.CONNECTED): AppleDevice {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
         val adapter = context.getSystemService(BluetoothManager::class.java).adapter
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
-        return AppleDevice(context, adapter, adapter.getRemoteDevice(address), ConnectionState.CONNECTED).apply {
+        return AppleDevice(context, adapter, adapter.getRemoteDevice(address), initialState).apply {
             loadInitialState(AppleState(), AppleSettings(), fixtureMetadata())
         }
     }
@@ -786,9 +1122,11 @@ class RefreshSocketShadow : ClosingBluetoothSocketShadow() {
 class RefreshOutput : PipedOutputStream() {
     @Volatile var failWrites = false
     var beforeWrite: (() -> Unit)? = null
+    var onFrame: ((String) -> Unit)? = null
     override fun write(bytes: ByteArray, offset: Int, length: Int) {
         if (failWrites) throw IOException("Test write failure")
         beforeWrite?.also { beforeWrite = null; it() }
+        onFrame?.invoke(bytes.copyOfRange(offset, offset + length).toHexString())
     }
     override fun flush() = Unit
 }

@@ -27,8 +27,10 @@ import me.kavishdevar.librepods.core.data.StemSwipeAction
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleSettings
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
+import me.kavishdevar.librepods.core.devices.StemGestureControlState
 import me.kavishdevar.librepods.core.devices.legacyEndCallSinglePress
 import me.kavishdevar.librepods.core.devices.supportsCallControls
 import me.kavishdevar.librepods.core.devices.supportsStemSwipeScrolling
@@ -53,6 +55,8 @@ fun StemControlsScreen(
     val state by device.state.collectAsState()
     val metadata by device.metadata.collectAsState()
     val connection by device.connectionState.collectAsState()
+    val controls by device.stemGestureControlState.collectAsState()
+    val supportsSwipeActions = supportsStemSwipeScrolling(metadata)
     StemControlsContent(
         settings = settings,
         connected = connection == ConnectionState.CONNECTED && state.controlSession > 0,
@@ -68,8 +72,23 @@ fun StemControlsScreen(
             AirPodsSpecs.getSpec(metadata.model).baseCapabilities,
         navigateToAppRules = navigateToAppRules,
         navigateToSwipeAction = navigateToSwipeAction,
-        supportsSwipeActions = supportsStemSwipeScrolling(metadata),
+        supportsSwipeActions = supportsSwipeActions,
+        actionNotice = stemActionNotice(state, controls, supportsSwipeActions),
     )
+}
+
+/** A matching request records a socket write only. Never present it as accessory confirmation. */
+@StringRes
+internal fun stemActionNotice(state: AppleState, controls: StemGestureControlState, supportsSwipeActions: Boolean): Int? {
+    if (state.stemPrimarySwitching) return R.string.stem_ui_primary_change
+    if (!state.localControlPermitted) return R.string.stem_ui_paused
+    if (controls.session != state.controlSession || controls.ownerGeneration != state.stemActionGeneration)
+        return R.string.stem_ui_unapplied
+    if (!controls.eligible) return R.string.stem_ui_paused
+    val managesSwipes = supportsSwipeActions || controls.desiredButtonSend || controls.requestedButtonSend != null
+    return if (controls.requestedMask != controls.desiredMask ||
+        (managesSwipes && controls.requestedButtonSend != controls.desiredButtonSend))
+        R.string.stem_ui_unapplied else null
 }
 
 internal val stemClickTypes = listOf(
@@ -135,6 +154,7 @@ internal fun StemControlsContent(
     navigateToAppRules: () -> Unit = {},
     navigateToSwipeAction: () -> Unit = {},
     supportsSwipeActions: Boolean = false,
+    @StringRes actionNotice: Int? = null,
 ) {
     StyledScaffold(title = stringResource(R.string.stem_controls_title), navigateBack = navigateBack) { top, bottom ->
         Column(
@@ -144,6 +164,7 @@ internal fun StemControlsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (!connected) StemControlNote(R.string.stem_controls_connect)
+            else if (actionNotice != null) StemControlNote(actionNotice)
             for ((side, title) in listOf("left" to R.string.left, "right" to R.string.right)) {
                 StemSideControls(settings, side, title, supportsConversationAwareness,
                     navigateToPressAction, navigateToLongPress)

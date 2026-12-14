@@ -403,7 +403,7 @@ class NearbyDeviceConnectionTest {
         `when`(result.timestampNanos).thenReturn(SystemClock.elapsedRealtimeNanos())
         LibrePodsService::class.java.getDeclaredMethod("handleScanResult", ScanResult::class.java)
             .apply { isAccessible = true }.invoke(service, result)
-        verify(device).receiveNearbyBattery(any<Set<Battery>>() ?: emptySet())
+        verify(device).receiveNearbyBattery(any<Set<Battery>>() ?: emptySet(), anyLong())
         verify(device, never()).connect()
         verify(device, never()).connect(anyCurrent())
         verify(device, never()).connect(anyCurrent(), anyPending())
@@ -866,7 +866,7 @@ class NearbyDeviceConnectionTest {
             assertTrue("The authenticated close must precede its battery update", closed)
             state.value = state.value.copy(battery = invocation.getArgument(0))
             null
-        }.`when`(device).receiveNearbyBattery(any<Set<Battery>>() ?: emptySet())
+        }.`when`(device).receiveNearbyBattery(any<Set<Battery>>() ?: emptySet(), anyLong())
         val manufacturer = ByteArray(27).apply {
             this[0] = 7; this[1] = 25; this[2] = 1; this[3] = 0x27; this[4] = 0x20
             this[5] = 0x64; this[8] = 8
@@ -893,7 +893,7 @@ class NearbyDeviceConnectionTest {
         })
         val order = inOrder(window, device)
         order.verify(window).observePairedCaseLid(address.value, false, observed)
-        order.verify(device).receiveNearbyBattery(state.value.battery)
+        order.verify(device).receiveNearbyBattery(eq(state.value.battery) ?: emptySet(), anyLong())
         order.verify(window).updatePairedBattery(device, AirPodsModel.AIRPODS_PRO_3)
         clearInvocations(window)
         `when`(result.timestampNanos).thenReturn(observed - 1)

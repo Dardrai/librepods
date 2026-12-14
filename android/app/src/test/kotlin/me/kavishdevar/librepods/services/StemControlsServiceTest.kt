@@ -30,6 +30,8 @@ import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSource
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.data.StemAction
 import me.kavishdevar.librepods.core.data.StemPressBud
@@ -296,6 +298,40 @@ class StemControlsServiceTest {
         await { toggles.get() == 1 }
         assertTrue(dispatched.isEmpty())
         assertNoMediaRouteQueries()
+    }
+
+    @Test fun primarySwapRetiresDelayedActionsAndRearmsTheContextOnTheSameSocket() = runBlocking {
+        observe()
+        awaitContext(true)
+        val old = event()
+        val before = states.value
+        states.value = before.copy(stemPrimarySwitching = true, stemPrimaryGeneration = 1)
+        awaitContext(false)
+        assertFalse(accepts(old))
+        val fresh = old.copy(ownerGeneration = 1)
+        assertFalse(accepts(fresh))
+        states.value = before.copy(stemPrimaryGeneration = 1)
+        awaitContext(true)
+        assertFalse(accepts(old))
+        assertFalse(accepts(fresh.copy(configuredAtReceipt = false)))
+        assertTrue(accepts(fresh))
+        events.emit(fresh)
+        await { dispatched.size == 2 }
+        assertNoMediaRouteQueries()
+    }
+
+    @Test fun aRemoteCallBlocksStemsAndActionsFromBeforeTheCallStayRetired() = runBlocking {
+        observe()
+        awaitContext(true)
+        val before = event()
+        val initial = states.value
+        states.value = initial.copy(audioSource = AudioSource(address, AudioSourceType.CALL), stemOwnerGeneration = 1)
+        awaitContext(false)
+        assertFalse(accepts(before.copy(ownerGeneration = 1)))
+        states.value = initial.copy(stemOwnerGeneration = 1)
+        awaitContext(true)
+        assertFalse(accepts(before))
+        assertTrue(accepts(before.copy(ownerGeneration = 1)))
     }
 
     @Test fun aFreshOtherHostOwnershipReportRevokesContextAndEventsUntilOwnershipReturns() = runBlocking {

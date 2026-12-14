@@ -134,14 +134,14 @@ class AppleSettingsRenderingTest {
 
             for (id in listOf(R.string.native_game_mode_adaptive_buffer, R.string.personalized_volume,
                 R.string.loud_sound_reduction, R.string.equalizer, R.string.conversation_awareness,
-                R.string.relative_conversation_awareness_volume, R.string.conversation_awareness_pause_music,
+                R.string.conversation_awareness_pause_music, R.string.relative_conversation_awareness_volume,
                 R.string.stem_controls_title, R.string.ear_detection, R.string.pause_when_removed,
                 R.string.automatically_connect, R.string.show_island_popup, R.string.sleep_detection,
                 R.string.accessibility, R.string.disconnect)) {
                 list.performScrollToNode(hasText(text(id)))
                 compose.onNodeWithText(text(id)).assertIsDisplayed()
             }
-            for (prefix in listOf("Receiver target", "Volume while speaking", "Second-stage volume")) {
+            for (prefix in listOf("Receiver target", text(R.string.conversation_volume_first), text(R.string.conversation_volume_second))) {
                 list.performScrollToNode(hasText(prefix, substring = true))
                 compose.onNodeWithText(prefix, substring = true).assertIsDisplayed()
             }

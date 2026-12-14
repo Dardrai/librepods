@@ -1,6 +1,9 @@
 package me.kavishdevar.librepods.core.bluetooth.att
 
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -46,6 +49,166 @@ class ATTManagerTest {
 
     private fun settingPage(handle: Int = 0x35, properties: Int = 0x0a): ByteArray =
         byteArrayOf(9, 21, 0x30, 0, properties.toByte(), handle.toByte(), (handle ushr 8).toByte()) + ATTHandle.TRANSPARENCY.uuid!!.attBytes()
+
+    private suspend fun silentFixture(
+        states: List<Int>,
+        properties: Int = 0x16,
+        duplicate: Boolean = false,
+        mode: Boolean = true,
+        discover: Boolean = true,
+        test: suspend (ATTManager, Transport, AtomicReference<ATTOwner>) -> Unit,
+    ) {
+        val socket = Transport()
+        val owner = AtomicReference(ATTOwner(Any(), 1))
+        val manager = ATTManager({ owner.get() }, { socket })
+        val uuid = UUID.fromString("a4120001-95c5-4d6f-9098-0f0b41457e0a").attBytes()
+        val fitting = byteArrayOf(9, 21, 0x21, 1, 0x16, 0x22, 1) + ATTHandle.HEARING_AID.uuid!!.attBytes()
+        val first = if (mode) byteArrayOf(0x24, 1, properties.toByte(), 0x25, 1) + uuid else byteArrayOf()
+        val second = if (duplicate) byteArrayOf(0x28, 1, 0x16, 0x29, 1) + uuid else byteArrayOf()
+        val replies = ArrayDeque(states)
+        socket.reply = { request -> when (request[0].toInt()) {
+            6 -> byteArrayOf(7, 0x20, 1, 0x40, 1)
+            8 -> if (request.u16(1) <= 0x121) fitting + first + second else byteArrayOf(1, 8, 0x40, 1, 10)
+            10 -> {
+                assertEquals(0x125, request.u16(1))
+                val value = replies.removeFirst()
+                if (value == -1) null else byteArrayOf(11, value.toByte())
+            }
+            0x52 -> {
+                assertEquals(0x125, request.u16(1))
+                assertEquals(4, request.size)
+                null
+            }
+            else -> error("Unexpected ATT operation")
+        } }
+        try {
+            // A normal settings request opens and discovers the bearer. No fitting read is needed.
+            if (discover) {
+                assertNull(manager.readCharacteristic(ATTHandle.TRANSPARENCY))
+                assertNotNull(manager.sessionToken())
+            }
+            test(manager, socket, owner)
+            assertTrue(replies.isEmpty())
+            assertFalse(socket.requests.any { it[0] in byteArrayOf(10, 0x12, 0x52) && it.u16(1) == 0x122 })
+        } finally { manager.disconnect() }
+    }
+
+    private fun Transport.commands() = requests.filter { it.first().toInt() == 0x52 }.map { it[3].toInt() }
+
+    @Test fun diagnosticsAreOptionalReadOnlyAndNeverRequestASelfCheck() = runBlocking {
+        val uuid = UUID.fromString("a4120002-95c5-4d6f-9098-0f0b41457e0a").attBytes()
+        for (scenario in listOf("ok", "missing", "ambiguous", "notify", "short", "wrongVersion", "lost", "busy", "error", "mtu")) {
+            val socket = Transport(receiveMtu = if (scenario == "mtu") 72 else 256)
+            var owner = ATTOwner(Any(), 1)
+            val manager = ATTManager({ owner }, { socket })
+            val props = if (scenario == "notify") 16 else 0x1e
+            val first = if (scenario == "missing") byteArrayOf() else byteArrayOf(0x24, 1, props.toByte(), 0x25, 1) + uuid
+            val extra = if (scenario == "ambiguous") byteArrayOf(0x28, 1, 2, 0x29, 1) + uuid else byteArrayOf()
+            val page = byteArrayOf(9, 21, 0x21, 1, 2, 0x22, 1) + ATTHandle.HEARING_AID.uuid!!.attBytes()
+            socket.reply = { pdu -> when (pdu[0].toInt()) {
+                6 -> byteArrayOf(7, 0x20, 1, 0x40, 1)
+                8 -> if (pdu.u16(1) <= 0x121) page + first + extra else byteArrayOf(1, 8, 0x40, 1, 10)
+                10 -> {
+                    if (scenario == "lost") owner = ATTOwner(Any(), 2)
+                    if (scenario == "error") byteArrayOf(1, 10, 0x25, 1, 2)
+                    else byteArrayOf(11, if (scenario == "wrongVersion") 7 else 8) +
+                        ByteArray(if (scenario == "short") 69 else 70)
+                }
+                else -> error("Unexpected command")
+            } }
+            try {
+                val value = manager.readSavedDiagnostics { scenario != "busy" }
+                assertEquals(scenario, scenario == "ok", value != null)
+                val reads = socket.requests.filter { it.first().toInt() == 10 }
+                assertTrue(socket.requests.all { it.first().toInt() in listOf(6, 8, 10) })
+                assertTrue(reads.all { it.u16(1) == 0x125 })
+                assertEquals(scenario, if (scenario in listOf("missing", "ambiguous", "notify", "busy", "mtu")) 0 else 1, reads.size)
+                if (scenario in listOf("short", "error", "wrongVersion")) assertNotNull(manager.sessionToken())
+            } finally { manager.disconnect() }
+        }
+    }
+
+    @Test fun ordinaryReferenceRequiresFreshOffAndNeverWrites() = runBlocking {
+        silentFixture(listOf(1, 3, 0), discover = false) { manager, socket, _ ->
+            assertFalse(manager.modeIsOff { false })
+            assertTrue(socket.requests.isEmpty())
+            assertFalse(manager.modeIsOff { true })
+            assertNotNull(manager.sessionToken())
+            assertFalse(manager.modeIsOff { true })
+            assertTrue(manager.modeIsOff { true })
+            assertTrue(socket.commands().isEmpty())
+        }
+    }
+
+    @Test fun silentModeRequiresUniqueReadAndCommandDeclarationAndFreshZero() = runBlocking {
+        val unavailable: suspend (ATTManager, Transport, AtomicReference<ATTOwner>) -> Unit = { manager, socket, _ ->
+            assertEquals(SilentModeResult.UNAVAILABLE, manager.withSilentMode({ true }) { fail() })
+            assertTrue(socket.commands().isEmpty())
+        }
+        silentFixture(emptyList(), mode = false, test = unavailable)
+        silentFixture(emptyList(), duplicate = true, test = unavailable)
+        silentFixture(emptyList(), properties = 0x0a, test = unavailable)
+        silentFixture(emptyList(), properties = 0x04, test = unavailable)
+        for (state in listOf(1, 3)) silentFixture(listOf(state)) { manager, socket, _ ->
+            assertEquals(SilentModeResult.BUSY, manager.withSilentMode({ true }) { fail() })
+            assertTrue(socket.commands().isEmpty())
+        }
+    }
+
+    @Test fun silentModePollsThroughTransitionAndDisarmsHeartbeatBeforeCleanup() = runBlocking {
+        silentFixture(listOf(0, 3, 1, 1, 3, 0)) { manager, socket, _ ->
+            lateinit var stale: () -> Boolean
+            val result = manager.withSilentMode({ true }) { heartbeat ->
+                stale = heartbeat
+                assertTrue(heartbeat())
+                assertEquals(SilentModeResult.BUSY, manager.withSilentMode({ true }) { fail() })
+            }
+            assertEquals(SilentModeResult.RESTORED, result)
+            assertFalse(stale())
+            assertEquals(listOf(1, 2, 0), socket.commands())
+        }
+    }
+
+    @Test fun silentModeCleanupSurvivesCancellationAndLostAdmission() = runBlocking {
+        silentFixture(listOf(0, 1, 0)) { manager, socket, _ ->
+            val started = CompletableDeferred<Unit>()
+            var admitted = true
+            val job = launch {
+                manager.withSilentMode({ admitted }) {
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            withTimeout(3_000) { started.await() }
+            admitted = false
+            job.cancelAndJoin()
+            assertEquals(listOf(1, 0), socket.commands())
+        }
+    }
+
+    @Test fun silentModeNeverUsesAReplacementOrClaimsUnverifiedRestoration() = runBlocking {
+        silentFixture(listOf(0, 1)) { manager, socket, owner ->
+            val result = manager.withSilentMode({ true }) { heartbeat ->
+                owner.set(ATTOwner(Any(), 2))
+                assertFalse(heartbeat())
+            }
+            assertEquals(SilentModeResult.UNCONFIRMED, result)
+            assertEquals(listOf(1), socket.commands())
+        }
+        silentFixture(listOf(0, 4, 0)) { manager, socket, _ ->
+            assertEquals(SilentModeResult.ENABLE_FAILED, manager.withSilentMode({ true }) { fail() })
+            assertEquals(listOf(1, 0), socket.commands())
+        }
+        silentFixture(listOf(0, -1)) { manager, socket, _ ->
+            assertEquals(SilentModeResult.UNCONFIRMED, manager.withSilentMode({ true }) { fail() })
+            assertEquals(listOf(1, 0), socket.commands())
+            assertNull(manager.sessionToken())
+        }
+        silentFixture(listOf(0, 1, 4)) { manager, socket, _ ->
+            assertEquals(SilentModeResult.UNCONFIRMED, manager.withSilentMode({ true }) {})
+            assertEquals(listOf(1, 0), socket.commands())
+        }
+    }
 
     private fun script(transport: Transport, initial: ByteArray = transparency(), properties: Int = 0x0a): AtomicReference<ByteArray> {
         val value = AtomicReference(initial.copyOf())

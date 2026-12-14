@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Looper
+import android.view.KeyEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +74,7 @@ class ConversationAwarenessServiceTest {
     private val connections = MutableStateFlow(ConnectionState.CONNECTED)
     private val events = MutableSharedFlow<AppleEvent>()
     private val audio = mock(AudioManager::class.java)
+    private val settings = MutableStateFlow(AppleSettings(conversationAwarenessPauseMusicEnabled = false))
     private val currentVolume = AtomicInteger(10)
     private val jobs = mutableListOf<Job>()
     private lateinit var devices: MutableStateFlow<Map<MacAddress, Device<*, *, *>>>
@@ -90,7 +92,7 @@ class ConversationAwarenessServiceTest {
         `when`(device.macAddress).thenReturn(address)
         `when`(device.state).thenReturn(states)
         `when`(device.metadata).thenReturn(MutableStateFlow(AppleMetadata()))
-        `when`(device.settings).thenReturn(MutableStateFlow(AppleSettings(conversationAwarenessPauseMusicEnabled = false)))
+        `when`(device.settings).thenReturn(settings)
         `when`(device.connectionState).thenReturn(connections)
         `when`(device.events).thenReturn(events)
         `when`(device.aacp).thenReturn(aacp)
@@ -103,6 +105,7 @@ class ConversationAwarenessServiceTest {
         `when`(output.address).thenReturn(address.value)
         `when`(audio.getAudioDevicesForAttributes(any(AudioAttributes::class.java) ?: attributes)).thenReturn(listOf(output))
         `when`(audio.getStreamVolume(AudioManager.STREAM_MUSIC)).thenAnswer { currentVolume.get() }
+        `when`(audio.isMusicActive).thenReturn(true)
         `when`(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).thenReturn(20)
         doAnswer { currentVolume.set(it.getArgument(1)); null }.`when`(audio)
             .setStreamVolume(eq(AudioManager.STREAM_MUSIC), anyInt(), anyInt())
@@ -244,14 +247,171 @@ class ConversationAwarenessServiceTest {
         assertTrue(volume.owns(socket))
     }
 
+    @Test fun changingControlSessionReleasesTheVolumeEvenWhenTheSocketIsRetained() = runBlocking {
+        states.value = states.value.copy(controlSession = 22)
+        observe()
+        stage(1)
+        awaitVolume(4)
+        states.value = states.value.copy(controlSession = 23)
+        await { !volume.owns(socket) }
+        assertEquals(10, currentVolume.get())
+    }
+
+    @Test fun callDuringTheReleaseHoldCancelsPlay() = runBlocking {
+        startPausedConversation()
+        stage(4)
+        await { !volume.speaking }
+        MediaController.retireConversationForCall()
+        idle(500)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+        assertFalse(volume.owns(socket))
+    }
+
+    @Test fun idleAndHearingChecksDoNotMoveTheMediaSlider() = runBlocking {
+        `when`(audio.isMusicActive).thenReturn(false)
+        MediaController.startSpeaking(1, socket, address.value, settings.value)
+        assertFalse(volume.speaking)
+        `when`(audio.isMusicActive).thenReturn(true)
+        MediaController.withFitVolume {
+            MediaController.startSpeaking(1, socket, address.value, settings.value)
+            assertFalse(volume.speaking)
+        }
+        idle(500)
+        assertTrue(mediaKeys().isEmpty())
+        verify(audio, never()).setStreamVolume(anyInt(), anyInt(), anyInt())
+    }
+
+    @Test fun unrelatedPairCannotCancelTheActiveFadeAndQuickPhrasesKeepOneBaseline() = runBlocking {
+        observe()
+        stage(1)
+        awaitVolume(4)
+        MediaController.startSpeaking(1, Any(), "00:11:22:33:44:99", settings.value)
+        assertTrue(volume.owns(socket))
+        stage(4)
+        await { !volume.speaking }
+        idle(200)
+        assertEquals(4, currentVolume.get())
+        stage(1)
+        awaitSpeaking()
+        idle(500)
+        assertEquals(4, currentVolume.get())
+        stage(4)
+        awaitVolume(10)
+    }
+
+    @Test fun aPauseIsSharedAcrossAdjacentPhrasesAndNeverChangesTheMusicSlider() = runBlocking {
+        startPausedConversation()
+        stage(4)
+        await { !volume.speaking }
+        idle(200)
+        stage(1)
+        awaitSpeaking()
+        stage(2)
+        idle(400)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+        stage(7)
+        await { !volume.speaking }
+        idle(200)
+        stage(8)
+        stage(9)
+        idle(120)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY), mediaKeys())
+        assertEquals(10, currentVolume.get())
+        verify(audio, never()).setStreamVolume(anyInt(), anyInt(), anyInt())
+    }
+
+    @Test fun aHandoffEvenOnTheSameSocketRetiresPendingPlay() = runBlocking {
+        startPausedConversation()
+        stage(4)
+        await { !volume.speaking }
+        states.value = states.value.copy(stemOwnerGeneration = 1L)
+        await { !volume.owns(socket) }
+        idle(500)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+    }
+
+    @Test fun doNotPlayAfterTheListenerResumedAndPausedThePlayerManually() = runBlocking {
+        startPausedConversation()
+        `when`(audio.isMusicActive).thenReturn(true)
+        idle(300)
+        `when`(audio.isMusicActive).thenReturn(false)
+        stage(4)
+        await { !volume.speaking }
+        idle(500)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+    }
+
+    @Test fun aRetiredSocketCannotReceiveADelayedPlayEvenBeforeStateUpdates() = runBlocking {
+        startPausedConversation()
+        stage(6)
+        await { !volume.speaking }
+        currentSocket.set(null)
+        idle(500)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+    }
+
+    @Test fun offRouteSpeechDoesNotDuckAndAConfirmedTakeoverReleasesAnExistingFade() = runBlocking {
+        observe()
+        stage(1)
+        awaitVolume(4)
+        states.value = states.value.copy(owns = false,
+            liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+        await { !volume.owns(socket) }
+        stage(1)
+        stage(2)
+        idle(500)
+        assertFalse(volume.speaking)
+        assertEquals(10, currentVolume.get())
+    }
+
+    private suspend fun startPausedConversation() {
+        settings.value = settings.value.copy(conversationAwarenessPauseMusicEnabled = true)
+        `when`(audio.isMusicActive).thenReturn(true)
+        observe()
+        stage(1)
+        awaitSpeaking()
+        `when`(audio.isMusicActive).thenReturn(false)
+        idle(350)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), mediaKeys())
+    }
+
+    private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    private fun mediaKeys() = mockingDetails(audio).invocations
+        .filter { it.method.name == "dispatchMediaKeyEvent" }
+        .map { it.arguments.single() as KeyEvent }
+        .filter { it.action == KeyEvent.ACTION_DOWN }
+        .map { it.keyCode }
+
     private fun observe(): Job = service.observeConversationAwareness(device).also {
         jobs += it
         assertEquals("Subscribe before the first native packet can arrive", 1, events.subscriptionCount.value)
     }
 
+    @Test fun queuedSpeechBeforeAQuickHandoffCannotAffectNewPlaybackOnTheSameSocket() = runBlocking {
+        states.value = states.value.copy(controlSession = 22, stemOwnerGeneration = 3)
+        val accepted = CompletableDeferred<Unit>()
+        `when`(aacp.ownsAudioSocket(socket)).thenAnswer { accepted.complete(Unit); true }
+        observe()
+        events.emit(AppleEvent.ConversationAwareness(1, socket, 22, 2))
+        events.emit(AppleEvent.ConversationAwareness(1, socket, 21, 3))
+        stage(2)
+        // The orphan stage is the first event admitted by the session and ownership checks.
+        withTimeout(2_000) { accepted.await() }
+        assertFalse(synchronized(MediaController) { volume.speaking })
+        stage(1)
+        awaitVolume(4)
+        events.emit(AppleEvent.ConversationAwareness(4, socket, 22, 2))
+        stage(2)
+        awaitVolume(2)
+        stage(4)
+        awaitVolume(10)
+    }
+
     private suspend fun stage(stage: Int, source: BluetoothSocket = socket) {
         // Activity state is deliberately unchanged: events must carry repeated and conflated stages.
-        events.emit(AppleEvent.ConversationAwareness(stage, source))
+        events.emit(AppleEvent.ConversationAwareness(stage, source,
+            states.value.controlSession, states.value.stemOwnerGeneration))
     }
 
     private suspend fun awaitSpeaking() = await { volume.speaking }

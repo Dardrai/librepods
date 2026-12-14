@@ -90,7 +90,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
 
     fun sameMediaChannel(before: NativeGameSnapshot) = before.mediaGeneration > 0 &&
         before.aclHandle in 0..0xeff && mediaGeneration == before.mediaGeneration &&
-        aclHandle == before.aclHandle && peer.contentEquals(before.peer)
+        aclHandle == before.aclHandle && mediaCid == before.mediaCid && peer.contentEquals(before.peer)
 
     fun isFreshStartAfter(before: NativeGameSnapshot) = sameMediaChannel(before) &&
         supported && streaming && encoderReady && !nativeSco && sameHost(before.peer) &&

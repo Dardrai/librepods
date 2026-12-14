@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.BuildConfig
+import me.kavishdevar.librepods.core.bluetooth.aacp.ListeningSession
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
 import me.kavishdevar.librepods.core.devices.AppleDevice
@@ -61,6 +62,8 @@ class NativeGameModeController(
     private val request = MutableStateFlow(Request())
     private val closed = AtomicBoolean()
     private val microphoneBlocked = AtomicBoolean()
+    // Changing the selected target cancels a buffer write, but should not strand a paused player.
+    private val audioInterruptions = AtomicLong()
     private val cancellationEpoch = AtomicLong()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val engineMutex = Mutex()
@@ -78,7 +81,9 @@ class NativeGameModeController(
                     val wanted = request.value
                     val eligible = eligible()
                     val checkHost = eligible || wanted.enabled || engine.holdSerial > 0 || engine.remoteRestorePending
-                    engine.tick(wanted.enabled, eligible, checkHost && blocked(), captureControl(),
+                    val blocked = checkHost && blocked()
+                    ports.senderAllowed = eligible && !blocked
+                    engine.tick(wanted.enabled, eligible, blocked, captureControl(),
                         wanted.targetMs, wanted.adaptiveBuffer)
                 }
                 mutableState.update {
@@ -127,60 +132,37 @@ class NativeGameModeController(
     private fun controlRouteReady() = !closed.get() && !blocked() && eligible()
 
     private suspend fun recoverCurrentAudio(): AudioRecoveryResult {
-        if (!controlRouteReady() || !engineMutex.withLock { engine.canRequestRestart() })
-            return AudioRecoveryResult.NOT_AVAILABLE
+        val interruption = audioInterruptions.get()
+        val ownership = device.state.value.stemOwnerGeneration
         val owner = captureControl() ?: return AudioRecoveryResult.NOT_AVAILABLE
+        if (!controlRouteReady() || !engineMutex.withLock { engine.canRequestRestart(owner) })
+            return AudioRecoveryResult.NOT_AVAILABLE
         val peer = owner.peer.map(Int::toByte).toByteArray()
         val client = NativeGameTransportClient.get(device.context)
-        val routeLost = AtomicBoolean()
-        fun current() = !routeLost.get() && controlRouteReady() && ports.owns(owner)
-        val preflight = SystemClock.elapsedRealtime()
-        val before = waitForHost(client, 1200, ::current) { sample ->
-            sample.observedMs >= preflight && sample.canRestartAudio(peer)
-        } ?: return AudioRecoveryResult.NOT_AVAILABLE
-        return restartVerifiedAudio(client, before, routeLost, ::current)
+        return restartVerifiedAudio(peer, SystemClock.elapsedRealtime(), client::query, client::ownsServer,
+            restartPlayback, preflight = { sample, server ->
+                engineMutex.withLock { engine.canRequestRestart(owner, sample.receipt(server)) }
+            }) {
+            val state = device.state.value
+            state.localControlPermitted && state.stemOwnerGeneration == ownership &&
+                controlRouteReady() && ports.owns(owner) && audioInterruptions.get() == interruption
+        }
     }
 
-    private fun NativeGameSnapshot.canRestartAudio(peer: ByteArray) =
-        supported && !busy && !clockPending && clockSettled && !nativeSco &&
-            sameHost(peer) && encoderReady && streaming && startedMs > 0
-
-    private suspend fun waitForHost(client: NativeGameTransportClient, timeout: Long, current: () -> Boolean,
-        accept: (NativeGameSnapshot) -> Boolean): NativeGameSnapshot? = withTimeoutOrNull(timeout) {
-        var match: NativeGameSnapshot? = null
-        while (current() && match == null) {
-            val reply = client.query()
-            val sample = if (reply.successful) NativeGameSnapshot.parse(reply.values) else null
-            if (sample != null && accept(sample)) match = sample else delay(50)
+    // A microphone or handover may begin and end between two polls, even on the same media channel.
+    private fun blockAudioControl() {
+        microphoneBlocked.set(true)
+        audioInterruptions.incrementAndGet()
+        cancellationEpoch.incrementAndGet()
+        val archive = device.audioDiagnostics
+        synchronized(ports) {
+            archive.listening.value?.let { archive.observeSender(it.id, null) }
         }
-        match
-    }
-
-    private suspend fun restartVerifiedAudio(client: NativeGameTransportClient, before: NativeGameSnapshot,
-        routeLost: AtomicBoolean, current: () -> Boolean): AudioRecoveryResult {
-        fun observeCycle(sample: NativeGameSnapshot): Boolean {
-            if (sample.observedMs < before.observedMs) return false
-            if (sample.nativeSco || !sample.sameMediaChannel(before)) routeLost.set(true)
-            return !routeLost.get()
-        }
-        var stopped = false
-        val resumed = restartPlayback(current) {
-            // Allow Android's A2DP standby delay before resuming the exact player.
-            stopped = waitForHost(client, 5000, current) { sample ->
-                observeCycle(sample) && !sample.streaming && sample.startedMs == 0L
-            } != null
-        }
-        if (!resumed || !stopped) return AudioRecoveryResult.UNCONFIRMED
-        val started = waitForHost(client, 2500, current) { sample ->
-            observeCycle(sample) && sample.isFreshStartAfter(before)
-        }
-        return if (started != null) AudioRecoveryResult.RESTARTED else AudioRecoveryResult.UNCONFIRMED
     }
 
     /** Only local clock normalization gates microphone admission; remote readback never delays calls. */
     suspend fun suspendForMicrophone(): Boolean {
-        microphoneBlocked.set(true)
-        cancellationEpoch.incrementAndGet()
+        blockAudioControl()
         mutableState.update { it.copy(active = false) }
         val hold = engine.hold ?: return true
         if (!engine.nativeObligation) return true
@@ -205,8 +187,7 @@ class NativeGameModeController(
     /** A profile release needs both local and remote cleanup confirmed before closing AACP. */
     suspend fun suspendForHandover(): Boolean {
         if (closed.get()) return false
-        microphoneBlocked.set(true)
-        cancellationEpoch.incrementAndGet()
+        blockAudioControl()
         return try {
             withTimeoutOrNull(3000) {
                 engineMutex.withLock { engine.shutdown(captureControl()) }
@@ -227,8 +208,7 @@ class NativeGameModeController(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         request.update { it.copy(enabled = false) }
-        microphoneBlocked.set(true)
-        cancellationEpoch.incrementAndGet()
+        blockAudioControl()
         mutableState.update { it.copy(desiredOn = false, active = false,
             restoring = engine.holdSerial > 0 || engine.remoteRestorePending) }
         runner.cancel()
@@ -290,8 +270,34 @@ class NativeGameModeController(
         override suspend fun forgetReceiverWrite(record: NativeGameRestoreRecord) {
             withContext(Dispatchers.IO) { runCatching { restoreStore.forget(record) } }
         }
+        // Guarded by engineMutex. Reuse the host check and the ordinary query or heartbeat.
+        var senderAllowed = false
+        private fun listeningOwner(session: ListeningSession): GameControlOwner? {
+            val state = device.state.value
+            val primary = state.budRoleRaw.takeIf { it.size == 4 }?.firstOrNull()
+            if (!senderAllowed || closed.get() || microphoneBlocked.get()) return null
+            if (!state.localControlPermitted || primary != session.primary) return null
+            return captureControl()
+        }
         override suspend fun snapshot(heartbeat: GameNativeHold?): GameNativeReceipt? {
             val transport = client()
+            val archive = device.audioDiagnostics
+            val session = archive.listening.value?.takeIf { it.stoppedAtMillis == null }
+                ?: return readSnapshot(transport, heartbeat)
+            val epoch = cancellationEpoch.get()
+            val before = listeningOwner(session)
+            val receipt = readSnapshot(transport, heartbeat)
+            if (archive.listening.value === session) {
+                val current = receipt?.takeIf { transport.ownsServer(it.server) }
+                val sample = current?.listeningSample(session, before, listeningOwner(session), nowMs())
+                // Serialize only publication with invalidation. Never hold this lock across transport I/O.
+                synchronized(this) {
+                    archive.observeSender(session.id, sample?.takeIf { epoch == cancellationEpoch.get() })
+                }
+            }
+            return receipt
+        }
+        private suspend fun readSnapshot(transport: NativeGameTransportClient, heartbeat: GameNativeHold?): GameNativeReceipt? {
             if (heartbeat != null)
                 decode(transport.heartbeat(heartbeat.serial, heartbeat.server))?.let { return it }
             return decode(transport.query())

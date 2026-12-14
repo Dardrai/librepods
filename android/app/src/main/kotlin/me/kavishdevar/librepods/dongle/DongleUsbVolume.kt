@@ -143,6 +143,10 @@ internal class DongleUsbVolume(
         val nativeEpoch = AtomicLong()
         val lastHostSequence = AtomicLong()
         val pendingHostSet = AtomicReference<HostSet?>()
+        fun isLatest(request: HostRequest) =
+            request.nativeEpoch == nativeEpoch.get() && request.sequence == lastHostSequence.get()
+        fun settledLevel(value: DongleProtocol.PhysicalVolume) =
+            value.confirmed?.takeUnless { value.pending || value.inflight }
         var token = 0L; var usbGeneration = 0L; var rootAttempted = false; var failed = false
         val leaseDeadline = AtomicLong(Long.MAX_VALUE)
         val publication = Mutex()
@@ -253,18 +257,21 @@ internal class DongleUsbVolume(
                 requireCurrent()
                 observation = action(selected, 1, usbGeneration, token, 0) { requireCurrent() }
                 publishObservation(observation)
-                if (requested != null && requested.nativeEpoch == nativeEpoch.get() && requested.level != observation.value.confirmed) {
-                    val baseline = observation.value
-                    val revision = baseline.observationRevision
+                if (requested != null && isLatest(requested) && requested.level != observation.value.confirmed) {
+                    val baseline = settledLevel(observation.value)
                     var committed: HostSet? = null
                     try {
                         observation = action(selected, 3, usbGeneration, token, requested.level) { fresh ->
                             requireCurrent()
-                            if (requested.nativeEpoch != nativeEpoch.get() || fresh.observationRevision != revision ||
-                                fresh.confirmed == null || fresh.confirmed != baseline.confirmed || fresh.pending || fresh.inflight)
+                            check(fresh.ownToken == token && fresh.usbGeneration == usbGeneration &&
+                                fresh.authorityActive && fresh.usbScopeReady && fresh.observationRevision != 0L)
+                            if (baseline == null || settledLevel(fresh) != baseline || !isLatest(requested))
                                 throw SupersededHostRequest()
-                            committed = HostSet(requested, revision).also { pendingHostSet.set(it) }
+                            // Repeated reports of the same settled gain advance the revision. Only a
+                            // report after this last pre-commit read can acknowledge our SET.
+                            committed = HostSet(requested, fresh.observationRevision).also { pendingHostSet.set(it) }
                         }
+                        val revision = checkNotNull(committed).baselineRevision
                         observation = awaitPhysical(selected, token, usbGeneration, revision, observation) { current() }
                         publishObservation(observation)
                     } catch (_: SupersededHostRequest) { continue }

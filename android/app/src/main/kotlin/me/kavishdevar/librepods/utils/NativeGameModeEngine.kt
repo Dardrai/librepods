@@ -319,7 +319,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         if (waitingForReport && remoteRestorePending && receivedReport(control, value, restoring = true)) {
             settleReceiverRestore()
         }
-        val liveHold = stage == Stage.ACTIVE || stage == Stage.RETARGET
+        val liveHold = stage == Stage.ACTIVE || stage == Stage.RETARGET || stage == Stage.SETTLING
         val emptyRetarget = stage == Stage.RETARGET && value != null && freshZero(value)
         if (liveHold && value != null && live.needsRepair(value, emptyRetarget)) {
             normalRetried = false
@@ -432,7 +432,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                     } else if (value.clockSerial > clockBefore && value.clockEncoder == route!!.encoderGeneration &&
                         value.clockPeer == owner!!.peer) {
                         if (value.clockPhase == 4 && value.clockInterval == 10) {
-                            if (stage == Stage.REFILL_CLOCK) finishRefill()
+                            if (stage == Stage.REFILL_CLOCK) finishRefill(value)
                             else if (restoring && provisional) recheckOff(value)
                             else if (restoring) releaseNative()
                             else { stage = Stage.ACTIVE; issue = NativeGameModeController.Issue.NONE }
@@ -515,7 +515,6 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
     }
 
     private suspend fun sendGameTarget(control: GameControlOwner?, value: GameNativeReceipt) {
-        if (stage == Stage.SETTLING) live.refilled(value)
         // A failed write can still have reached the remote. Own it before attempting IO.
         val pending = remoteRestorePending
         remoteRestorePending = true
@@ -554,7 +553,7 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
             return
         }
         val missing = NativeGameModePolicy.RESTORE_TARGET_MS - value.host.delayTenths / 10
-        if (missing <= 0) return finishRefill()
+        if (missing <= 0) return finishRefill(value)
         clockBefore = value.clockSerial
         clockRequest = ports.beginClock(holdSerial, owner!!, route!!,
             NativeGameModePolicy.Clock(9, missing), restoring = false)?.clockRequest ?: 0
@@ -562,9 +561,11 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
         else retryNormal(NativeGameModeController.Issue.CLOCK_UNCONFIRMED)
     }
 
-    private suspend fun finishRefill() {
+    private suspend fun finishRefill(value: GameNativeReceipt) {
         if (provisional) return retryNormal(NativeGameModeController.Issue.REPORT_UNCONFIRMED)
-        // Only a completed adjustment (or no shortfall) starts the settling time.
+        // A completed refill covers earlier loss. Any new loss while settling
+        // belongs to the rebuilt stream, including the last tick before entry.
+        live.refilled(value)
         phaseDeadline = ports.nowMs() + NativeGameModePolicy.SETTLE_MS
         stage = Stage.SETTLING
     }
@@ -632,10 +633,11 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
     // An unanswered receiver write can survive a failed refill. Allow the user
     // to request a real Stop/Start once local cleanup has finished, keeping
     // that write in the journal until the replacement stream is verified.
-    fun canRequestRestart() = when (stage) {
-        Stage.IDLE -> !remoteRestorePending
+    fun canRequestRestart(control: GameControlOwner? = lastControl, value: GameNativeReceipt? = lastReceipt) = when (stage) {
+        Stage.IDLE -> !remoteRestorePending || (available && !wasBlocked && hold == null &&
+            !nativeObligation && recovery.canRestart(control, value))
         Stage.ACTIVE, Stage.RETARGET -> true
-        Stage.UNRESOLVED -> nativeRestoreSettled(lastReceipt) && lastReceipt?.nativeIdle == true
+        Stage.UNRESOLVED -> nativeRestoreSettled(value) && value?.nativeIdle == true
         else -> false
     }
 

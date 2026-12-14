@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ComponentStatus
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.core.devices.DeviceComponent
@@ -37,9 +38,11 @@ internal class WearMediaController(
     private val showConnectedIsland: (Device<*, *, *>) -> Unit,
     private val closeIsland: () -> Unit,
 ) {
-    private class WearMedia(val transport: BluetoothSocket) {
+    private class WearMedia(val transport: BluetoothSocket, val session: Long, eligible: (WearMedia) -> Boolean) {
         @Volatile var paused = false
         val pauseCompleted = CompletableDeferred<Unit>()
+        val current = { eligible(this) }
+        fun matches(socket: BluetoothSocket, epoch: Long) = transport === socket && session == epoch
     }
     private val wearMediaEpochs = ConcurrentHashMap<MacAddress, WearMedia>()
 
@@ -50,23 +53,45 @@ internal class WearMediaController(
     }
 
     fun retireForOtherRoute() {
-        if (wearMediaEpochs.keys.any { !MediaController.isMediaRoute(it.value) }) {
-            wearMediaEpochs.clear()
-            bridge().cancelOwnedMedia()
+        wearMediaEpochs.forEach { (address, owner) ->
+            if (!MediaController.isMediaRoute(address.value)) retire(address, owner)
         }
     }
 
+    private fun retire(address: MacAddress, owner: WearMedia) {
+        if (wearMediaEpochs.remove(address, owner)) bridge().cancelWearPause(owner.current)
+    }
+
+    // A settings change or a lost transport need not produce another wear report.
+    fun retireIfIneligible(address: MacAddress) {
+        val owner = wearMediaEpochs[address] ?: return
+        val device = devices.value[address] as? AppleDevice
+        if (device == null || !canFollowEars(device, owner)) retire(address, owner)
+    }
+
+    private fun AppleState.hasWearReportFor(session: Long) = session > 0 && liveWearReport && controlSession == session
+
+    private fun canFollowEars(device: AppleDevice, owner: WearMedia): Boolean {
+        val settings = device.settings.value
+        val state = device.state.value
+        return state.hasWearReportFor(owner.session) &&
+            settings.hostAutoPause && state.effectiveEarDetection(settings) && device.aacp.ownsAudioSocket(owner.transport)
+    }
+
     fun onComponentStateChange(
-        device: Device<*, *, *>,
-        previousComponentState: Set<DeviceComponentState>,
-        newComponentState: Set<DeviceComponentState>,
+        device: AppleDevice,
+        previous: AppleState,
+        current: AppleState,
         transport: BluetoothSocket?
     ) {
-        val pod = device as? AppleDevice ?: return
-        if (transport == null || !pod.aacp.ownsAudioSocket(transport) ||
-            pod.state.value.componentState != newComponentState) return
-        val old = earPresenceOf(previousComponentState)
-        val new = earPresenceOf(newComponentState)
+        // StateFlow can skip the disconnected emission. The first live report establishes a baseline.
+        val session = current.controlSession
+        if (!current.liveWearReport || !previous.hasWearReportFor(session)) return
+        if (transport == null || !device.aacp.ownsAudioSocket(transport)) return
+        val live = device.state.value
+        if (!live.hasWearReportFor(session) || live.componentState != current.componentState) return
+        val old = earPresenceOf(previous.componentState)
+        val new = earPresenceOf(current.componentState)
         if (old == new || !MediaController.isMediaRoute(device.macAddress.value)) return
 
         if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "earPresence: $old -> $new")
@@ -80,39 +105,41 @@ internal class WearMediaController(
             closeIsland()
         }
 
-        if (!pod.settings.value.hostAutoPause || !pod.state.value.effectiveEarDetection(pod.settings.value) || callActive()) return
+        if (!device.settings.value.hostAutoPause || !live.effectiveEarDetection(device.settings.value) || callActive()) return
         val shouldPause = new == EarPresence.NONE || old == EarPresence.FULL && new == EarPresence.PARTIAL
         if (shouldPause) {
-            val owner = WearMedia(transport)
-            val previous = wearMediaEpochs.compute(pod.macAddress) { _, pause ->
-                // Removing the second bud keeps the first bud's pending or acknowledged pause.
-                if (old == EarPresence.PARTIAL && pause?.transport === transport) pause else owner
+            val owner = WearMedia(transport, session) { pause ->
+                !destroying() && devices.value[device.macAddress] === device && wearMediaEpochs[device.macAddress] === pause &&
+                    canFollowEars(device, pause) && !callActive() && isAudioConnected(device) &&
+                    (pause.paused || earPresenceOf(device.state.value.componentState) != EarPresence.FULL)
             }
-            if (previous !== owner) return
+            val retained = wearMediaEpochs.compute(device.macAddress) { _, pause ->
+                // Removing the second bud keeps the first bud's pending or acknowledged pause.
+                if (old == EarPresence.PARTIAL && pause?.matches(transport, session) == true) pause else owner
+            }
+            if (retained !== owner) return
             scope.launch {
                 try {
-                    fun current() = !destroying() && devices.value[pod.macAddress] === pod && wearMediaEpochs[pod.macAddress] === owner &&
-                        pod.aacp.ownsAudioSocket(transport) &&
-                        pod.settings.value.hostAutoPause && pod.state.value.effectiveEarDetection(pod.settings.value) &&
-                        !callActive() && isAudioConnected(pod) &&
-                        (owner.paused || earPresenceOf(pod.state.value.componentState) != EarPresence.FULL)
                     bridge().connect()
-                    if (withTimeoutOrNull(2000) { bridge().state.first { it.connected } } == null || !current()) return@launch
-                    owner.paused = bridge().pauseOwnedMedia(pod.macAddress.value, ::current)
+                    if (withTimeoutOrNull(2000) { bridge().state.first { it.connected } } == null || !owner.current()) return@launch
+                    owner.paused = bridge().pauseOwnedMedia(device.macAddress.value, owner.current)
                 } finally {
-                    if (!owner.paused) wearMediaEpochs.remove(pod.macAddress, owner)
+                    if (!owner.paused) wearMediaEpochs.remove(device.macAddress, owner)
                     owner.pauseCompleted.complete(Unit)
                 }
             }
         } else if (new == EarPresence.FULL || old == EarPresence.NONE) {
-            val owner = wearMediaEpochs[pod.macAddress] ?: return
+            val owner = wearMediaEpochs[device.macAddress] ?: return
             scope.launch {
                 owner.pauseCompleted.await()
-                if (!owner.paused || owner.transport !== transport || wearMediaEpochs[pod.macAddress] !== owner ||
-                    !pod.aacp.ownsAudioSocket(transport) ||
-                    pod.state.value.componentState != newComponentState) return@launch
-                bridge().finishOwnedMedia(resume = true)
-                wearMediaEpochs.remove(pod.macAddress, owner)
+                if (!owner.paused || !owner.matches(transport, session) ||
+                    device.state.value.componentState != current.componentState) return@launch
+                if (!owner.current() || !MediaController.isMediaRoute(device.macAddress.value)) {
+                    retire(device.macAddress, owner)
+                    return@launch
+                }
+                bridge().finishOwnedMedia(resume = true, expected = owner.current)
+                wearMediaEpochs.remove(device.macAddress, owner)
             }
         }
     }

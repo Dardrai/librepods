@@ -18,6 +18,31 @@ class GestureDetectorTest {
     private fun field(name: String) = GestureDetector::class.java.getDeclaredField(name).apply { isAccessible = true }
     private fun session(detector: GestureDetector) = field("activeSession").get(detector) as Job?
 
+    @Test fun lateNodsAndShakesRetainTheirOrderAndBoundHistoryAfterTheBufferFills() {
+        for (vertical in listOf(true, false)) {
+            val detector = GestureDetector()
+            field("activeSession").set(detector, Job())
+            try {
+                repeat(120) { detector.processHeadOrientation(0, 0) }
+                repeat(12) {
+                    for (value in listOf(0, 500, 500, 500, 0, -500, -500, -500)) {
+                        if (vertical) detector.processHeadOrientation(0, value)
+                        else detector.processHeadOrientation(value, 0)
+                    }
+                }
+                val axis = if (vertical) "vertical" else "horizontal"
+                @Suppress("UNCHECKED_CAST")
+                fun history(kind: String) = field(axis + kind).get(detector) as List<Triple<Int, Double, Long>>
+                val peaks = history("Peaks")
+                val troughs = history("Troughs")
+                assertEquals(4, peaks.size)
+                assertEquals(4, troughs.size)
+                val ordered = (peaks + troughs).sortedBy { it.first }
+                assertTrue(ordered.zipWithNext().all { (a, b) -> a.first < b.first && a.second * b.second < 0 })
+            } finally { detector.stopDetection() }
+        }
+    }
+
     @Test fun scoringAndOrientationUpdatesCannotReadAndModifyTheSameBuffersConcurrently() {
         val detector = GestureDetector()
         val reading = CountDownLatch(1)

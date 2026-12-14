@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(exact_volume_tests LANGUAGES CXX)
+enable_testing()
+add_executable(exact_volume_test exact_volume_test.cpp)
+target_compile_features(exact_volume_test PRIVATE cxx_std_17)
+target_include_directories(exact_volume_test PRIVATE "../../app/src/main/cpp/eld")
+target_compile_options(exact_volume_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME exact_volume_test COMMAND exact_volume_test)

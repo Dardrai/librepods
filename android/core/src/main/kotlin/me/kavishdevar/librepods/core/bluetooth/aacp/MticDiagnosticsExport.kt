@@ -2,19 +2,23 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import java.util.Base64
+import kotlinx.serialization.json.Json
 
 /** Versioned, bounded export of complete collected records. No Bluetooth address or device name is added. */
 object MticDiagnosticsExport {
     fun encode(state: MticDiagnosticsState): String {
-        require(state.assets.size <= MticDiagnosticLimits.MAX_ASSETS &&
+        require(state.reports.size <= MticDiagnosticLimits.MAX_REPORTS && state.assets.size <= MticDiagnosticLimits.MAX_ASSETS &&
             state.assets.sumOf { it.asset.retainedBytes } <= MticDiagnosticLimits.MAX_ARCHIVE_BYTES)
+        require(state.marks.size <= MticDiagnosticLimits.MAX_MARKS)
         return buildString {
-            append("{\"format\":\"librepods-mtic-diagnostics\",\"version\":1,")
+            append("{\"format\":\"librepods-mtic-diagnostics\",\"version\":2,")
             append("\"rawEncoding\":\"base64\",\"captureEnabled\":${state.enabled},")
             append("\"completionStage\":\"locally-validated\",\"timestampSource\":\"host-wall-clock\",")
             append("\"retainedBytes\":${state.retainedBytes},\"evictedAssets\":${state.evictedAssets},")
             append("\"interpretation\":")
-            quoted("Complete MTIC records only. Unknown raw fields may contain identifiers. Audio bins are saturating run-length histograms; interval, cache freshness and scalar loss counts are unknown. PLC final bin includes zero or eight-plus. GAP final bin is eight-plus. No matching record does not mean zero errors.")
+            quoted("9B47 reports can be cached. Nearby Android A2DP events are timing hints only. Raw fields may include identifiers. For stream 2 codec 3 at 48 kHz, raw73 counts timing corrections in 10-100, 110-200, 210-400, 410-800 and 810+ ms bins. Counters can wrap. Other arrays have unverified meanings. Zero or missing data cannot establish loss or latency. Listener taps can lag audio. elapsedMs uses Android elapsed realtime and offsetMs is relative to the observed A2DP start. Sender gaps describe host submissions only.")
+            append(",\"reports\":").append(Json.encodeToString(state.reports))
+            append(",\"marks\":").append(Json.encodeToString(state.marks))
             append(",\"assets\":[")
             state.assets.forEachIndexed { index, archived ->
                 if (index > 0) append(',')
@@ -66,7 +70,7 @@ object MticDiagnosticsExport {
             append(",\"nativeEvent\":${it.event.toLong() and 0xffff_ffffL},\"nativeMetric\":${it.metric},\"nativeVersion\":${it.version}")
         }
         asset.audioQuality(value)?.let {
-            append(",\"audioQuality9B47\":{\"plc\":[${it.plc.joinToString(",")}],\"gap\":[${it.gap.joinToString(",")}]}")
+            append(",\"audioQuality9B47\":").append(Json.encodeToString(it))
         }
         append('}')
     }

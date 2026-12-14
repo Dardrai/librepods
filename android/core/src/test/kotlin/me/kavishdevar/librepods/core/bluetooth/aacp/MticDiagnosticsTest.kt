@@ -42,11 +42,15 @@ class MticDiagnosticsTest {
     @Test fun audioRequiresExactSchemaModelFirmwareAndPayload() {
         val valid = data.complete()
         val row = valid.rows.single()
-        assertEquals(MticAudioQuality(listOf(1, 257, 32768, 65535), listOf(2, 258, 32769, 65534)), valid.audioQuality(row))
-        assertNotNull(MticAudioQualityParser.parse(row, "A3063", "9B47", listOf(9L, 1L, 47L, 0L)))
-        for (model in listOf("A3122", "A3048", null)) assertNull(MticAudioQualityParser.parse(row, model, "9B47", valid.assetVersion))
-        for (firmware in listOf("9B48", "8B41", null)) assertNull(MticAudioQualityParser.parse(row, "A3064", firmware, valid.assetVersion))
-        assertNull(MticAudioQualityParser.parse(row, "A3064", "9B47", listOf(9L, 1L, 48L, 0L)))
+        val audio = requireNotNull(valid.audioQuality(row))
+        assertEquals(listOf(1, 257, 32768, 65535, 1234), audio.raw55)
+        assertEquals(listOf(2, 258, 32769, 65534, 5678), audio.raw5f)
+        assertEquals(listOf(4, 4, 1, 0, 0), audio.raw73)
+        assertTrue(audio.timingLayout)
+        assertNotNull(MticReportParser.parse(row, "A3063", "9B47", listOf(9L, 1L, 47L, 0L)))
+        for (model in listOf("A3122", "A3048", null)) assertNull(MticReportParser.parse(row, model, "9B47", valid.assetVersion))
+        for (firmware in listOf("9B48", "8B41", null)) assertNull(MticReportParser.parse(row, "A3064", firmware, valid.assetVersion))
+        assertNull(MticReportParser.parse(row, "A3064", "9B47", listOf(9L, 1L, 48L, 0L)))
         val variants = listOf(
             MticDiagnosticTestData.Row(data.metadata(event = 0x00110000), data.audio().payload),
             MticDiagnosticTestData.Row(data.metadata(event = 0x00110002), data.audio().payload),
@@ -165,6 +169,22 @@ class MticDiagnosticsTest {
         assertFalse(archive.retain(2, data.complete(token = requireNotNull(archive.captureToken), sequence = 5)))
     }
 
+    @Test fun aSlowEarlierOfferCannotReplaceANewerSummaryOrMoveAcrossSessions() {
+        val archive = MticDiagnosticsArchive().apply { setEnabled(true) }
+        val newer = data.complete(sequence = 8).copy(offeredAtMillis = 2_000, completedAtMillis = 2_200)
+        val earlier = data.complete(listOf(data.audio(), data.audio()), sequence = 7)
+            .copy(offeredAtMillis = 1_000, completedAtMillis = 2_300)
+        assertTrue(archive.retain(3, newer))
+        assertTrue(archive.retain(3, earlier))
+        archive.retireSession(3)
+        assertTrue(archive.retain(4, data.complete(sequence = 1).copy(sessionId = "new")))
+        val reports = archive.state.value.reports
+        assertEquals(listOf(7L, 7L, 8L, 1L), reports.map { it.sequence })
+        assertEquals(listOf(0, 1), reports.take(2).map { it.row })
+        assertTrue(reports.take(3).all { it.retired })
+        assertFalse(reports.last().retired)
+    }
+
     @Test fun archiveEvictsOldestByCountAndByteBudgetAndDeduplicatesCompletion() {
         val archive = MticDiagnosticsArchive().apply { setEnabled(true) }
         val token = requireNotNull(archive.captureToken)
@@ -196,8 +216,8 @@ class MticDiagnosticsTest {
         assertEquals("true", asset.getValue("retired").jsonPrimitive.content)
         assertEquals("9B47", asset.getValue("activeFirmware").jsonPrimitive.content)
         val rows = asset.getValue("rows").jsonArray
-        assertEquals(listOf("1", "257", "32768", "65535"), rows[0].jsonObject.getValue("audioQuality9B47")
-            .jsonObject.getValue("plc").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("4", "4", "1", "0", "0"), rows[0].jsonObject.getValue("audioQuality9B47")
+            .jsonObject.getValue("raw73").jsonArray.map { it.jsonPrimitive.content })
         assertArrayEquals(unknown.payload, Base64.getDecoder().decode(rows[1].jsonObject.getValue("payload").jsonPrimitive.content))
         assertArrayEquals(unknown.metadata, Base64.getDecoder().decode(rows[1].jsonObject.getValue("metadata").jsonPrimitive.content))
         assertFalse(rows[1].jsonObject.containsKey("audioQuality9B47"))

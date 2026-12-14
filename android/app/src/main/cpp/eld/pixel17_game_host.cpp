@@ -106,8 +106,10 @@ bool collect(const void* scb,Candidate* out) {
     Pixel17GameEncoder encoder;
     if(host.encoder(&encoder)) {
         result.value.encoder_generation=encoder.generation;
-        result.value.encoder_ready=encoder.generation && encoder.active && !encoder.failed &&
-            equal_peer(encoder.peer,result.value.peer);
+        const bool matching=encoder.generation && !encoder.failed && equal_peer(encoder.peer,result.value.peer);
+        result.value.encoder_ready=matching && encoder.active && !encoder.resetting;
+        result.value.encoder_resetting=matching && !encoder.active && encoder.resetting &&
+            actual_cid && result.actual_peer;
     }
     result.value.native_sco=host.sco_count()!=0 || host.peer_sco(result.value.peer);
     result.value.observed_ns=host.now_ns();
@@ -161,7 +163,10 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
             if(state.encoder_generation && next.value.encoder_generation!=state.encoder_generation) {
                 invalidate=true; reason=Pixel17GameInvalidation::EncoderChanged;
             }
-            if(state.route_valid && !next.value.route_valid) {
+            // A feeding reset retires the encoder lease, but the same playing
+            // channel keeps its accepted Start. Failure or teardown still clears it.
+            if((state.route_valid || state.encoder_resetting) &&
+               !next.value.route_valid && !next.value.encoder_resetting) {
                 invalidate=true; reason=Pixel17GameInvalidation::InvalidRoute;
                 next.value.started_ns=0; next.value.streaming=false;
             }
@@ -301,7 +306,9 @@ bool pixel17_game_host_refresh_on_event_thread() {
     return scb && observe(scb,before,false);
 }
 bool pixel17_game_host_rtp_owner(Pixel17GameHostState& route,uint32_t packet_generation) {
-    if(route.streaming && packet_generation>route.encoder_generation) {
+    // A refresh during reset may already have observed the new generation.
+    if(route.streaming && (packet_generation>route.encoder_generation ||
+       (route.encoder_resetting && packet_generation==route.encoder_generation))) {
         pixel17_game_host_refresh_on_event_thread();
         route=pixel17_game_host_snapshot();
     }

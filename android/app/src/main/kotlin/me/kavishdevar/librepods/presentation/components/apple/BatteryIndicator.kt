@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.visible
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.BatteryStatus
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
@@ -77,7 +77,8 @@ fun BatteryIndicator(
     val initialScale = if (previousCharging) 1f else 0f
     val scaleAnim = remember { Animatable(initialScale) }
     val charging = status.isChargingOrManaged
-    val chargingLabel = status.chargingStateLabel()?.let { stringResource(it) }
+    val chargingLabel = if (status == BatteryStatus.DISCONNECTED) stringResource(R.string.battery_health_charge_last_seen)
+        else status.chargingStateLabel()?.let { stringResource(it) }
     val targetScale = if (charging) 1f else 0f
 
     LaunchedEffect(previousCharging, charging) {
@@ -88,7 +89,6 @@ fun BatteryIndicator(
         modifier = Modifier
             .background(MaterialTheme.colorScheme.surfaceContainer) // just for haze to work
             .padding(4.dp)
-            .visible(batteryPercentage > 0)
             .semantics { chargingLabel?.let { stateDescription = it } },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

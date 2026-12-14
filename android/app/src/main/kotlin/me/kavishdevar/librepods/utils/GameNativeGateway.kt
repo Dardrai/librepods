@@ -32,6 +32,9 @@ internal object NativeGameTransportRules {
     const val BEGIN_CLOCK = 8
     const val CANCEL_CLOCK = 9
     const val BEGIN_PACED_DRAIN = 10
+    const val HEARING_BENCH = 11
+    const val EXACT_VOLUME = 12
+    const val VOLUME_SNAPSHOT = 3 // Action within EXACT_VOLUME. No transaction or target.
     const val OK = 0
     const val STALE = 1
     const val BUSY = 2
@@ -57,8 +60,12 @@ internal object NativeGameTransportRules {
     }
     fun validPayload(operation: Int, peer: ByteArray?, generation: Long, nativeSerial: Long,
         encoderGeneration: Long = 0, aclHandle: Int = 0, holdSerial: Long = 0,
-        interval: Int = 0, drift: Int = 0) =
+        interval: Int = 0, drift: Int = 0, volumeTarget: Int? = null) =
+        (volumeTarget == null || operation == EXACT_VOLUME && interval == 1 && volumeTarget in 1..126) &&
         when (operation) {
+            HEARING_BENCH, EXACT_VOLUME -> validPeer(peer) && generation == 0L && nativeSerial == 0L &&
+                encoderGeneration == 0L && aclHandle == 0 && holdSerial == 0L &&
+                interval in 0..(if (operation == HEARING_BENCH) 6 else VOLUME_SNAPSHOT) && drift == 0
             QUERY, CANCEL, RELEASE -> peer == null && generation == 0L && nativeSerial == 0L &&
                 encoderGeneration == 0L && aclHandle == 0 && holdSerial == 0L && interval == 0 && drift == 0
             PROBE_FLUSH, READ_FLUSH, PREPARE -> validPeer(peer) && generation > 0 && nativeSerial == 0L &&

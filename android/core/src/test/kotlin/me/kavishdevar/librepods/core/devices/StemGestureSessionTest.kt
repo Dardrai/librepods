@@ -16,6 +16,21 @@ class StemGestureSessionTest {
     private val writes = mutableListOf<Int>()
     private val write: (Int) -> Boolean = { writes += it; true }
 
+    @Test fun conflatedPeerTakeoverRearmsNonzeroMaskOnceAndRetriesFailedWrite() {
+        val owner = StemGestureSession<Any>()
+        owner.updateContext(socket, 1, local, choice, write)
+        owner.configure(socket, 1, choice, write)
+        val returned = local.copy(ownerGeneration = 1)
+        assertFalse(owner.updateContext(socket, 1, returned, choice) { false })
+        assertNull(owner.executionGeneration)
+        repeat(2) { assertTrue(owner.updateContext(socket, 1, returned, choice, write)) }
+        assertEquals(1L, owner.executionGeneration)
+        assertEquals(listOf(15, 15), writes)
+        assertTrue(owner.updateSettings(socket, 1, AppleSettings(), write))
+        assertTrue(owner.updateContext(socket, 1, returned.copy(ownerGeneration = 2), AppleSettings(), write))
+        assertEquals(listOf(15, 15, 0), writes)
+    }
+
     @Test fun initializationCanClearDelegationBeforeEligibilityArrives() {
         val owner = StemGestureSession<Any>()
         assertTrue(owner.configure(socket, 1, choice, write))
@@ -128,6 +143,93 @@ class StemGestureSessionTest {
 
     private val reader = local.copy(foregroundAppPackage = "reader.app", scrollingAvailable = true)
     private val scrolling = choice.copy(stemSwipeAction = StemSwipeAction.SCROLL_SCREEN)
+
+    @Test fun switchingSuspendsAllActionsAndDefersBothWritesUntilTheNewPrimarySettles() {
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val owner = StemGestureSession<Any>(writeButtonSend = { _, _, on -> requests += 5 to if (on) 1 else 0; true })
+        val mask: (Int) -> Boolean = { requests += 0x39 to it; true }
+        owner.updateContext(socket, 1, reader, scrolling, mask)
+        owner.configure(socket, 1, scrolling, mask)
+        requests.clear()
+        val pending = reader.copy(ownerGeneration = 1, primarySwitching = true)
+        repeat(2) { assertTrue(owner.updateContext(socket, 1, pending, scrolling, mask)) }
+        assertFalse(owner.updateSettings(socket, 1, choice, mask))
+        assertNull(owner.executionGeneration)
+        assertEquals(1L, owner.state.ownerGeneration)
+        assertEquals(1L, owner.state.session)
+        assertFalse(owner.state.eligible)
+        assertNull(owner.state.requestedMask)
+        assertNull(owner.state.requestedButtonSend)
+        assertNull(owner.action(socket, 1, StemPressType.SWIPE_UP, StemPressBud.LEFT))
+        assertNull(owner.action(socket, 1, StemPressType.SINGLE_PRESS, StemPressBud.RIGHT))
+        assertTrue(requests.isEmpty())
+        val settled = pending.copy(primarySwitching = false)
+        repeat(2) { assertTrue(owner.updateContext(socket, 1, settled, scrolling, mask)) }
+        assertFalse(owner.updateContext(socket, 1, reader, choice, mask))
+        assertEquals(listOf(5 to 0, 0x39 to 0, 5 to 1), requests)
+        assertEquals(1L, owner.executionGeneration)
+        assertEquals(StemAction.SCROLL_UP, owner.action(socket, 1, StemPressType.SWIPE_UP, StemPressBud.LEFT))
+        assertEquals(StemAction.PLAY_PAUSE, owner.action(socket, 1, StemPressType.SINGLE_PRESS, StemPressBud.RIGHT))
+    }
+
+    @Test fun conflatedPrimaryChangeRearmsScrollingOnceAndRetriesOnlyTheFailedStep() {
+        val requests = mutableListOf<Pair<Int, Int>>()
+        var failEnable = false
+        val owner = StemGestureSession<Any>(writeButtonSend = { _, _, on ->
+            requests += 5 to if (on) 1 else 0
+            !(on && failEnable)
+        })
+        val mask: (Int) -> Boolean = { requests += 0x39 to it; true }
+        owner.updateContext(socket, 1, reader, scrolling, mask)
+        owner.configure(socket, 1, scrolling, mask)
+        requests.clear()
+        val next = reader.copy(ownerGeneration = 2)
+        failEnable = true
+        assertFalse(owner.updateContext(socket, 1, next, scrolling, mask))
+        assertNull(owner.executionGeneration)
+        assertFalse(owner.state.scrollingActive)
+        assertNull(owner.state.requestedButtonSend)
+        failEnable = false
+        repeat(2) { assertTrue(owner.updateContext(socket, 1, next, scrolling, mask)) }
+        assertEquals(listOf(5 to 0, 0x39 to 0, 5 to 1, 5 to 1), requests)
+        assertEquals(2L, owner.executionGeneration)
+    }
+
+    @Test fun reconnectDuringSwitchForgetsOldOwnerAndRequiresFreshEligibility() {
+        val owner = StemGestureSession<Any>()
+        owner.updateContext(socket, 1, local.copy(ownerGeneration = 7), choice, write)
+        owner.configure(socket, 1, choice, write)
+        val replacement = Any()
+        assertTrue(owner.configure(replacement, 2, choice, 1, true, write))
+        assertEquals(2L, owner.state.session)
+        assertEquals(1L, owner.contextOwnerGeneration)
+        assertNull(owner.action(socket, 1, StemPressType.LONG_PRESS, StemPressBud.LEFT))
+        assertFalse(owner.updateSettings(replacement, 2, AppleSettings(), write))
+        assertEquals(listOf(15), writes)
+        assertTrue(owner.configure(replacement, 2, choice, 1, false, write))
+        assertNull(owner.executionGeneration)
+        repeat(2) { assertTrue(owner.updateContext(replacement, 2, local.copy(ownerGeneration = 1), choice, write)) }
+        assertEquals(listOf(15, 0, 15), writes)
+        assertEquals(StemAction.DIGITAL_ASSISTANT, owner.action(replacement, 2, StemPressType.LONG_PRESS, StemPressBud.LEFT))
+        assertTrue(owner.retire(replacement))
+        assertEquals(StemGestureControlState(), owner.state)
+    }
+
+    @Test fun primaryChangeDuringMaskWriteCannotPublishAnUnfinishedPlan() {
+        val owner = StemGestureSession<Any>()
+        val pending = local.copy(primarySwitching = true, ownerGeneration = 1)
+        owner.updateContext(socket, 1, local, choice, write)
+        assertFalse(owner.configure(socket, 1, choice) {
+            assertTrue(owner.updateContext(socket, 1, pending, choice, write))
+            true
+        })
+        assertNull(owner.state.requestedMask)
+        assertNull(owner.executionGeneration)
+        assertTrue(writes.isEmpty())
+        assertTrue(owner.updateContext(socket, 1, pending.copy(primarySwitching = false), choice, write))
+        assertEquals(listOf(15), writes)
+        assertEquals(1L, owner.executionGeneration)
+    }
 
     @Test fun buttonSendEntryAndExitUseOrderedSeparateWritesAndPublishOnlyTheCompletePlan() {
         val requests = mutableListOf<Pair<Int, Int>>()

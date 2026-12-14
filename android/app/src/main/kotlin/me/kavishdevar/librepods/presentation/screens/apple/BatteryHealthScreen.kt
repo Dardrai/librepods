@@ -52,6 +52,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffol
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.utils.chargingStateLabel
+import me.kavishdevar.librepods.presentation.utils.displayReading
 import java.text.NumberFormat
 import java.util.Date
 
@@ -92,22 +93,33 @@ internal fun BatteryHealthScreen(
 
 @Composable
 internal fun ChargingSettings(
-    optimizedCharge: Boolean,
+    optimizedCharge: Boolean?,
     optimizedChargeEnabled: Boolean,
     onOptimizedChargeChanged: (Boolean) -> Unit,
     cacheDisconnectedBattery: Boolean? = null,
     onCacheDisconnectedBatteryChanged: (Boolean) -> Unit = {},
     chargeToFull: ChargeToFullUiState? = null,
     onChargeToFull: () -> Unit = {},
+    updatingChargeLimit: Boolean = false,
 ) {
     StyledList(title = stringResource(R.string.battery_charging_settings)) {
-        styledToggle(
-            label = stringResource(R.string.optimized_charging),
-            description = stringResource(R.string.optimized_charging_description),
-            checked = optimizedCharge,
-            enabled = optimizedChargeEnabled,
-            onCheckedChange = onOptimizedChargeChanged,
-        )
+        if (optimizedCharge == null) {
+            item { _, _ ->
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.optimized_charging), style = MaterialTheme.typography.bodyLarge)
+                    ReportNote(stringResource(if (updatingChargeLimit) R.string.charge_limit_updating
+                        else R.string.charge_limit_unavailable))
+                }
+            }
+        } else {
+            styledToggle(
+                label = stringResource(R.string.optimized_charging),
+                description = stringResource(R.string.optimized_charging_description),
+                checked = optimizedCharge,
+                enabled = optimizedChargeEnabled,
+                onCheckedChange = onOptimizedChargeChanged,
+            )
+        }
         if (chargeToFull != null) {
             item { _, _ -> ChargeToFullControl(chargeToFull, onChargeToFull) }
         }
@@ -132,20 +144,19 @@ private fun ChargeOverview(battery: Set<Battery>) {
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp))
                 .padding(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            ChargeRow(stringResource(R.string.left), icons.AirPodsPro3Left, battery.find { it.component == BatteryComponent.LEFT })
+            ChargeRow(stringResource(R.string.left), icons.AirPodsPro3Left, battery.displayReading(BatteryComponent.LEFT))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ChargeRow(stringResource(R.string.right), icons.AirPodsPro3Right, battery.find { it.component == BatteryComponent.RIGHT })
+            ChargeRow(stringResource(R.string.right), icons.AirPodsPro3Right, battery.displayReading(BatteryComponent.RIGHT))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ChargeRow(stringResource(R.string.battery_health_case_short), icons.AirPodsPro3Case, battery.find { it.component == BatteryComponent.CASE })
+            ChargeRow(stringResource(R.string.battery_health_case_short), icons.AirPodsPro3Case, battery.displayReading(BatteryComponent.CASE))
         }
     }
 }
 
 @Composable
-private fun ChargeRow(name: String, icon: ImageVector, battery: Battery?) {
+private fun ChargeRow(name: String, icon: ImageVector, known: Battery?) {
     val locale = LocalConfiguration.current.locales[0]
     val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
-    val known = battery?.takeIf { it.level in 0..100 && it.observedAt != null && it.status != BatteryStatus.UNKNOWN }
     val hint = when {
         known == null -> null
         !known.present || known.status == BatteryStatus.DISCONNECTED -> R.string.battery_health_charge_last_seen

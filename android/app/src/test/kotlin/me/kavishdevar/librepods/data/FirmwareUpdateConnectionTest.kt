@@ -226,11 +226,29 @@ class FirmwareUpdateConnectionTest {
         val reachable = byteArrayOf(4, 0, 4, 0, 0x4f, 0, 8, 0, 0, 0x17, 0, 2, 0, 1, 0, 1)
         controller.feed(current, reachable)
         writes.clear()
-        controller.primaryChanged(socket())
+        assertNull(controller.capturePrimaryChange(socket()))
         assertTrue(writes.isEmpty())
-        controller.primaryChanged(current)
+        checkNotNull(controller.capturePrimaryChange(current)).invoke()
         assertTrue(writes.isNotEmpty())
         assertEquals(FirmwareOperation.CHECKING_SIGNING, controller.operation.value)
         assertTrue(controller.progress.value!!.caseOnly)
+    }
+
+    @Test fun queuedRoleChangeCannotResetReplacementDiscoveryEvenOnTheSameSocket() {
+        val socket = socket()
+        val reachable = byteArrayOf(4, 0, 4, 0, 0x4f, 0, 8, 0, 0, 0x17, 0, 2, 0, 1, 0, 1)
+        assertTrue(controller.begin(socket, null, scope))
+        drain()
+        controller.feed(socket, reachable)
+        val old = checkNotNull(controller.capturePrimaryChange(socket))
+        assertTrue(controller.releaseReadOnly())
+        assertTrue(controller.begin(socket, null, scope))
+        drain()
+        controller.feed(socket, reachable)
+        writes.clear()
+        old()
+        assertTrue(writes.isEmpty())
+        checkNotNull(controller.capturePrimaryChange(socket)).invoke()
+        assertTrue(writes.isNotEmpty())
     }
 }

@@ -23,7 +23,6 @@ package me.kavishdevar.librepods.presentation.components.apple
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
-import me.kavishdevar.librepods.presentation.components.primitives.StyledListScope
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
@@ -41,8 +40,7 @@ fun connectionSettingsSection(
     showAutomaticConnection: Boolean = true,
     automaticConnectionWritable: Boolean = true,
     earDetectionDescription: String? = null,
-    additionalControls: @Composable StyledListScope.() -> Unit = {},
-
+    additionalControls: StyledListSection? = null,
 ): StyledListSection = styledListSection(key = "connection", title = stringResource(R.string.airpods_connection_settings)) {
     KeyedRow("ear-detection", "toggle") {
         styledToggle(
@@ -79,5 +77,5 @@ fun connectionSettingsSection(
         }
     }
 
-    additionalControls()
+    additionalControls?.let { items.addAll(it.rows) }
 }

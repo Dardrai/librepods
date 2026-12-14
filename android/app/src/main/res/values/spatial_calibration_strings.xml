@@ -3,6 +3,12 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="spatial_calibration_title">Head Tracking</string>
     <string name="spatial_calibration_entry_description">Set up head tracking</string>
+    <string name="spatial_setup_left">The left AirPod is now primary. Calibrate the left side to use head tracking.</string>
+    <string name="spatial_setup_right">The right AirPod is now primary. Calibrate the right side to use head tracking.</string>
+    <string name="motion_sensor_setting">Sensor setting %1$d</string>
+    <string name="motion_report_rates">Requested %1$d Hz · Report rate %2$d Hz</string>
+    <string name="motion_fresh_rate">New timestamps %1$d Hz</string>
+    <string name="motion_pose_rate">Pose output %1$d Hz</string>
     <string name="spatial_head_tracking_needs_setup">Head tracking is paused until you finish setup.</string>
     <string name="spatial_head_tracking_description">Sounds stay in place as you move your head in compatible spatial audio.</string>
     <string name="spatial_head_tracking_atmos_active">Head tracking is active in the Atmos renderer.</string>

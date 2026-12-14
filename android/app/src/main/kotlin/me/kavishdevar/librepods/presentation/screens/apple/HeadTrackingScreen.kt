@@ -222,6 +222,10 @@ fun HeadTrackingScreen(
                         modifier = Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 Plot(motionPlaying)
+                if (motionRequested) motionReadings(viewModel, state)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp))
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 

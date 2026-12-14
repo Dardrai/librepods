@@ -30,7 +30,8 @@ NATIVE_OPTIONS = {"CMAKE_BUILD_TYPE": "Release", "ANDROID_ABI": "arm64-v8a",
                   "LIBREPODS_PRIVATE_OWNED_FDK": "ON", "LIBREPODS_PRIVATE_WIDE_PCM": "ON",
                   "LIBREPODS_NATIVE_TRACE": "OFF", "ELD_KEEP_GAME_FLUSH_BASELINE": "OFF",
                   "ELD_KEEP_GAME_PACKET_BASELINE": "OFF", "LIBREPODS_SHORT_MOTION_TRIAL": "ON",
-                  "LIBREPODS_PACKET_PAIR_TRIAL": "OFF", "LIBREPODS_RTP_TRIAL": "OFF"}
+                  "LIBREPODS_PACKET_PAIR_TRIAL": "OFF", "LIBREPODS_RTP_TRIAL": "OFF",
+                  "LIBREPODS_HEARING_BENCH": "OFF"}
 
 
 def require(condition, message):
@@ -207,8 +208,16 @@ def compiler_defines(command):
     return result
 
 
+def check_private_trials(definitions):
+    for key in ("LIBREPODS_RTP_TRIAL", "LIBREPODS_HEARING_BENCH"):
+        require(definitions.get(key) in (None, "0"), key + " enabled in the release build")
+
+
 def compile_contract(cache_path, source):
     expected = {"fluoride_hooks.cpp": ROOT / "android/app/src/main/cpp/fluoride_hooks.cpp",
+                "encoder_interface.cpp": ROOT / "android/app/src/main/cpp/eld/encoder_interface.cpp",
+                "pixel17_runtime.cpp": ROOT / "android/app/src/main/cpp/eld/pixel17_runtime.cpp",
+                "psy_main.cpp": source / "libAACenc/src/psy_main.cpp",
                 "owned_fdk_encoder.cpp": ROOT / "android/app/src/main/cpp/eld/owned_fdk_encoder.cpp",
                 "aacenc_lib.cpp": source / "libAACenc/src/aacenc_lib.cpp"}
     found = {}
@@ -219,6 +228,7 @@ def compile_contract(cache_path, source):
         require(name not in found, "Duplicate encoder compilation unit")
         command = entry.get("command") or " ".join(entry["arguments"])
         definitions = compiler_defines(command)
+        check_private_trials(definitions)
         optimizations = re.findall(r"(?:^|\s)(-O(?:[0123szg]|fast))(?=\s|$)", command)
         require(optimizations and optimizations[-1] in ("-O1", "-O2", "-O3", "-Os", "-Oz"),
                 "Encoder compilation lost its optimized audio path: " + name)
@@ -233,7 +243,6 @@ def compile_contract(cache_path, source):
                            "ELD_PRIVATE_OWNED_FDK=1", "ELD_PRIVATE_WIDE_PCM=1", "LIBREPODS_NATIVE_TRACE=0"):
                 key, value = define.split("=", 1)
                 require(definitions.get(key) == value, "Native compilation contract mismatch: " + define)
-            require(definitions.get("LIBREPODS_RTP_TRIAL") in (None, "0"), "RTP trial enabled in the release build")
         found[name] = optimizations[-1]
     require(found.keys() == expected.keys(), "Cannot verify all encoder compilation units")
     return found
@@ -264,6 +273,10 @@ def source_bundle(results, build_tools, notices_dir):
            b"#define WAV_BITS 32\n#define SAMPLE_BITS 32")
     require(q31 in tree["libSYS/include/machine_type.h"].replace(b"\r\n", b"\n"),
             "Encoder source does not contain its Q31 PCM definition")
+    for unit, overlay in (("psy_main.cpp", "owned_fdk_stereo.inc"), ("aacenc_lib.cpp", "owned_fdk_hearing.inc")):
+        require(f'#include "{overlay}"'.encode() in tree["libAACenc/src/" + unit] and
+                tree.get("libAACenc/src/" + overlay) == (ROOT / "android/app/src/main/cpp/eld" / overlay).read_bytes(),
+                "Encoder source does not match the configured overlay: " + overlay)
     require(tree["NOTICE"] == (notices_dir / "NOTICE-FDK.txt").read_bytes() and
             tree["LIBREPODS-MODIFICATIONS.txt"] == (notices_dir / "NOTICE-FDK-modifications.txt").read_bytes(),
             "Packaged notices do not match the complete encoder source")
@@ -274,6 +287,8 @@ def source_bundle(results, build_tools, notices_dir):
     require(pin is not None and pin[1] == FDK_REVISION and digest is not None, "FDK source pin changed")
     files = {"fdk-aac/" + name: data for name, data in tree.items()}
     for name in ("LICENSE", "android/app/src/main/cpp/eld/owned_fdk.cmake",
+                 "android/app/src/main/cpp/eld/owned_fdk_hearing.inc",
+                 "android/app/src/main/cpp/eld/owned_fdk_stereo.inc",
                  "android/app/src/main/cpp/eld/owned_fdk_encoder.cpp", "android/app/src/main/cpp/eld/owned_fdk_encoder.h",
                  "android/app/src/main/cpp/eld/fdk_encoder.cpp", "android/app/src/main/cpp/eld/fdk_encoder.h",
                  "android/tools/native-owned-fdk-tests/LICENSE"):
@@ -358,6 +373,16 @@ def self_test():
         else:
             raise AssertionError("Incorrect encoder notice accepted")
     validate_options(NATIVE_OPTIONS)
+    check_private_trials(compiler_defines("clang -DLIBREPODS_HEARING_BENCH=0"))
+    check_private_trials({})
+    for flag in ("LIBREPODS_HEARING_BENCH", "LIBREPODS_RTP_TRIAL"):
+        for enabled in ("-D" + flag, "-D" + flag + "=1", "-D" + flag + "=0 -D " + flag + "=1"):
+            try:
+                check_private_trials(compiler_defines("clang " + enabled))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Private trial accepted: " + enabled)
     assert compiler_defines("clang -DLIBREPODS_NATIVE_TRACE=0 -D LIBREPODS_NATIVE_TRACE=1")["LIBREPODS_NATIVE_TRACE"] == "1"
     assert compiler_defines("clang -DELD_PRIVATE_WIDE_PCM=1 -DELD_PRIVATE_WIDE_PCM=0")["ELD_PRIVATE_WIDE_PCM"] == "0"
     assert compiler_defines("clang -DELD_OWNED_PCM_BITS=32 -U ELD_OWNED_PCM_BITS")["ELD_OWNED_PCM_BITS"] is None

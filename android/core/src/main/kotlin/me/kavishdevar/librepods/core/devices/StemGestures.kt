@@ -18,6 +18,8 @@ data class StemGestureControlState(
     val desiredButtonSend: Boolean = false,
     val requestedButtonSend: Boolean? = null,
     val scrollingActive: Boolean = false,
+    val session: Long = 0,
+    val ownerGeneration: Long = 0,
 )
 
 internal data class StemGestureContext(
@@ -26,8 +28,10 @@ internal data class StemGestureContext(
     val foregroundCameraPackage: String? = null,
     val foregroundAppPackage: String? = null,
     val scrollingAvailable: Boolean = false,
+    val ownerGeneration: Long = 0,
+    val primarySwitching: Boolean = false,
 ) {
-    val eligible: Boolean get() = localControlConnection && !callActive
+    val eligible: Boolean get() = localControlConnection && !callActive && !primarySwitching
 }
 
 internal data class StemGesturePlan(

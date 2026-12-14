@@ -3,6 +3,7 @@ package me.kavishdevar.librepods.bluetooth
 
 import android.Manifest
 import android.app.Application
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import java.io.IOException
@@ -20,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
+import me.kavishdevar.librepods.core.bluetooth.att.ATTManager
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.AirPodsModel
@@ -29,6 +31,8 @@ import me.kavishdevar.librepods.core.data.StemSwipeAction
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -40,6 +44,81 @@ import org.robolectric.shadow.api.Shadow
 class AacpServiceDisconnectTest {
     private val request = byteArrayOf(2, 0, 4, 0, 0, 0)
     private val response = byteArrayOf(3, 0, 4, 0, 0, 0)
+
+    @Test fun delayedExplicitCloseCannotRetireTheNewSettingsSession() = withTransport { fixture ->
+        val device = fixture.device
+        val manager = device.aacp
+        val att = mock(ATTManager::class.java)
+        AppleDevice::class.java.getDeclaredField("att").apply { isAccessible = true }.set(device, att)
+        val replacement = socket()
+        val closing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture.shadow.onClose = { closing.countDown(); release.await(5, TimeUnit.SECONDS) }
+        val retiring = thread { device.disconnectControl() }
+        try {
+            assertTrue(closing.await(2, TimeUnit.SECONDS))
+            assertEquals(ConnectionState.DISCONNECTED, device.connectionState.value)
+            bind(manager, replacement)
+            assertTrue(device.connect())
+            reportInitialMode(manager, replacement)
+            accept(manager, replacement, completed = true)
+            release.countDown()
+            retiring.join(2_000)
+            assertFalse(retiring.isAlive)
+            verify(att).disconnect()
+            assertEquals(ConnectionState.CONNECTED, device.connectionState.value)
+            assertEquals(2L, device.state.value.controlSession)
+            assertSame(replacement, settingsSocket(manager))
+        } finally {
+            release.countDown()
+            retiring.join(2_000)
+            manager.disconnect(replacement)
+            replacement.close()
+        }
+    }
+
+    @Test fun primaryDiscoveryNeverHoldsTheManagerWhileWaitingForASettingsWrite() {
+        for (indication in listOf(byteArrayOf(4, 0, 4, 0, 0x47, 0), byteArrayOf(4, 0, 4, 0, 8, 0, 2, 0, 0, 0))) {
+            withTransport { fixture ->
+                val device = fixture.device
+                val manager = device.aacp
+                val socket = fixture.socket
+                shadowOf(device.bluetoothDevice).setBondState(BluetoothDevice.BOND_BONDED)
+                device.loadInitialState(device.state.value, AppleSettings(), AppleMetadata(model = AirPodsModel.AIRPODS_PRO_3))
+                reportInitialMode(manager, socket)
+                manager.processPacket(byteArrayOf(4, 0, 4, 0, 8, 0, 1, 0, 0, 0), socket)
+                assertTrue(manager.beginFirmwareSession())
+                // Discovery of a downstream endpoint forces a synchronous sync on the next primary change.
+                manager.processPacket(byteArrayOf(4, 0, 4, 0, 0x4f, 0, 8, 0, 0, 0x17, 0, 2, 0, 1, 0, 1), socket)
+                fixture.shadow.output.bytes.reset()
+                val failure = AtomicReference<Throwable?>()
+                val swap = thread(start = false) {
+                    try { manager.processPacket(indication, socket) }
+                    catch (error: Throwable) { failure.set(error) }
+                }
+                val available = CountDownLatch(1)
+                try {
+                    synchronized(socket) {
+                        swap.start()
+                        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                        while (swap.state != Thread.State.BLOCKED && swap.isAlive && System.nanoTime() < until) Thread.yield()
+                        assertEquals(Thread.State.BLOCKED, swap.state)
+                        // Probe from a third thread so a regression fails with a timeout instead of deadlocking the suite.
+                        thread { synchronized(manager) { available.countDown() } }
+                        assertTrue("Role change held the manager while waiting for the socket", available.await(2, TimeUnit.SECONDS))
+                        assertTrue(manager.sendControlCommand(ControlCommandIdentifier.LISTENING_MODE.value,
+                            byteArrayOf(2), expectedSocket = socket))
+                    }
+                } finally { swap.join(2_000) }
+                assertFalse(swap.isAlive)
+                assertNull(failure.get())
+                val sent = fixture.shadow.output.bytes.toByteArray()
+                assertEquals(0x4f, sent[11 + 4].toInt())
+                device.disconnectControl()
+                assertFalse(socket.isConnected)
+            }
+        }
+    }
 
     @Test fun acceptedServiceRetiresBeforeTheExactAckAndPhysicalClose() = withTransport { fixture ->
         val manager = fixture.device.aacp

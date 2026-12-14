@@ -31,8 +31,14 @@ internal class BluetoothVolumeSync(
     }
     private class Observation(val owner: Any, var routeGeneration: Long, var healthyIndex: Int? = null,
         var variableSince: Long? = null, var lastAttempt: Long? = null,
-        var pendingCeiling: Int? = null, var pendingMaximum: Int? = null, var expectedVolume: Int? = null) {
-        fun abandon() { pendingCeiling = null; pendingMaximum = null; expectedVolume = null }
+        var pendingCeiling: Int? = null, var pendingMaximum: Int? = null,
+        var attemptedVolume: Int? = null, var confirmedRampLevel: Int? = null) {
+        fun abandon() {
+            pendingCeiling = null; pendingMaximum = null
+            attemptedVolume = null; confirmedRampLevel = null
+        }
+        fun abandonRamp() { if (confirmedRampLevel != null) abandon() }
+        fun confirmRamp(level: Int) { confirmedRampLevel = level; attemptedVolume = null }
     }
     private val observations = mutableMapOf<String, Observation>()
     private var closed = false
@@ -60,6 +66,7 @@ internal class BluetoothVolumeSync(
             val enrolled = observations[selected]?.takeIf { it.owner === owner }
                 ?: Observation(owner, routeGeneration).also { observations[selected] = it }
             if (enrolled.routeGeneration != routeGeneration) {
+                enrolled.abandonRamp()
                 enrolled.routeGeneration = routeGeneration
                 enrolled.variableSince = null
                 enrolled.lastAttempt = null
@@ -67,17 +74,27 @@ internal class BluetoothVolumeSync(
             enrolled
         }
         val generation = observation.routeGeneration
-        fun eligible(): Boolean = now() < deadline && runCatching {
-            stillCurrent() && granted()
-        }.getOrDefault(false) && synchronized(this) {
-            !closed && routeGeneration == generation && observations[selected] === observation
+        fun eligible(): Boolean {
+            if (now() >= deadline) return false
+            val current = runCatching { stillCurrent() && granted() }.getOrDefault(false) && synchronized(this) {
+                !closed && routeGeneration == generation && observations[selected] === observation
+            }
+            if (!current) observation.abandonRamp()
+            return current
         }
         fun read(): Snapshot? {
             if (!eligible()) return null
-            val value = audio.snapshot()
+            val value = try { audio.snapshot() } catch (error: Exception) {
+                observation.abandonRamp()
+                throw error
+            }
             val route = value.routes.singleOrNull()
-            if (!eligible() || value.mode != AudioManager.MODE_NORMAL) return null
-            if (route?.role != 2 || route.type != 8 || !route.address.equals(selected, true)) return null
+            val selectedOutput = route?.role == 2 && route.type == 8 && route.address.equals(selected, true)
+            if (value.mode != AudioManager.MODE_NORMAL || !selectedOutput) {
+                observation.abandonRamp()
+                return null
+            }
+            if (!eligible()) return null
             if (value.maximum <= 0 || value.volume !in 0..value.maximum) {
                 observation.abandon()
                 return null
@@ -86,9 +103,17 @@ internal class BluetoothVolumeSync(
         }
         try {
             val initial = read() ?: run { observation.variableSince = null; return false }
-            if (observation.pendingCeiling != null && (initial.volume != observation.expectedVolume ||
-                    initial.maximum != observation.pendingMaximum)) observation.abandon()
             val behavior = initial.routes.single().behavior
+            if (observation.pendingCeiling != null) {
+                // A failed ramp write can leave the confirmed step in place or complete late.
+                // Once we observe the new step, the previous level is a user override again.
+                val ramp = observation.confirmedRampLevel
+                val rampAllowed = ramp == null || behavior == 3
+                val ownedLevel = initial.volume == observation.attemptedVolume || initial.volume == ramp
+                if (initial.maximum != observation.pendingMaximum || !rampAllowed || !ownedLevel) {
+                    observation.abandon()
+                } else if (ramp != null) observation.confirmRamp(initial.volume)
+            }
             if (behavior != 0 && behavior != 3) {
                 observation.abandon()
                 observation.variableSince = null
@@ -107,7 +132,7 @@ internal class BluetoothVolumeSync(
                 val since = observation.variableSince ?: now().also { observation.variableSince = it }
                 if (now() - since < 500 || observation.lastAttempt?.let { now() - it < 30_000 } == true) return false
             }
-            if (!audio.syncEnabled(selected)) return false
+            if (!audio.syncEnabled(selected)) { observation.abandonRamp(); return false }
             val ceiling = minOf(observation.pendingCeiling ?: initial.volume, healthy,
                 (initial.maximum.toLong() * 44 / 100).toInt())
             val before = read() ?: return false
@@ -134,7 +159,7 @@ internal class BluetoothVolumeSync(
             var rampFrom = before.volume
             if (before.routes.single().behavior == 0) {
                 // Muting before restoring host gain avoids a burst from the earbuds' independent volume.
-                observation.expectedVolume = 0
+                observation.attemptedVolume = 0
                 if (before.volume != 0) {
                     if (!eligible()) return false
                     audio.setVolume(0)
@@ -151,15 +176,28 @@ internal class BluetoothVolumeSync(
                 if (!awaitMutedAbsolute(initial.maximum, observation, ::read)) return false
                 rampFrom = 0
             }
+            observation.confirmRamp(rampFrom)
             for (index in rampFrom + 1..ceiling) {
                 pause(40)
                 val current = read() ?: return false
                 if (current.volume != index - 1 || current.maximum != initial.maximum ||
                     current.routes.single().behavior != 3) { observation.abandon(); return false }
                 if (!eligible()) return false
-                observation.expectedVolume = index
-                audio.setVolume(index)
+                observation.attemptedVolume = index
+                try {
+                    audio.setVolume(index)
+                } catch (error: Exception) {
+                    // A failed call can still have changed the level. Observe it now so a
+                    // later user mute cannot look like the unchanged pre-write level.
+                    val actual = read()
+                    if (actual == null || actual.maximum != initial.maximum || actual.routes.single().behavior != 3)
+                        observation.abandon()
+                    else if (actual.volume == index) observation.confirmRamp(index)
+                    else if (actual.volume != index - 1) observation.abandon()
+                    throw error
+                }
                 if (awaitVolume(index, index - 1, 3) == null) return false
+                observation.confirmRamp(index)
             }
             observation.healthyIndex = ceiling
             observation.abandon()

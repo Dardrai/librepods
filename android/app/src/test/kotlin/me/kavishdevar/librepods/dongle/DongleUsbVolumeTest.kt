@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.shizuku.IPlaybackRecoveryOwner
 import me.kavishdevar.librepods.shizuku.IUsbAbsoluteVolumeEvents
 import me.kavishdevar.librepods.shizuku.IUsbAbsoluteVolumePolicy
@@ -464,6 +465,41 @@ class DongleUsbVolumeTest {
             assertTrue(h.latest.enabled); assertFalse(h.latest.failed)
             assertEquals(listOf(51), h.notifiedLevels); assertEquals(51, h.physical)
             assertTrue(h.setLevels.isEmpty()); assertFalse(h.steps.contains("root_release"))
+        }
+    }
+    @Test fun aNewerVolumeDownBeforeCommitCancelsAnUnsentIncrease() = runBlocking {
+        Harness().use { h ->
+            h.enable(true)
+            val commit = CompletableDeferred<Unit>()
+            h.beforeSet = { commit.await() }
+            h.hostVolume(127)
+            h.hostVolume(32)
+            assertTrue(h.setLevels.isEmpty())
+            commit.complete(Unit)
+            assertEquals(listOf(32), h.setLevels)
+            assertEquals(listOf(32 to 2L), h.notifyAttempts)
+            assertEquals(32, h.physical)
+            assertTrue(h.latest.enabled); assertFalse(h.latest.failed)
+        }
+    }
+    @Test fun aDuplicatePhysicalReportBeforeCommitBecomesTheBaselineAndCannotAcknowledgeTheWrite() = runBlocking {
+        Harness().use { h ->
+            h.enable(true)
+            var duplicate: DongleUsbVolume.Observation? = null
+            h.beforeSet = { h.revision++; duplicate = h.observation() }
+            // SET admission still reports the old 64. Only the subsequent read reports 32.
+            h.afterSet = { checkNotNull(duplicate) }
+            val readback = CompletableDeferred<Unit>()
+            var reads = 0
+            h.beforeRead = { reads++ }
+            h.beforeNotify = { _, _ -> readback.complete(Unit) }
+            h.hostVolume(32)
+            assertEquals(listOf(32), h.setLevels)
+            withTimeout(2_000) { readback.await() }
+            assertEquals(1, reads)
+            assertEquals(listOf(32 to 1L), h.notifyAttempts)
+            assertEquals(32, h.physical)
+            assertTrue(h.latest.enabled); assertFalse(h.latest.failed)
         }
     }
     @Test fun anExactOwnAcknowledgementPreservesTheNextQueuedHostSliderTarget() = runBlocking {

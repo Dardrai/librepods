@@ -3,6 +3,7 @@ package me.kavishdevar.librepods.core.bluetooth.aacp
 import com.google.protobuf.ByteString
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.AACPPacket
 import me.kavishdevar.librepods.core.bluetooth.aacp.packet.RTBuddyPacket
+import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorCommand
 import me.kavishdevar.librepods.core.bluetooth.aacp.rtbuddy.proto.SensorDataWX
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.SensorDataWxBuddyPayload
 import me.kavishdevar.librepods.core.data.apple.BuddyState
@@ -203,6 +204,36 @@ class SensorTransportTest {
             assertFalse(manager.setHeadTrackingEnabled(false))
             manager.close()
             assertEquals(retired, writes.size)
+        } finally { manager.close() }
+    }
+
+    @Test fun missedHeartReportsClearStaleReadingOnRetryAndStopOncePerAttempt() {
+        val inactive = CountDownLatch(1)
+        val states = CopyOnWriteArrayList<BuddyState>()
+        val controls = CopyOnWriteArrayList<Int>()
+        val sample = ByteArray(18).apply {
+            this[1] = 72; this[2] = 180.toByte(); this[15] = 0x10
+        }
+        val report = RTBuddyPacket.create(SensorDataWxBuddyPayload(SensorDataWX.newBuilder()
+            .setSeq(10).setLogType(3).setCommand(SensorCommand.newBuilder().setServiceValue(20)
+                .setPayload(ByteString.copyFrom(sample))).build())).rawPacket
+        var clock = 0L
+        lateinit var manager: RTBuddyManager
+        manager = RTBuddyManager({ true }, { packet ->
+            if (packet.size == 11 && packet[6].toInt() == 0x30) {
+                controls += packet[7].toInt()
+                if (controls.size == 1) manager.feed(report)
+            }
+            true
+        }, { true }, { 9 }, { _, _ -> }, {}, {}, {
+            states += it
+            if (it == BuddyState.INACTIVE) inactive.countDown()
+        }, sourceClockNanos = { clock += 12_000_000_000L; clock })
+        try {
+            assertTrue(manager.setHeartRateEnabled(true))
+            assertTrue(inactive.await(6, TimeUnit.SECONDS))
+            assertEquals(listOf(BuddyState.WAITING, BuddyState.ACTIVE, BuddyState.WAITING, BuddyState.INACTIVE), states)
+            assertEquals(listOf(1, 2, 1, 2), controls)
         } finally { manager.close() }
     }
 

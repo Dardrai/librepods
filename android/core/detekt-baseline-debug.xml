@@ -23,51 +23,76 @@
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$!current() || (freshSession &amp;&amp; !canRefreshHearingConfirmation(owner, mode)) || !matches(state.value)</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$!hearingAidSettingsWritable(baseline) || !hearingAidSettingsWritable(requested) || !requested.copyOfRange(0, 4).contentEquals(byteArrayOf(2, 2, 0x64, 0)) || metadata.value.model == AirPodsModel.UNKNOWN || BaseCapability.HEARING_AID !in AirPodsSpecs.getSpec(metadata.value.model).baseCapabilities || modes.enrolled != true || !modes.clinicalReportsKnown</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$!validATTValue(handle, requested) || !validATTValue(handle, baseline) || metadata.value.model == AirPodsModel.UNKNOWN || BaseCapability.LOUD_SOUND_REDUCTION !in AirPodsSpecs.getSpec(metadata.value.model).baseCapabilities</ID>
-    <ID>ComplexCondition:AppleDevice.kt:AppleDevice$event.pressType != StemPressType.LONG_PRESS || !rawHoldActions || holdActionSocket !== event.sourceSocket || !aacp.ownsAudioSocket(event.sourceSocket)</ID>
-    <ID>ComplexCondition:AppleDevice.kt:AppleDevice$expectedTransport != null &amp;&amp; transport !== expectedTransport || expectedSession != null &amp;&amp; snapshot.controlSession != expectedSession</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$freshSession &amp;&amp; current() &amp;&amp; canRefreshHearingConfirmation(owner, mode) &amp;&amp; aacp.captureSettingsSocket() !== transport</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$hearingLock.isLocked || attOperationPending || state.value.hearingModes.pending != null || state.value.accommodationsRequest.pending || !confirmationAudioIdle()</ID>
-    <ID>ComplexCondition:AppleDevice.kt:AppleDevice$it.present &amp;&amp; !it.isLive(now) &amp;&amp; (!connected || caseBatteryComponents[it.component] === it)</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$metadata.value.model == AirPodsModel.UNKNOWN || !receivedPlan.canStart(original) || snapshot.accommodationsRequest.editRevision != expectedEditRevision || !snapshot.accommodationsRequest.editable(original) || attOperationPending || snapshot.microphoneState.isActive || aacp.isMicrophoneRequested()</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$preset != null &amp;&amp; audiogram || (preset != null || audiogram) &amp;&amp; !att.available</ID>
     <ID>ComplexCondition:AppleDevice.kt:AppleDevice$settings.enabled &amp;&amp; (metadata.value.model == AirPodsModel.UNKNOWN || (BaseCapability.HEARING_AID in AirPodsSpecs.getSpec(metadata.value.model).baseCapabilities &amp;&amp; !modes.customTransparencyAllowed))</ID>
+    <ID>ComplexCondition:AppleDevice.kt:AppleDevice$snapshot.hearingRestoreUnconfirmed || expectedTransport != null &amp;&amp; transport !== expectedTransport || expectedSession != null &amp;&amp; snapshot.controlSession != expectedSession</ID>
     <ID>ComplexCondition:CallControls.kt:value == null || value.size !in 2..4 || value[0] != 0.toByte() || value.drop(2).any { it != 0.toByte() }</ID>
     <ID>ComplexCondition:CaseBatteryReport.kt:CaseBatteryReport.Companion$model != AirPodsModel.AIRPODS_PRO_3 || observedAt &lt; 0 || encryption.size != 16 || encryption.all { it == 0.toByte() }</ID>
     <ID>ComplexCondition:CaseBatteryReport.kt:CaseBatteryReport.Companion$plain[0] != 0x29.toByte() || plain[1] != 0x20.toByte() || listOf(8, 10, 11).any { plain[it] != 0.toByte() } || plain[2].toInt() and 0xf0 != 0 || (3..5).any { (plain[it].toInt() and 255) != 255 &amp;&amp; (plain[it].toInt() and 127) &gt; 100 }</ID>
     <ID>ComplexCondition:CaseMtic.kt:CaseMtic$section == Section.HEADER || section == Section.DESCRIPTOR || section == Section.METADATA &amp;&amp; readHealthMetadata</ID>
+    <ID>ComplexCondition:EarTipFit.kt:EarTipFit$!a.isFinite() || !b.isFinite() || !c.isFinite() || a &lt;= 0f || b &lt;= 0f || c &lt;= 0f</ID>
     <ID>ComplexCondition:FirmwareUpdateSession.kt:FirmwareUpdateSession$closed || asset != null || peers[peer.id] !== peer || peer.mtic !== mtic || !shouldExpirePassiveMtic()</ID>
+    <ID>ComplexCondition:HearingAccess.kt:!liveWearReport || hearingRestoreUnconfirmed || gainSwipeUnconfirmed || !localControlPermitted || hearingModes.pending != null || hearingModes.uncertain != null || accommodationsRequest.pending || accommodationsRequest.requested != null || accommodationsRequest.result == AccommodationsResult.UNCONFIRMED || hrmState != BuddyState.INACTIVE || headTrackingState != BuddyState.INACTIVE</ID>
+    <ID>ComplexCondition:HearingAccess.kt:HearingAccess$!fitting.contentEquals(att.readCharacteristic(ATTHandle.HEARING_AID, ::current)) || !transparency.contentEquals(att.readCharacteristic(ATTHandle.TRANSPARENCY, ::current)) || !current() || !sameControls(baseline)</ID>
     <ID>ComplexCondition:HearingAid.kt:data.size != 104 || data[0] != 2.toByte() || data[1] !in byteArrayOf(0, 2) || data[2] !in byteArrayOf(0x60, 0x64) || data[3] != 0.toByte()</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup$!shared &amp;&amp; (HearingChange.CURVES in changes || HearingChange.DESTINATIONS in changes) &amp;&amp; !validLegacyAccommodationsPacket(pme)</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup$custom &amp;&amp; shared || live.custom &amp;&amp; live.shared</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup$pair != live.pair || !support.contentEquals(live.support) || hearing[7] != live.hearing[7] || pme[9] != live.pme[9]</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup$shared &amp;&amp; (12 until 140).any { pme[it].toInt() != 0 } &amp;&amp; (HearingChange.CURVES in changes || HearingChange.SOURCE in changes)</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup.Companion$fitting[1].toInt() != 2 || parsed.leftConversationBoost != parsed.rightConversationBoost || transparency.size != 104 || parseTransparencySettingsResponse(transparency) == null || modes.enrolled != true || modes.hearingAidEnabled == null || modes.mediaAssistEnabled == null || !modes.clinicalReportsKnown || gain != null &amp;&amp; gain.toInt() !in 1..2</ID>
+    <ID>ComplexCondition:HearingBackup.kt:HearingBackup.Companion$modes.pending != null || modes.uncertain != null || state.controlSession &lt;= 0 || modes.hearingRevision &lt;= 0 || modes.assistRevision &lt;= 0 || modes.pmeRevision &lt;= 0 || state.gainSwipeUnconfirmed || HPS_GAIN_SWIPE in state.requestedControls || HEARING_AID_GENERIC in state.requestedControls</ID>
+    <ID>ComplexCondition:HearingDiagnosticHistory.kt:HearingDiagnosticHistory.Companion$!ear.completed || ear.generalStatus !in 0..1 || ear.componentFlags == null || stamp &lt;= 0 || stamp !in oldest..now.epochSecond</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$enabled &amp;&amp; (enrolled != true || gate != (hearing || voice || media))</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$mode == HearingMode.MEDIA_ASSIST &amp;&amp; (voice != enabled || media != enabled || uncertain == mode)</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$packet.size == 140 &amp;&amp; packet.take(9) == listOf&lt;Byte&gt;(4, 0, 4, 0, 0x53, 0, 0x84.toByte(), 0, 2) &amp;&amp; packet.sliceArray(9..11).all { (it.toInt() and 255) in 0..2 } &amp;&amp; ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN).let { values -&gt; (12 until 140 step 4).all { values.getFloat(it).isFinite() } }</ID>
     <ID>ComplexCondition:HearingModes.kt:HearingModes$packet.size &gt;= 9 &amp;&amp; packet.take(6) == listOf&lt;Byte&gt;(4, 0, 4, 0, 0x53, 0) &amp;&amp; !(packet.size == 10 &amp;&amp; packet.sliceArray(6..8).contentEquals(byteArrayOf(2, 0, 1)) &amp;&amp; packet[9] in byteArrayOf(1, 2))</ID>
-    <ID>ComplexCondition:LocalPreferenceEdits.kt:LocalPreferenceEdits$old.relativeConversationAwarenessVolumeEnabled != next.relativeConversationAwarenessVolumeEnabled || old.conversationAwarenessVolume != next.conversationAwarenessVolume || old.conversationAwarenessReducedVolume != next.conversationAwarenessReducedVolume || old.conversationAwarenessPauseMusicEnabled != next.conversationAwarenessPauseMusicEnabled</ID>
+    <ID>ComplexCondition:HearingRestore.kt:HearingRestore$changed.isEmpty() || !allowed.containsAll(changed) || step.field in remaining || step.field == HearingChange.SOURCE &amp;&amp; HearingChange.CURVES in remaining</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$active.owner !== provider || (frame.size !in 88..95 &amp;&amp; frame.size !in 20..46) || frame[6].toInt() != 0 || frame[7].toInt() != 0 || frame[8].toInt() != 16 || frame[9].toInt() != 0 || frame[10].toInt() != frame.size - 12 || frame[11].toInt() != 0</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$frame[next].toInt() != 58 || frame[next + 1].toInt() != 7 || frame[next + 2].toInt() != 8 || frame[next + 3].toInt() != active.owner.id || frame[next + 4].toInt() != 26 || frame[next + 5].toInt() != 3 || frame[next + 6].toInt() != 3 || frame[next + 8].toInt() !in 0..3</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$s?.name == "HostLibHID" &amp;&amp; s.accessory &amp;&amp; s.maxReportSize == 70L &amp;&amp; s.hid?.size == 313 &amp;&amp; MessageDigest.getInstance("SHA-256").digest(s.hid).contentEquals(DIGEST)</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$size == 70 &amp;&amp; id != 1 || size == 3 &amp;&amp; id != 3 || size == 2 &amp;&amp; id != 2 &amp;&amp; id != 4</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$stream.readTag() != 8 || stream.readUInt64() != active.owner.id.toLong() || stream.readTag() != 26 || stream.readUInt64() != length - 4</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter$type == 7L &amp;&amp; size == 3 &amp;&amp; tail &gt;= 9 &amp;&amp; count &lt; 3</ID>
+    <ID>ComplexCondition:HostLibMeter.kt:HostLibMeter.Window$size != 70 || u(0) != 1 || (u(1) != 0x1b &amp;&amp; u(1) != 0xfe)</ID>
+    <ID>ComplexCondition:MotionSourceTiming.kt:MotionDelivery$current == null || previous == null || current &lt; previous || elapsedNanos &lt;= 0</ID>
     <ID>ComplexCondition:MotionSourceTiming.kt:MotionSourceTiming$setting.serviceValue != selectedService || setting.setting != 2 || bytes.size() != 5 || bytes.byteAt(0) != 1.toByte()</ID>
     <ID>ComplexCondition:NearbyAirPods.kt:NearbyAirPods.InvitationProximity$candidate == null || candidate.address != address || (!candidate.admitted &amp;&amp; now - candidate.lastStrong &gt; MAX_GAP_MS)</ID>
     <ID>ComplexCondition:NearbyAirPods.kt:NearbyAirPods.InvitationProximity$event.modelId !in modelNames || address.isBlank() || now &lt; 0 || observations[event.modelId]?.let { now &lt;= it } == true</ID>
     <ID>ComplexCondition:NoiseModeCycle.kt:raw == null || raw.isEmpty() || raw.size &gt; 4 || raw.drop(1).any { it != 0.toByte() }</ID>
+    <ID>ComplexCondition:PacketSafety.kt:packet.size != 10 || !validAacpMessage(packet) || packet[4].toInt() != 0x4b || packet[6].toInt() != 2 || packet[7].toInt() != 0 || packet[8].toInt() != 1</ID>
     <ID>ComplexCondition:ProximityReport.kt:ProximityReport.Companion$observedAt &lt; 0 || !verifyRPA(address, irk) || encryption.size != 16 || encryption.all { it == 0.toByte() }</ID>
+    <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || !isCurrent() || !stems.spl.observed || remoteAllowed()</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || !isCurrent() || motionStopping || us !in 20_000..1_000_000 || us % 1000 != 0L</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || !isCurrent() || service !in 1..127 || value &lt; 0</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$closed || descriptorsRequested || !isCurrent() || remoteAllowed()</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$directedMotion &amp;&amp; !directedMotionRejected &amp;&amp; !motionStopping &amp;&amp; motionFifoAck == null &amp;&amp; lastMotion == 0L &amp;&amp; silence &gt;= DIRECTED_MOTION_TIMEOUT_MS</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$enabled &amp;&amp; us != null &amp;&amp; (us !in 5_000..1_000_000 || interval != us.microseconds)</ID>
+    <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$meter.run === window &amp;&amp; meter.provider === window.owner &amp;&amp; ready(playing = !room) &amp;&amp; window.healthy(now())</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$motionLive != null || suspended || !motionWanted || !isCurrent()</ID>
     <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$packet.kind == 2 &amp;&amp; packet.device == remoteService &amp;&amp; motionLive == packet.device &amp;&amp; packet.payload.size == 58 &amp;&amp; motionWanted &amp;&amp; !suspended &amp;&amp; !motionStopping</ID>
+    <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$suspended || owner.switching || owner.inCase || owner !== primary</ID>
+    <ID>ComplexCondition:RTBuddyManager.kt:RTBuddyManager$timerUncertain || trial in attemptedMeters || meter.run != null || !ready()</ID>
     <ID>ComplexCondition:RecentProximityReports.kt:RecentProximityReports$observedAt &lt; 0 || observedNanos &lt; 0 || observedNanos &gt; nowNanos || nowNanos - observedNanos &gt;= MAX_AGE_NANOS</ID>
-    <ID>ComplexCondition:SensorReports.kt:SensorReports$!((data.logType in setOf(1, 3) &amp;&amp; packed.size in setOf(58, 60)) || (data.logType == 5 &amp;&amp; packed.size == 58)) || packed[0].toInt() and 255 != service || packed[1] != 0.toByte()</ID>
     <ID>ComplexCondition:SensorReports.kt:SensorReports$bytes.size != 18 || bytes[1].toInt() and 255 !in 30..220 || bytes[2].toInt() and 255 &lt; 0x80 || HEART_TAILS.none { it.indices.all { index -&gt; it[index] == bytes[15 + index] } }</ID>
-    <ID>ComplexCondition:SensorReports.kt:SensorReports$bytes.size !in setOf(56, 58) || (bytes.size == 56 &amp;&amp; (motionService == null || bytes[0] != 1.toByte()))</ID>
-    <ID>ComplexCondition:SensorReports.kt:SensorReports$packed.isEmpty() &amp;&amp; data.hasCommand() &amp;&amp; data.logType in setOf(1, 3) &amp;&amp; data.command.serviceValue == service</ID>
     <ID>ComplexCondition:SmartRoutingPacket.kt:packet.size !in 16..1024 || !packet.copyOfRange(0, 6).contentEquals(byteArrayOf(4, 0, 4, 0, 0x11, 0)) || (packet[12].toInt() and 255 or ((packet[13].toInt() and 255) shl 8)) != packet.size - 14 || packet[14] != 1.toByte()</ID>
+    <ID>ComplexCondition:SplNoise.kt:SplReports$!instant.isFinite() || !steady.isFinite() || instant &lt;= -128 || steady &lt;= -128</ID>
+    <ID>ComplexCondition:SplNoise.kt:SplReports$data.logType != 1 &amp;&amp; data.logType != 3 &amp;&amp; data.logType != 5 &amp;&amp; data.logType != 7</ID>
+    <ID>ComplexCondition:SplNoise.kt:SplReports$sequence == lastSequence &amp;&amp; bands == latest.bandsDb &amp;&amp; instant == latest.instantaneousDbA &amp;&amp; steady == latest.stationaryDbA &amp;&amp; tone == latest.toneNoiseDb</ID>
+    <ID>ComplexCondition:SplRoom.kt:SplRoom$bandsDb.size != 8 || bandsDb.any { !it.isFinite() } || !instantaneousDbA.isFinite() || !stationaryDbA.isFinite()</ID>
+    <ID>ComplexCondition:StemReports.kt:StemReports$(!stemInput &amp;&amp; splService == null &amp;&amp; meter == null) || payload.size &lt;= 6</ID>
     <ID>ComplexCondition:Transparency.kt:transparencySettings.leftEQ.size != 8 || transparencySettings.rightEQ.size != 8 || (transparencySettings.ownVoiceAmplification != null &amp;&amp; baseline.size &lt; 104)</ID>
     <ID>ComplexCondition:Types.kt:(!battery.present || battery.status == BatteryStatus.UNKNOWN) &amp;&amp; retainUnavailable &amp;&amp; old != null &amp;&amp; old.status != BatteryStatus.UNKNOWN &amp;&amp; old.level in 0..100 &amp;&amp; old.observedAt != null</ID>
     <ID>ComplexCondition:Utils.kt:irk.size != 16 || irk.all { it == 0.toByte() } || !Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}").matches(addr) || addr.substring(0, 2).toInt(16) and 0xc0 != 0x40</ID>
     <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$@OptIn(ExperimentalStdlibApi::class) fun processPacket</ID>
+    <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$fun queueUiControl: Boolean</ID>
     <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$fun refreshControlSession: Boolean</ID>
     <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$fun sendControlCommand: Boolean</ID>
     <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$private fun connect: Boolean</ID>
     <ID>CyclomaticComplexMethod:AACPManager.kt:AACPManager$private suspend fun initializeConnection</ID>
+    <ID>CyclomaticComplexMethod:ATTManager.kt:ATTManager$internal suspend fun withSilentMode: SilentModeResult</ID>
     <ID>CyclomaticComplexMethod:ATTManager.kt:ATTManager$internal suspend fun writeCharacteristic: Boolean</ID>
     <ID>CyclomaticComplexMethod:ATTManager.kt:ATTManager$private suspend fun connect: Session?</ID>
     <ID>CyclomaticComplexMethod:ATTProtocol.kt:ATTBearer$fun receive</ID>
@@ -77,29 +102,46 @@
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$private fun receiveNearbyBattery</ID>
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$private suspend fun readATTCharacteristic: ByteArray?</ID>
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$private suspend fun setHearingMode: Boolean</ID>
+    <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$suspend fun checkNoise: NoiseCheck</ID>
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$suspend fun setAccommodations: AccommodationsResult</ID>
     <ID>CyclomaticComplexMethod:AppleDevice.kt:AppleDevice$suspend fun writeATTCharacteristic: Boolean</ID>
     <ID>CyclomaticComplexMethod:CaseBatteryReport.kt:CaseBatteryReport.Companion$fun decode: CaseBatteryReport?</ID>
     <ID>CyclomaticComplexMethod:CaseMtic.kt:CaseMtic$private fun advance</ID>
     <ID>CyclomaticComplexMethod:FirmwareUpdateSession.kt:FirmwareUpdateSession$private fun receiveMticRange: Boolean</ID>
-    <ID>CyclomaticComplexMethod:GestureDetector.kt:GestureDetector$fun processHeadOrientation: Unit</ID>
-    <ID>CyclomaticComplexMethod:GestureDetector.kt:GestureDetector$private fun processDirectionChanges: Boolean?</ID>
     <ID>CyclomaticComplexMethod:GestureFeedback.kt:GestureFeedback$fun playDirectional</ID>
+    <ID>CyclomaticComplexMethod:HearingAccess.kt:HearingAccess$suspend fun apply: Boolean</ID>
+    <ID>CyclomaticComplexMethod:HearingAccess.kt:HearingAccess$suspend fun read: HearingBackup?</ID>
+    <ID>CyclomaticComplexMethod:HearingBackup.kt:HearingBackup$fun restorableFrom: Boolean</ID>
+    <ID>CyclomaticComplexMethod:HearingBackup.kt:HearingBackup.Companion$internal fun capture: HearingBackup?</ID>
+    <ID>CyclomaticComplexMethod:HearingBackup.kt:HearingBackup.Companion$private fun checked: HearingBackup?</ID>
+    <ID>CyclomaticComplexMethod:HearingDiagnosticHistory.kt:HearingDiagnosticHistory.Companion$fun observe: HearingDiagnosticHistory?</ID>
     <ID>CyclomaticComplexMethod:HearingModes.kt:HearingModes$fun plan: HearingModePlan?</ID>
     <ID>CyclomaticComplexMethod:HearingModes.kt:HearingModes$fun withReport: HearingModes</ID>
+    <ID>CyclomaticComplexMethod:HearingRestore.kt:HearingRestore$suspend fun run: HearingRestoreResult</ID>
+    <ID>CyclomaticComplexMethod:HostLibMeter.kt:HostLibMeter$fun inspectRejectedFrame</ID>
+    <ID>CyclomaticComplexMethod:HostLibMeter.kt:HostLibMeter.Window$fun input</ID>
     <ID>CyclomaticComplexMethod:InformationPacket.kt:InformationPacket.Companion$fun parse: InformationPacket</ID>
     <ID>CyclomaticComplexMethod:MotionSourceTiming.kt:MotionSourceTiming$@Synchronized fun motionPublished</ID>
     <ID>CyclomaticComplexMethod:MticBatteryHealth.kt:MticBatteryHealth.Companion$fun layout: MticBatteryHealth?</ID>
     <ID>CyclomaticComplexMethod:NearbyAirPods.kt:NearbyAirPods.InvitationProximity$fun observe: Boolean</ID>
+    <ID>CyclomaticComplexMethod:PlaybackMeter.kt:PlaybackMeterMode$suspend fun run</ID>
+    <ID>CyclomaticComplexMethod:PlaybackMeter.kt:suspend fun AppleDevice.checkPlaybackMeter: PlaybackMeterReport</ID>
     <ID>CyclomaticComplexMethod:ProximityReport.kt:ProximityReport.Companion$fun decode: ProximityReport?</ID>
+    <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$internal suspend fun checkHostMeter: String</ID>
     <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun feedLocked</ID>
     <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun receiveRemote</ID>
+    <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun receiveStemPacket</ID>
     <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun startHeartCampaign</ID>
     <ID>CyclomaticComplexMethod:RTBuddyManager.kt:RTBuddyManager$private fun startMotion</ID>
-    <ID>CyclomaticComplexMethod:SensorDescriptorLayout.kt:SensorDescriptorLayout$fun parse: Kind?</ID>
     <ID>CyclomaticComplexMethod:SensorFrames.kt:SensorFrames$fun feed: List&lt;ByteArray&gt;</ID>
     <ID>CyclomaticComplexMethod:SensorReports.kt:SensorReports$private fun discover: Int</ID>
-    <ID>CyclomaticComplexMethod:SensorReports.kt:SensorReports$private fun motion: Motion?</ID>
+    <ID>CyclomaticComplexMethod:SilentMeter.kt:SilentMeter$suspend fun run</ID>
+    <ID>CyclomaticComplexMethod:SilentMeter.kt:suspend fun AppleDevice.checkSilentMeter: SilentMeterResult</ID>
+    <ID>CyclomaticComplexMethod:SplNoise.kt:SplReports$fun input</ID>
+    <ID>CyclomaticComplexMethod:SplRoom.kt:SplRoom$fun update</ID>
+    <ID>CyclomaticComplexMethod:SplWindow.kt:SplWindow$suspend fun measure: NoiseCheck</ID>
+    <ID>CyclomaticComplexMethod:StemReports.kt:StemReports$fun receive</ID>
+    <ID>CyclomaticComplexMethod:StemReports.kt:StemReports$private fun readInput</ID>
     <ID>CyclomaticComplexMethod:Transparency.kt:TransparencySettings$override fun equals: Boolean</ID>
     <ID>CyclomaticComplexMethod:Transparency.kt:fun parseTransparencySettingsResponse: TransparencySettings?</ID>
     <ID>DoubleMutabilityForCollection:HeadOrientation.kt:HeadTracking.Read$private var earlier: MutableList&lt;MotionSample&gt;? = null</ID>
@@ -114,27 +156,39 @@
     <ID>LargeClass:AACPManager.kt:AACPManager</ID>
     <ID>LargeClass:AppleDevice.kt:AppleDevice : Device</ID>
     <ID>LargeClass:FirmwareUpdateSession.kt:FirmwareUpdateSession</ID>
+    <ID>LargeClass:RTBuddyManager.kt:RTBuddyManager : AutoCloseable</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$@OptIn(ExperimentalStdlibApi::class) fun processPacket</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$fun sendControlCommand: Boolean</ID>
     <ID>LongMethod:AACPManager.kt:AACPManager$private fun connect: Boolean</ID>
-    <ID>LongMethod:AACPManager.kt:AACPManager$private fun disconnectInternal: Boolean</ID>
+    <ID>LongMethod:AACPManager.kt:AACPManager$private fun createSensorSession: RTBuddyManager</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$private suspend fun setHearingMode: Boolean</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$suspend fun setAccommodations: AccommodationsResult</ID>
     <ID>LongMethod:AppleDevice.kt:AppleDevice$suspend fun writeATTCharacteristic: Boolean</ID>
+    <ID>LongMethod:RTBuddyManager.kt:RTBuddyManager$internal suspend fun checkHostMeter: String</ID>
+    <ID>LongMethod:RTBuddyManager.kt:RTBuddyManager$private fun feedLocked</ID>
     <ID>LongParameterList:Accommodations.kt:ReceivedAccommodations</ID>
-    <ID>LongParameterList:MticBatteryHealth.kt:MticBatteryHealth$private fun collectField</ID>
+    <ID>LongParameterList:HearingBackup.kt:HearingBackup</ID>
+    <ID>LongParameterList:HearingBackup.kt:HearingBackup.Companion$private fun checked: HearingBackup?</ID>
     <ID>LongParameterList:MticBatteryHealth.kt:MticBatteryHealth</ID>
+    <ID>LongParameterList:MticBatteryHealth.kt:MticBatteryHealth$private fun collectField</ID>
     <ID>LongParameterList:RTBuddyManager.kt:RTBuddyManager</ID>
+    <ID>LongParameterList:StemGestureSession.kt:StemGestureSession$fun configure: Boolean</ID>
+    <ID>LongParameterList:StemReports.kt:StemReports$private fun readInput</ID>
+    <ID>LongParameterList:StemReports.kt:StemReports$private fun receiveInputs</ID>
     <ID>LoopWithTooManyJumpStatements:AACPManager.kt:AACPManager$while</ID>
+    <ID>LoopWithTooManyJumpStatements:AACPManager.kt:AACPManager.UiWriter$while</ID>
     <ID>LoopWithTooManyJumpStatements:AppleDevice.kt:AppleDevice$while</ID>
     <ID>LoopWithTooManyJumpStatements:RTBuddyManager.kt:RTBuddyManager$for</ID>
+    <ID>LoopWithTooManyJumpStatements:RTBuddyManager.kt:RTBuddyManager$while</ID>
     <ID>LoopWithTooManyJumpStatements:SensorFrames.kt:SensorFrames$while</ID>
+    <ID>LoopWithTooManyJumpStatements:SplWindow.kt:SplWindow$while</ID>
     <ID>MapGetWithNotNullAssertionOperator:AirPods.kt:AirPodsSpecs$specs[AirPodsModel.UNKNOWN]!!</ID>
     <ID>MemberNameEqualsClassName:NearbyAirPods.kt:NearbyAirPods.Visits$private val visits = mutableMapOf&lt;Int, Visit&gt;()</ID>
+    <ID>NestedBlockDepth:RTBuddyManager.kt:RTBuddyManager$internal suspend fun checkHostMeter: String</ID>
+    <ID>NestedBlockDepth:StemReports.kt:StemReports$private fun receiveInputs</ID>
     <ID>NoNameShadowing:AACPManager.kt:AACPManager$packet</ID>
     <ID>NoNameShadowing:AACPManager.kt:AACPManager${ it.capability == capability }</ID>
     <ID>NoNameShadowing:AACPManager.kt:AACPManager${ it.copy(aacpPackets = it.aacpPackets + controlCommandPacket, hearingModes = it.hearingModes.withReport(packet), controlSession = connectionEpoch.get() + 1) }</ID>
-    <ID>NoNameShadowing:ATTProtocol.kt:{ it.uuid?.attBytes()?.contentEquals(page.copyOfRange(offset + 5, offset + each)) == true }</ID>
     <ID>NoNameShadowing:InformationPacket.kt:InformationPacket.Companion${ Character.isISOControl(it) }</ID>
     <ID>NoNameShadowing:MagicKeysResponsePacket.kt:MagicKeyResponsePacket.Companion${ it != 0.toByte() }</ID>
     <ID>NoNameShadowing:MagicKeysResponsePacket.kt:MagicKeyResponsePacket.Companion${ it.value.toInt() == type }</ID>
@@ -142,15 +196,19 @@
     <ID>PrintStackTrace:Device.kt:Device.&lt;no name provided&gt;$e</ID>
     <ID>SuspendFunSwallowedCancellation:ATTManager.kt:ATTManager$catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) { retire(active); throw error } // ATT error codes are useful for authorization diagnostics; never log characteristic values. Log.d("ATTManager", if (error is ATTFailure) error.message else "ATT connection unavailable: ${error.javaClass.simpleName}") retire(active, retryable(error)) null }</ID>
     <ID>SuspendFunSwallowedCancellation:AppleDevice.kt:AppleDevice$catch (cancelled: CancellationException) { if (current() &amp;&amp; att.canRetryRead()) { initial.attempted -= handle initial.retryAfter = System.nanoTime() / 1_000_000 + 5_000 } throw cancelled }</ID>
+    <ID>SuspendFunSwallowedCancellation:PlaybackMeter.kt:PlaybackMeterMode$catch (e: Exception) { // Let the ATT owner verify Off before the player considers a volume restore. failure = e }</ID>
     <ID>SwallowedException:AACPManager.kt:AACPManager$_: IllegalArgumentException</ID>
     <ID>SwallowedException:AACPManager.kt:AACPManager$e: Exception</ID>
+    <ID>SwallowedException:ATTManager.kt:ATTManager$_: ATTFailure</ID>
+    <ID>SwallowedException:ATTManager.kt:ATTManager$_: IOException</ID>
     <ID>SwallowedException:CaseBatteryReport.kt:CaseBatteryReport.Companion$_: Exception</ID>
     <ID>SwallowedException:CaseInfoReport.kt:_: Exception</ID>
+    <ID>SwallowedException:EarTipFitCheck.kt:_: FitInterrupted</ID>
+    <ID>SwallowedException:HearingRestore.kt:HearingRestore$_: Exception</ID>
+    <ID>SwallowedException:HostLibMeter.kt:HostLibMeter$_: IOException</ID>
     <ID>SwallowedException:Opack.kt:Opack$_: IllegalArgumentException</ID>
     <ID>SwallowedException:ProximityReport.kt:ProximityReport.Companion$_: Exception</ID>
     <ID>SwallowedException:RTBuddyManager.kt:RTBuddyManager$_: Exception</ID>
-    <ID>SwallowedException:SensorDescriptorLayout.kt:SensorDescriptorLayout$_: IllegalArgumentException</ID>
-    <ID>SwallowedException:SensorDescriptorLayout.kt:SensorDescriptorLayout$_: IllegalStateException</ID>
     <ID>ThrowsCount:AACPManager.kt:AACPManager$fun parseCapabilitiesResponse: Set&lt;CapabilityEntry&gt;</ID>
     <ID>ThrowsCount:ATTManager.kt:ATTManager$private fun read: ByteArray?</ID>
     <ID>ThrowsCount:ATTManager.kt:ATTManager$private suspend fun connect: Session?</ID>
@@ -166,12 +224,14 @@
     <ID>TooGenericExceptionCaught:CaseInfoReport.kt:_: Exception</ID>
     <ID>TooGenericExceptionCaught:Device.kt:Device.&lt;no name provided&gt;$e: Exception</ID>
     <ID>TooGenericExceptionCaught:GestureDetector.kt:GestureDetector$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:LocalPreferenceEdits.kt:LocalPreferenceEdits$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:HearingRestore.kt:HearingRestore$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:PlaybackMeter.kt:PlaybackMeterMode$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ProximityReport.kt:ProximityReport.Companion$_: Exception</ID>
     <ID>TooGenericExceptionCaught:RTBuddyManager.kt:RTBuddyManager$_: Exception</ID>
     <ID>TooGenericExceptionCaught:Utils.kt:e: Exception</ID>
     <ID>TooManyFunctions:AACPManager.kt:AACPManager</ID>
     <ID>TooManyFunctions:AppleDevice.kt:AppleDevice : Device</ID>
+    <ID>TooManyFunctions:RTBuddyManager.kt:RTBuddyManager : AutoCloseable</ID>
     <ID>UnsafeCallOnNullableType:ATTManager.kt:ATTManager$active.bearer!!</ID>
     <ID>UnsafeCallOnNullableType:AirPods.kt:AirPodsSpecs$specs[AirPodsModel.UNKNOWN]!!</ID>
     <ID>UnsafeCallOnNullableType:AppleDevice.kt:AppleDevice$incoming.observedAt!!</ID>
@@ -180,7 +240,6 @@
     <ID>UnsafeCallOnNullableType:HearingModes.kt:HearingModes$hearingReport!!</ID>
     <ID>UnsafeCallOnNullableType:HearingModes.kt:HearingModes$pmeReport!!</ID>
     <ID>UnusedImport:AACPManager.kt:import java.nio.ByteOrder</ID>
-    <ID>UnusedImport:AppleDevice.kt:import me.kavishdevar.librepods.core.bluetooth.aacp.publishForTransport</ID>
     <ID>UnusedImport:Types.kt:import kotlinx.serialization.Serializable</ID>
     <ID>UnusedImport:Types.kt:import me.kavishdevar.librepods.core.utils.redactMac</ID>
     <ID>UnusedVariable:BatteryInfoPacket.kt:BatteryInfoPacket.Companion$i</ID>

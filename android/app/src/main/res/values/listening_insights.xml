@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="insights_title">Listening insights</string>
+    <string name="insights_empty">No reports yet for noise control, Personalized Volume or Conversation Awareness.</string>
+    <string name="insights_about">Each section shows one report. Times show when the phone received it. The activity may be older.</string>
+    <string name="insights_missing">No report yet</string>
+    <string name="insights_received">Received %1$s</string>
+    <string name="insights_retired">Previous connection · %1$s</string>
+    <string name="insights_stale">Previous route · %1$s</string>
+    <string name="insights_noise">Noise control</string>
+    <string name="insights_adaptations">Adaptations</string>
+    <string name="insights_freezes">Freezes</string>
+    <string name="insights_raw">Raw values · Noise %1$d · Attenuation %2$d · Wind %3$d</string>
+    <string name="insights_prior_noise">Earlier report · Adaptations %1$d · Freezes %2$d</string>
+    <string name="insights_manual">Manual</string>
+    <string name="insights_automatic">Automatic</string>
+    <string name="insights_undos">Undos</string>
+    <string name="insights_prior_volume">Earlier report · Manual %1$d · Automatic %2$d · Undos %3$d</string>
+    <string name="insights_duration">Duration</string>
+    <string name="insights_mode_change">Mode change</string>
+    <string name="insights_false_changes">False transitions</string>
+    <string name="insights_seconds">%1$d s</string>
+    <string name="insights_millis">%1$d ms</string>
+    <string name="insights_prior_conversation">Earlier report · Duration %1$d s · Mode change %2$d ms</string>
+    <string name="insights_daily_details">Triggers %1$d · Conversation %2$d s · Pauses %3$d (%4$d s)</string>
+</resources>

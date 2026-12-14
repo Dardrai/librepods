@@ -6,6 +6,17 @@
 #include <array>
 #include <cstring>
 #include <mutex>
+#if LIBREPODS_HEARING_BENCH
+#include "owned_fdk_encoder.h"
+#include "seal_observer.h"
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <thread>
+#include <pthread.h>
+#include <android/log.h>
+#include <jni.h>
+#endif
 #if LIBREPODS_RTP_TRIAL
 #include "pixel17_rtp_trial.h"
 #include "rtp_overwait.h"
@@ -71,8 +82,8 @@ std::mutex health_mutex;
 EncoderHealth health;
 // Writers own mutex first; readers never acquire mutex while holding health_mutex.
 // Keep native calls and codec work outside this short publication lock.
-void publish_health_locked(bool transitioning = false) {
-    EncoderHealth next{state.status.generation, state.status.active && !transitioning, state.status.failed, {}};
+void publish_health_locked(bool resetting = false) {
+    EncoderHealth next{state.status.generation, state.status.active && !resetting, state.status.failed, {}, resetting};
     std::memcpy(next.peer, state.status.peer, sizeof(next.peer));
     std::lock_guard<std::mutex> lock(health_mutex);
     health = next;
@@ -172,6 +183,9 @@ bool trial_holds_source(uint64_t now_us, uint64_t callback_us) {
 }
 #endif
 uint64_t real_us() { return state.host.monotonic_us ? state.host.monotonic_us() : 0; }
+#if LIBREPODS_HEARING_BENCH
+#include "hearing_bench.inc"
+#endif
 struct StageTiming {
     uint64_t& maximum;
     uint64_t* slow_calls;
@@ -369,6 +383,9 @@ bool default_peer_params(const void* peer, uint16_t* mtu) {
     return true;
 }
 void retire_locked(bool failed) {
+#if LIBREPODS_HEARING_BENCH
+    HearingTrial::invalidate();
+#endif
     state.status.active = false;
     state.status.failed = failed;
     publish_health_locked();
@@ -385,6 +402,9 @@ bool compact_primer() {
     return state.host.compact_silence_primer && state.config.bitrate == kDefaultBitrate;
 }
 void restart_clock_locked(bool new_transport = false) {
+#if LIBREPODS_HEARING_BENCH
+    HearingTrial::invalidate();
+#endif
     stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::FeedingReset);
     state.filled = state.queued = 0;
     state.staged.size = 0;
@@ -460,7 +480,7 @@ void reset() {
         std::lock_guard<std::mutex> lock(mutex);
         if (!state.status.active) return;
         ++state.status.generation;
-        publish_health_locked(/*transitioning=*/true);
+        publish_health_locked(/*resetting=*/true);
         if (eld_fdk_reset(state.encoder) != ELD_FDK_OK) {
             retire_locked(true);
             failed = state.host.failed;
@@ -733,7 +753,10 @@ void send_frames(uint64_t now_us) {
                                 stop_clock(EncoderClockPhase::Cancelled, real_us(), EncoderClockStopReason::Underflow);
                             } else {
                                 ++state.status.underflows;
-                                if (!attempt && !continuity.underflow_run && recover_pcm_stall && continuity.last_media_us &&
+                                // A late first read can increment the streak without admitting a
+                                // shortage. Start the bounded window on the first eligible miss.
+                                if (!attempt && !state.pcm_stall_due_us && (bounded_reads || !continuity.underflow_run) &&
+                                    recover_pcm_stall && continuity.last_media_us &&
                                     !state.pcm_recovery_due_us && !clock_pending() && !state.staged.size &&
                                     (now_us < state.due_us ? bounded_reads : now_us - state.due_us <= kPeriodUs))
                                     state.pcm_stall_due_us = state.due_us;
@@ -768,8 +791,13 @@ void send_frames(uint64_t now_us) {
             if (!fatal && !draining) {
                 {
                     const StageTiming timing(state.status.encode_max_us);
+                    auto* selected = state.encoder;
+#if LIBREPODS_HEARING_BENCH
+                    selected = HearingTrial::select(state.pcm_q31.data(), !priming && !pair &&
+                        state.config.pcm_sample_bytes==4 && state.status.bitrate==HearingTrial::Rate);
+#endif
                     fatal = (state.config.pcm_sample_bytes == 4 ?
-                        eld_fdk_encode_q31(state.encoder, state.pcm_q31.data(), kFrameSamples,
+                        eld_fdk_encode_q31(selected, state.pcm_q31.data(), kFrameSamples,
                             au.data.data(), au.data.size(), &au.size) :
                         eld_fdk_encode(state.encoder, state.pcm.data(), kFrameSamples,
                             au.data.data(), au.data.size(), &au.size)) != ELD_FDK_OK;
@@ -777,6 +805,9 @@ void send_frames(uint64_t now_us) {
                 state.filled = 0;
             }
             if (!fatal && au.size == 0) {
+#if LIBREPODS_HEARING_BENCH
+                HearingTrial::invalidate();
+#endif
                 // This streak can reset after an earlier successful AU in the
                 // same callback. Record the occurrence before any reset.
                 trace.event.flags |= encoder_event_bit(EncoderEventFlag::EmptyOutput);
@@ -872,6 +903,9 @@ void send_frames(uint64_t now_us) {
                             accepted = state.enqueue(packet, frames,
                                 frames * kFrameSamples * kChannels * state.config.pcm_sample_bytes);
                         }
+#if LIBREPODS_HEARING_BENCH
+                        HearingTrial::accepted(au, accepted && frames==1 && !draining);
+#endif
                         ++produced;
 #if LIBREPODS_RTP_TRIAL
                         if (trial.awaiting_packet) {
@@ -1059,7 +1093,10 @@ uint64_t encoder_clock_begin_checked(const uint8_t* peer,size_t size,uint64_t ge
     else if(!last_media || now_us<last_media || now_us-last_media>2*kPeriodUs)
         result.reason=EncoderClockRejection::MediaAge;
     else if(!state.due_us) result.reason=EncoderClockRejection::NoDeadline;
-    else if(now_us>state.due_us && now_us-state.due_us>2000) result.reason=EncoderClockRejection::DueDebt;
+    // An empty read has no partial bytes but can still owe a source slot.
+    // DueDebt lets the Game host retry after accepted media repays it.
+    else if((state.host.try_read_pcm && state.pcm_stall_due_us) ||
+            (now_us>state.due_us && now_us-state.due_us>2000)) result.reason=EncoderClockRejection::DueDebt;
     else if(state.queued>=12) result.reason=EncoderClockRejection::QueueFull;
     else if(now_us>UINT64_MAX-kClockSafeguardUs || state.clock_serial==UINT64_MAX) result.reason=EncoderClockRejection::Range;
     if(admission) *admission=result;
@@ -1110,3 +1147,15 @@ void encoder_fail_route() {
     if (failed) failed(generation);
 }
 }
+#if LIBREPODS_HEARING_BENCH
+extern "C" JNIEXPORT jlong JNICALL
+Java_me_kavishdevar_librepods_utils_NativeBridge_hearingBench(JNIEnv* env,jobject,jlong owner,jbyteArray peer,jint trial) {
+    uint8_t address[6]{};
+    if (trial) {
+        if(!peer || env->GetArrayLength(peer)!=6) return -1;
+        env->GetByteArrayRegion(peer,0,6,reinterpret_cast<jbyte*>(address));
+        if(env->ExceptionCheck()) return -1;
+    }
+    return eld::HearingTrial::request(owner,address,trial);
+}
+#endif

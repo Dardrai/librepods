@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
@@ -11,6 +14,10 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ChargeToFullOutcome
 import me.kavishdevar.librepods.core.devices.ChargeToFullResult
+import me.kavishdevar.librepods.core.devices.BatteryComponent
+import me.kavishdevar.librepods.core.devices.Battery
+import me.kavishdevar.librepods.core.devices.BatteryStatus
+import me.kavishdevar.librepods.core.devices.recentReadings
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import org.junit.Assert.*
 import org.junit.Test
@@ -37,6 +44,30 @@ import kotlin.concurrent.thread
 @Config(sdk = [37], application = Application::class, shadows = [ChargeToFullSocketShadow::class])
 class AacpChargeToFullTest {
     private val id = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
+
+    @Test fun requestSeparatesOriginalLevelsFromLaterReportsAndDoesNotTriggerMoreWrites() = withTransport { fixture ->
+        val device = fixture.device
+        device.aacp.processPacket(byteArrayOf(4, 0, 4, 0, 4, 0, 1, 2, 0, 63, 1, 0), fixture.socket)
+        val component = BatteryComponent.RIGHT
+        val result = device.aacp.requestChargeToFull(device.state.value.controlSession)
+        assertEquals(mapOf(component to 63), result.startingLevels)
+        assertTrue(result.recentReadings(device.state.value.battery, System.currentTimeMillis()).isEmpty())
+        assertEquals(3, fixture.writer.frames.size)
+        // The case usually advertises after the earbud socket closes. Use explicit scan
+        // timestamps so this also exercises a delayed report containing the old level.
+        device.aacp.disconnect(fixture.socket)
+        val receipt = requireNotNull(device.aacp.chargeToFullRequest.value)
+        val sent = requireNotNull(receipt.sentAtMillis)
+        fun report(level: Int, at: Long) = device.receiveCaseBattery(
+            setOf(Battery(component, level, BatteryStatus.CHARGING, at)), at)
+        report(63, sent)
+        assertTrue(receipt.recentReadings(device.state.value.battery, sent + 1_000).isEmpty())
+        report(67, sent + 1_000)
+        val reading = receipt.recentReadings(device.state.value.battery, sent + 1_000).single()
+        assertEquals(63, reading.startingLevel)
+        assertEquals(67, reading.battery.level)
+        assertEquals(1, fixture.writer.frames.count { it[4].toInt() == 0x59 })
+    }
 
     @Test fun supportedRequestWritesAllThreePacketsInOrderWithoutChangingSavedOrReportedPreference() = withTransport { fixture ->
         val device = fixture.device
@@ -159,10 +190,38 @@ class AacpChargeToFullTest {
         } finally { manager.disconnect(replacement); replacement.close() }
     }
 
+    @Test fun queuedAndWritingChargeLimitBlockFullChargeUntilThePreferenceIsConfirmed() = withTransport { fixture ->
+        val manager = fixture.device.aacp
+        val session = fixture.device.state.value.controlSession
+        enableUiQueue(manager)
+        val duringWrite = AtomicReference<ChargeToFullOutcome?>()
+        val nextWrite = CountDownLatch(1)
+        fixture.writer.beforeWrite = { index ->
+            if (index == 0) duringWrite.set(manager.requestChargeToFull(session).outcome)
+            if (index == 1) nextWrite.countDown()
+        }
+        synchronized(fixture.socket) {
+            assertTrue(manager.queueUiControl(id, byteArrayOf(2)))
+            assertEquals(ChargeToFullOutcome.NOT_READY, manager.requestChargeToFull(session).outcome)
+            assertTrue(fixture.writer.frames.isEmpty())
+            assertTrue(manager.queueUiControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG, byteArrayOf(1)))
+        }
+        assertTrue(nextWrite.await(2, TimeUnit.SECONDS))
+        assertEquals(ChargeToFullOutcome.NOT_READY, duringWrite.get())
+        assertEquals(ChargeToFullOutcome.NOT_READY, manager.requestChargeToFull(session).outcome)
+        assertEquals(listOf(0x09, 0x09), fixture.writer.frames.map { it[4].toInt() })
+        assertNull(manager.chargeToFullRequest.value)
+        reportLimit(manager, fixture.socket, 2)
+        assertEquals(ChargeToFullOutcome.CHARGE_LIMIT_NOT_ENABLED, manager.requestChargeToFull(session).outcome)
+        reportLimit(manager, fixture.socket, 1)
+        assertEquals(ChargeToFullOutcome.SENT, manager.requestChargeToFull(session).outcome)
+    }
+
     @Test fun concurrentRequestsAreRejectedAndDisconnectCanAbortABlockedWrite() = withTransport { fixture ->
         val entered = CountDownLatch(1)
         val closed = CountDownLatch(1)
         val manager = fixture.device.aacp
+        enableUiQueue(manager)
         val session = fixture.device.state.value.controlSession
         fixture.shadow.onClose = { closed.countDown() }
         fixture.writer.beforeWrite = {
@@ -175,6 +234,7 @@ class AacpChargeToFullTest {
         try {
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             assertEquals(ChargeToFullOutcome.BUSY, manager.requestChargeToFull(session).outcome)
+            assertFalse(manager.queueUiControl(id, byteArrayOf(2)))
             assertTrue(manager.disconnect(fixture.socket))
             worker.join(2_000)
             assertFalse(worker.isAlive)
@@ -199,6 +259,11 @@ class AacpChargeToFullTest {
         prepare(device, socket, accepted)
         try { test(Fixture(device, socket)) }
         finally { device.aacp.disconnect(); socket.close() }
+    }
+
+    private fun enableUiQueue(manager: AACPManager) {
+        AACPManager::class.java.getDeclaredField("connectionScope").apply { isAccessible = true }
+            .set(manager, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     private fun prepare(device: AppleDevice, socket: BluetoothSocket, accepted: Boolean) {

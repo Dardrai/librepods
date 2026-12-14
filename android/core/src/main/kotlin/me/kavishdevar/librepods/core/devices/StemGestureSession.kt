@@ -11,7 +11,7 @@ internal class StemGestureSession<T : Any>(
     private val supportsScrolling: () -> Boolean = { true },
 ) {
     private data class ExecutionSnapshot<T : Any>(val token: T, val epoch: Long, val plan: StemGesturePlan,
-                                                val foregroundAppPackage: String?)
+        val foregroundAppPackage: String?, val ownerGeneration: Long, val revision: Long)
 
     private var transport: T? = null
     private var session = 0L
@@ -24,6 +24,10 @@ internal class StemGestureSession<T : Any>(
     private var buttonSendBaselinePending = false
     @Volatile private var buttonSendOwner: T? = null
     @Volatile private var execution: ExecutionSnapshot<T>? = null
+    private var lastRevision = 0L
+    val bindingRevision: Long? get() = execution?.revision
+    val executionGeneration: Long? get() = execution?.ownerGeneration
+    val contextOwnerGeneration: Long get() = context.ownerGeneration
 
     val state: StemGestureControlState get() = StemGestureControlState(
         desiredMask = desired.mask,
@@ -33,11 +37,25 @@ internal class StemGestureSession<T : Any>(
         desiredButtonSend = desired.buttonSend,
         requestedButtonSend = requestedButtonSend,
         scrollingActive = execution?.plan?.buttonSend == true,
+        session = session,
+        ownerGeneration = context.ownerGeneration,
     )
 
     fun configure(token: T, epoch: Long, settings: AppleSettings, write: (Int) -> Boolean): Boolean {
+        val source = if (matches(token, epoch)) context else StemGestureContext()
+        return configure(token, epoch, settings, source.ownerGeneration, source.primarySwitching, write)
+    }
+
+    fun configure(token: T, epoch: Long, settings: AppleSettings, ownerGeneration: Long,
+                  primarySwitching: Boolean, write: (Int) -> Boolean): Boolean {
         if (epoch <= 0) return false
         bind(token, epoch)
+        // Initialization can overtake the service observer. Never inherit eligibility from a
+        // previous primary, even when both share this exact control socket.
+        if (ownerGeneration < context.ownerGeneration) return false
+        if (ownerGeneration != context.ownerGeneration || primarySwitching != context.primarySwitching) {
+            acceptContext(StemGestureContext(ownerGeneration = ownerGeneration, primarySwitching = primarySwitching))
+        }
         if (!ready) buttonSendBaselinePending = writeButtonSend != null && supportsScrolling()
         ready = true
         return apply(settings, write)
@@ -48,14 +66,29 @@ internal class StemGestureSession<T : Any>(
                       settings: AppleSettings, write: (Int) -> Boolean): Boolean {
         if (epoch <= 0) return false
         bind(token, epoch)
+        if (next.ownerGeneration < context.ownerGeneration) return false
+        acceptContext(next)
+        if (ready) return apply(settings, write)
+        desired = plan(settings)
+        return true
+    }
+
+    private fun acceptContext(next: StemGestureContext) {
+        // The entire swap can be conflated into one eligible update. Neither a delegated
+        // family nor the Button Send override proves the new primary is armed.
+        if (context.ownerGeneration != next.ownerGeneration || (next.primarySwitching && !context.primarySwitching)) {
+            execution = null
+            generation++
+            if (requestedMask != 0 || buttonSendOwner != null || next.primarySwitching) requestedMask = null
+            requestedButtonSend = null
+            buttonSendBaselinePending = writeButtonSend != null && supportsScrolling()
+        }
         if (!next.eligible) execution = null
         context = next
-        desired = plan(settings)
-        return if (ready) apply(settings, write) else true
     }
 
     fun updateSettings(token: T, epoch: Long, settings: AppleSettings, write: (Int) -> Boolean): Boolean =
-        matches(token, epoch) && ready && apply(settings, write)
+        matches(token, epoch) && ready && !context.primarySwitching && apply(settings, write)
 
     fun action(token: T, epoch: Long, type: StemPressType, bud: StemPressBud): StemAction? {
         val snapshot = execution ?: return null
@@ -104,6 +137,7 @@ internal class StemGestureSession<T : Any>(
 
     private fun apply(settings: AppleSettings, write: (Int) -> Boolean): Boolean {
         desired = plan(settings)
+        if (context.primarySwitching) return true
         val next = desired
         val manageButtonSend = prepareButtonSend(settings)
         if (configurationRequested(next, manageButtonSend)) {
@@ -172,8 +206,13 @@ internal class StemGestureSession<T : Any>(
             execution = null
             return
         }
+        // A foreground or assignment change can leave both wire controls unchanged. Keep a
+        // revision across redundant observer updates only, never across a withdrawal/rearm.
+        val active = execution
+        if (active != null && active.plan == plan && active.foregroundAppPackage == context.foregroundAppPackage) return
         execution = if (session > 0 && (plan.mask != 0 || plan.buttonSend)) {
-            transport?.let { ExecutionSnapshot(it, session, plan, context.foregroundAppPackage) }
+            transport?.let { ExecutionSnapshot(it, session, plan, context.foregroundAppPackage,
+                context.ownerGeneration, ++lastRevision) }
         } else null
     }
 }

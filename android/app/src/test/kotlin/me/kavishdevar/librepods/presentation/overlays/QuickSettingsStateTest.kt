@@ -314,6 +314,39 @@ class QuickSettingsStateTest {
         }
     }
 
+    @Test fun hearingTilesRespectUnverifiedRestoresAndInFlightAccommodationsEdits() {
+        for (on in listOf(false, true)) {
+            val state = fittedState(on = on)
+            for (blocked in listOf(
+                state.copy(hearingRestoreUnconfirmed = true),
+                state.copy(accommodationsRequest = AccommodationsRequestState(pending = true)),
+            )) {
+                val tiles = controls(blocked, profile = true)
+                for (setting in listOf(QuickSetting.HEARING_AID, QuickSetting.MEDIA_ASSIST)) {
+                    val tile = tiles.getValue(setting)
+                    assertEquals(on, tile.checked)
+                    assertFalse(tile.enabled)
+                }
+                assertTrue(tiles.getValue(QuickSetting.LOUD_SOUND_REDUCTION).enabled)
+            }
+        }
+    }
+
+    @Test fun staleAccommodationsBlockEnablingButKeepOffAvailable() {
+        val edit = AccommodationsRequestState(result = AccommodationsResult.UNCONFIRMED, baselineRevision = Long.MAX_VALUE)
+        val off = controls(fittedState().copy(accommodationsRequest = edit), profile = true)
+        val on = controls(fittedState(on = true).copy(accommodationsRequest = edit), profile = true)
+        for (setting in listOf(QuickSetting.HEARING_AID, QuickSetting.MEDIA_ASSIST)) {
+            assertFalse(off.getValue(setting).enabled)
+            assertTrue(on.getValue(setting).enabled)
+        }
+        val state = fittedState()
+        val uncertain = state.copy(hearingModes = state.hearingModes.withRequestState(null, HearingMode.HEARING_AID))
+        val recovery = controls(uncertain.copy(hearingRestoreUnconfirmed = true)).getValue(QuickSetting.HEARING_AID)
+        assertTrue(recovery.recoveryOff)
+        assertFalse(recovery.enabled)
+    }
+
     @Test fun losingHostSupportKeepsExistingOnAndUncertainModesAvailableForTurningOff() {
         val on = controls(fittedState(on = true), profile = true, protectedAccess = false)
         for (setting in listOf(QuickSetting.LOUD_SOUND_REDUCTION, QuickSetting.HEARING_AID, QuickSetting.MEDIA_ASSIST)) {

@@ -51,6 +51,8 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
+import me.kavishdevar.librepods.presentation.viewmodel.hearingEditorIdle
+import kotlin.math.roundToInt
 
 @Composable
 fun HearingAidAdjustmentsScreen(
@@ -76,12 +78,14 @@ fun HearingAidAdjustmentsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(topPadding))
+            if (state.hearingRestoreUnconfirmed) {
+                Text(stringResource(R.string.hearing_backup_partial))
+                return@Column
+            }
             key(viewModel) {
                 HearingAidAdjustmentControls(live.displayed, state.controlSession, live.revision,
-                    enabled = connection == ConnectionState.CONNECTED && !state.microphoneState.isActive &&
-                        !state.accommodationsRequest.pending && state.hearingModes.pending == null &&
-                        state.hearingModes.uncertain == null && state.hearingModes.enrolled == true &&
-                        state.hearingModes.clinicalReportsKnown,
+                    enabled = connection == ConnectionState.CONNECTED && state.hearingEditorIdle() &&
+                        state.hearingModes.enrolled == true && state.hearingModes.clinicalReportsKnown,
                     gainSwipe = state.controlStates[ControlCommandIdentifier.HPS_GAIN_SWIPE]?.getOrNull(0) == 0x01.toByte(),
                     onGainSwipe = { viewModel.setControlCommand(ControlCommandIdentifier.HPS_GAIN_SWIPE, it) },
                     onEdit = { editor.edit(live.revision, it) }, onFinished = { editor.flush() },
@@ -140,6 +144,13 @@ internal fun HearingAidAdjustmentControls(data: ByteArray, session: Long, revisi
             value = original.leftAmbientNoiseReduction.coerceIn(0f, 1f), independent = true,
             startLabel = stringResource(R.string.less), endLabel = stringResource(R.string.more),
             onValueChange = { value -> edit { it.copy(leftAmbientNoiseReduction = value, rightAmbientNoiseReduction = value) } },
+            onValueChangeFinished = onFinished, onValueChangeCanceled = onCanceled)
+        StyledSlider(enabled = writable, independent = true,
+            label = stringResource(R.string.hearing_adjustment_percent, stringResource(R.string.own_voice_amplification),
+                (original.ownVoiceAmplification * 100).roundToInt()),
+            value = original.ownVoiceAmplification, valueRange = 0f..1f,
+            startImageVector = LocalIcons.current.SpeakerMin, endImageVector = LocalIcons.current.SpeakerMax,
+            onValueChange = { value -> edit { it.copy(ownVoiceAmplification = value) } },
             onValueChangeFinished = onFinished, onValueChangeCanceled = onCanceled)
         StyledToggle(enabled = writable, label = stringResource(R.string.conversation_boost),
             checked = original.leftConversationBoost,

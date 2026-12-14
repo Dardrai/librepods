@@ -2,6 +2,7 @@
 package me.kavishdevar.librepods.audio
 
 import android.os.Bundle
+import me.kavishdevar.librepods.core.bluetooth.aacp.MotionDelivery
 import me.kavishdevar.librepods.core.utils.MotionSample
 
 /** Scalar diagnostics only; no poses, identities, history or per-frame logging. */
@@ -32,6 +33,7 @@ internal class HeadTrackingTiming {
     private var epochs = 0L
     private var samples = 0L
     private var submitted = 0L
+    private var deliveryEpoch = Any()
     private var stale = 0L
     private var requestedUs = 0L
     private var fallback = false
@@ -40,13 +42,16 @@ internal class HeadTrackingTiming {
     private var lastAttitudeAtFallback = 0L
 
     @Synchronized fun begin(requestAtNanos: Long = 0) {
+        deliveryEpoch = Any()
         epochs++; previousDevice = null; previousArrival = 0
         epochRequestAt = requestAtNanos
         firstCollectionAt = 0; firstAttitudeAt = 0; firstSubmitAt = 0
     }
     @Synchronized fun requested(intervalUs: Long, fallback: Boolean = false) {
+        if (requestedUs != intervalUs) deliveryEpoch = Any()
         requestedUs = intervalUs; this.fallback = fallback
     }
+    @Synchronized fun delivery() = MotionDelivery(deliveryEpoch, submitted, requestedUs)
     @Synchronized fun fallingBack(atNanos: Long, reason: String, lastAttitudeAtNanos: Long = 0) {
         if (firstFallbackReason != null) return
         firstFallbackAt = atNanos

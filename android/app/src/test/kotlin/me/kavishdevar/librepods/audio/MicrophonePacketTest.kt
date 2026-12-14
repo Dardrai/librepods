@@ -26,6 +26,15 @@ class MicrophonePacketTest {
         assertEquals(0L, result[2].timestamp)
     }
 
+    @Test fun packetClockAtOffset18IsUnsignedLittleEndianAndIndependentOfUnitPosition() {
+        val packet = packet(record(12, byteArrayOf(3))).apply {
+            byteArrayOf(0x78, 0x56, 0x34, 0xfe.toByte()).copyInto(this, 18)
+        }
+        assertEquals(12L, MicrophonePacket.parse(packet).single().timestamp)
+        assertEquals(0xfe34_5678L, MicrophonePacket.packetClock(packet))
+        assertThrows(IllegalArgumentException::class.java) { MicrophonePacket.packetClock(packet.copyOf(20)) }
+    }
+
     @Test fun rejectsEveryTruncatedSingleRecord() {
         val complete = packet(record(123, byteArrayOf(1, 2, 3)))
         for (length in 0 until complete.size) assertInvalid(complete.copyOf(length))

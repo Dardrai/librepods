@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.audio.MicrophonePacket
+import me.kavishdevar.librepods.audio.MicrophoneTimingRecorder
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import org.junit.Assert.assertEquals
@@ -28,6 +30,23 @@ class MicrophoneSettingsScreenTest {
     @Test fun appleMenuContainsOnlyTheThreeNativeMicrophoneChoices() = nativeChoices(DesignSystem.Apple)
 
     @Test fun materialMenuContainsOnlyTheThreeNativeMicrophoneChoices() = nativeChoices(DesignSystem.Material)
+
+    @Test fun timingDetailsOpenOnlyOnRequestAndNeverWriteMicrophoneSettings() {
+        val context = RuntimeEnvironment.getApplication()
+        val timing = MicrophoneTimingRecorder().apply {
+            record(listOf(MicrophonePacket.AccessUnit(0, byteArrayOf(42))), 300, 0, 0)
+            record(listOf(MicrophonePacket.AccessUnit(180, byteArrayOf(42))), 330, 45_000_000, 46_000_000)
+        }.snapshot()
+        compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
+            MicrophoneSettingsScreen(null, 0, timing = timing) { error("Unexpected microphone write") }
+        } }
+        val detail = context.getString(R.string.mic_timing_gap, 45.0, 30, 180)
+        compose.onNodeWithText(detail, substring = true).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.mic_timing_show)).performScrollTo().performClick()
+        compose.onNodeWithText(detail, substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.mic_timing_hide)).performScrollTo().performClick()
+        compose.onNodeWithText(detail, substring = true).assertDoesNotExist()
+    }
 
     private fun nativeChoices(theme: DesignSystem) {
         val context = RuntimeEnvironment.getApplication()

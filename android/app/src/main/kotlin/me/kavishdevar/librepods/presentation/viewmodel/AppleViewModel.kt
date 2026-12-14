@@ -96,6 +96,11 @@ import kotlin.time.Instant
 internal fun sameDisplayedAppleState(previous: AppleState, current: AppleState): Boolean =
     previous.battery.hasSameDisplayValues(current.battery) && previous.copy(battery = current.battery) == current
 
+internal fun AppleState.hearingEditorIdle(): Boolean =
+    controlSession > 0 && !hearingRestoreUnconfirmed && !microphoneState.isActive &&
+        !recordingState.isRecording && audioSource.type != AudioSourceType.CALL &&
+        hearingModes.pending == null && hearingModes.uncertain == null && !accommodationsRequest.pending
+
 data class AppleUiState(
     val state: AppleState = AppleState(),
     val settings: AppleSettings = AppleSettings(),
@@ -113,6 +118,10 @@ data class AppleUiState(
     val heartRateRange: ClosedRange<Long>? = null,
 )
 
+internal data class FullChargeFailure(val session: Long, val outcome: ChargeToFullOutcome) {
+    fun forSession(current: Long) = outcome.takeIf { current > 0 && current == session }
+}
+
 class AppleViewModel(
     private val device: AppleDevice,
     private val appDataRepository: AppDataRepository,
@@ -125,10 +134,15 @@ class AppleViewModel(
 ) : ViewModel(), DeviceViewModel {
     val accommodationsPreferenceKey: String? get() = accommodationsPairKey(device.macAddress.value)
     val transparencyTransportAvailable: Boolean get() = device.transparencyTransportAvailable
+    internal val hearingBackupDevice get() = device
+    internal fun hearingEditorsIdle(): Boolean = hearingModeJob?.isActive != true && !_refreshingSettings.value &&
+        attEditors.values.none { it.state.value.let { edit -> edit.pending || edit.requested != null } } &&
+        accommodationsEditor?.state?.value?.let { it.pending || it.requested != null } != true
     val audioController: ExperimentalAudioController? get() = audioControllerProvider()
     val gameModeController: NativeGameModeController? get() = gameModeControllerProvider()
     val communicationController: CommunicationAudioController? get() = communicationControllerProvider()
     internal val headTrackingController: NativeHeadTrackingController? get() = headTrackingControllerProvider()
+    internal fun motionDelivery() = device.aacp.motionDelivery()
     init { BluetoothIdentitySettings.initialize(device.context) }
 
     val events = device.events
@@ -151,9 +165,12 @@ class AppleViewModel(
     private val writingLoudSoundReduction = MutableStateFlow(false)
     private val _requestingFullCharge = MutableStateFlow(false)
     val requestingFullCharge = _requestingFullCharge.asStateFlow()
-    private val _fullChargeFailure = MutableStateFlow<ChargeToFullOutcome?>(null)
-    val fullChargeFailure = _fullChargeFailure.asStateFlow()
+    private val _fullChargeFailure = MutableStateFlow<FullChargeFailure?>(null)
+    internal val fullChargeFailure = _fullChargeFailure.asStateFlow()
     val fullChargeRequest get() = device.aacp.chargeToFullRequest
+    // The main settings screen coalesces equal percentages. Charge feedback also needs
+    // the timestamp when the exact same level is reported after a request.
+    internal val chargeObservations = device.state.map { it.battery }.distinctUntilChanged()
     private var chargingReportRefreshSession: Long? = null
 
     fun refreshChargingReport() {
@@ -179,13 +196,12 @@ class AppleViewModel(
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { device.aacp.requestChargeToFull(session) }
-                _fullChargeFailure.value = result.outcome.takeUnless {
-                    it == ChargeToFullOutcome.SENT || it == ChargeToFullOutcome.ALREADY_REQUESTED
-                }
+                if (result.outcome != ChargeToFullOutcome.SENT && result.outcome != ChargeToFullOutcome.ALREADY_REQUESTED)
+                    _fullChargeFailure.value = FullChargeFailure(session, result.outcome)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (expected: Exception) {
-                _fullChargeFailure.value = ChargeToFullOutcome.WRITE_FAILED
+                _fullChargeFailure.value = FullChargeFailure(session, ChargeToFullOutcome.WRITE_FAILED)
             } finally {
                 _requestingFullCharge.value = false
             }
@@ -228,6 +244,7 @@ class AppleViewModel(
             val state = device.state.value
             val report = state.hearingModes.accommodationsReport(state.controlSession)
             val ready = device.connectionState.value == ConnectionState.CONNECTED && device.transparencyTransportAvailable &&
+                !state.hearingRestoreUnconfirmed &&
                 !state.microphoneState.isActive && !device.aacp.isMicrophoneRequested() && !state.recordingState.isRecording &&
                 state.audioSource.type != AudioSourceType.CALL && state.accommodationsRequest.copy(pending = false).editable(report)
             val owner = device.aacp.captureAudioSocket()?.takeIf { ready && state.controlSession > 0 }
@@ -255,10 +272,9 @@ class AppleViewModel(
         fun source(): LiveRecordSource {
             val state = device.state.value
             val socket = device.aacp.captureAudioSocket()
-            val idle = !state.microphoneState.isActive && !device.aacp.isMicrophoneRequested() && !state.recordingState.isRecording &&
-                state.audioSource.type != AudioSourceType.CALL && state.hearingModes.pending == null &&
-                state.hearingModes.uncertain == null && !state.accommodationsRequest.pending
-            val owner = socket?.takeIf { device.connectionState.value == ConnectionState.CONNECTED && state.controlSession > 0 && idle }
+            // Losing ownership clears both queued edits and the optimistic full-record preview.
+            val owner = socket?.takeIf { device.connectionState.value == ConnectionState.CONNECTED &&
+                state.hearingEditorIdle() && !device.aacp.isMicrophoneRequested() }
                 ?.let { ATTEditorOwner(it, state.controlSession) }
             val data = if (handle == ATTHandle.HEARING_AID) state.hearingAidData else state.transparencyData
             val ready = owner != null && device.metadata.value.model != AirPodsModel.UNKNOWN &&

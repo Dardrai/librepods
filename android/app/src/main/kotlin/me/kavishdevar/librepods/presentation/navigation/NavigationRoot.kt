@@ -13,6 +13,7 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
+import me.kavishdevar.librepods.presentation.screens.apple.RefreshStemDiscovery
 
 @Composable
 fun rememberScreenNavBackStack(vararg elements: Screen): NavBackStack<Screen> {
@@ -31,6 +32,7 @@ fun NavigationRoot(
     refreshDeviceSettings: suspend (AppleDevice) -> DeviceSettingsRefreshResult,
     firmwareDevice: MacAddress? = null,
     firmwareOpened: () -> Unit = {},
+    refreshStemDiscovery: RefreshStemDiscovery? = null,
 ) {
     val devices by devicesState
 
@@ -60,6 +62,7 @@ fun NavigationRoot(
         updatesShown = updatesShown,
         onboardingComplete = onboardingComplete,
         refreshDeviceSettings = refreshDeviceSettings,
+        refreshStemDiscovery = refreshStemDiscovery,
     )
 }
 
