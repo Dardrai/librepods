@@ -2,9 +2,9 @@
 #define MEDIACONTROLLER_H
 
 #include <QObject>
+#include <QTimer>
 #include "pulseaudiocontroller.h"
 
-class QProcess;
 class EarDetection;
 class PlayerStatusWatcher;
 class QDBusInterface;
@@ -39,9 +39,6 @@ public:
   void activateA2dpProfile();
   void removeAudioOutputDevice();
   void setConnectedDeviceMacAddress(const QString &macAddress);
-  bool isA2dpProfileAvailable();
-  QString getPreferredA2dpProfile();
-  bool restartWirePlumber();
 
   void setEarDetectionBehavior(EarDetectionBehavior behavior);
   inline EarDetectionBehavior getEarDetectionBehavior() const { return earDetectionBehavior; }
@@ -55,7 +52,10 @@ Q_SIGNALS:
 
 private:
   MediaState mediaStateFromPlayerctlOutput(const QString &output) const;
+  void tryActivateA2dpProfile(bool allowRetry);
+  QString getPreferredA2dpProfile();
   QString getAudioDeviceName();
+  QTimer m_profileRetry{this};
   QStringList getPlayingMediaPlayers();
 
   QStringList pausedByAppServices;

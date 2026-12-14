@@ -15,7 +15,7 @@ public:
     explicit BluetoothMonitor(QObject *parent = nullptr);
     ~BluetoothMonitor();
 
-    bool checkAlreadyConnectedDevices();
+    bool checkAlreadyConnectedDevices(const QString &target = {}, bool *targetPaired = nullptr);
 
 signals:
     void deviceConnected(const QString &macAddress, const QString &deviceName);

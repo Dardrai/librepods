@@ -1,17 +1,18 @@
 #include "mediacontroller.h"
+#include "airpods_packets.h"
 #include "logger.h"
 #include "eardetection.hpp"
 #include "playerstatuswatcher.h"
 #include "pulseaudiocontroller.h"
 
 #include <QDebug>
-#include <QProcess>
-#include <QThread>
 #include <QRegularExpression>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 
 MediaController::MediaController(QObject *parent) : QObject(parent) {
+  m_profileRetry.setSingleShot(true);
+  connect(&m_profileRetry, &QTimer::timeout, this, [this] { tryActivateA2dpProfile(false); });
   m_pulseAudio = new PulseAudioController(this);
   if (!m_pulseAudio->initialize())
   {
@@ -101,35 +102,26 @@ bool MediaController::isActiveOutputDeviceAirPods() {
 }
 
 void MediaController::handleConversationalAwareness(const QByteArray &data) {
-    if (data.size() < 10) {
-        LOG_ERROR("Invalid conversational awareness packet");
-        return;
-    }
-
-    const auto flag = static_cast<uint8_t>(data[9]);
-    if (flag == 0x01)
-        m_pulseAudio->lowerForConversation(connectedDeviceMacAddress);
-    else if (flag != 0x09) // End of speech or feature disabled.
-        endConversation();
-}
-
-
-bool MediaController::isA2dpProfileAvailable() {
-  if (m_deviceOutputName.isEmpty()) {
-    return false;
+  if (data.size() != 10 || !data.startsWith(AirPodsPackets::ConversationalAwareness::DATA_HEADER)) {
+    LOG_ERROR("Invalid conversational awareness packet");
+    return;
   }
 
-  return m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink-sbc_xq") || 
-         m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink-sbc") ||
-         m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink");
+  const auto flag = static_cast<uint8_t>(data[9]);
+  if (flag == 1)
+    m_pulseAudio->lowerForConversation(connectedDeviceMacAddress);
+  else if (flag == 4 || flag == 6 || flag == 7 || flag == 8 || flag == 9)
+    endConversation();
+  // Stages 2 and 3 still mean speech. Unknown reports leave the current fade alone.
 }
+
 
 QString MediaController::getPreferredA2dpProfile() {
   if (m_deviceOutputName.isEmpty()) {
     return QString();
   }
 
-  if (!m_cachedA2dpProfile.isEmpty() && 
+  if (!m_cachedA2dpProfile.isEmpty() &&
       m_pulseAudio->isProfileAvailable(m_deviceOutputName, m_cachedA2dpProfile)) {
     return m_cachedA2dpProfile;
   }
@@ -148,53 +140,34 @@ QString MediaController::getPreferredA2dpProfile() {
   return QString();
 }
 
-bool MediaController::restartWirePlumber() {
-  LOG_INFO("Restarting WirePlumber to rediscover A2DP profiles");
-  int result = QProcess::execute("systemctl", QStringList() << "--user" << "restart" << "wireplumber");
-  if (result == 0) {
-    LOG_INFO("WirePlumber restarted successfully");
-    QThread::sleep(2);
-    return true;
-  } else {
-    LOG_ERROR("Failed to restart WirePlumber. Do you use wireplumber?");
-    return false;
-  }
+void MediaController::activateA2dpProfile() {
+  tryActivateA2dpProfile(true);
 }
 
-void MediaController::activateA2dpProfile() {
-  if (connectedDeviceMacAddress.isEmpty() || m_deviceOutputName.isEmpty()) {
-    LOG_WARN("Connected device MAC address or output name is empty, cannot activate A2DP profile");
-    return;
-  }
+void MediaController::tryActivateA2dpProfile(bool allowRetry) {
+  if (connectedDeviceMacAddress.isEmpty()) return;
+  if (m_deviceOutputName.isEmpty() || !allowRetry)
+    m_deviceOutputName = getAudioDeviceName();
 
-  if (!isA2dpProfileAvailable()) {
-    LOG_WARN("A2DP profile not available, attempting to restart WirePlumber");
-    if (restartWirePlumber()) {
-      m_deviceOutputName = getAudioDeviceName();
-      if (!isA2dpProfileAvailable()) {
-        LOG_ERROR("A2DP profile still not available after WirePlumber restart");
-        return;
-      }
-    } else {
-      LOG_ERROR("Could not restart WirePlumber, A2DP profile unavailable");
-      return;
-    }
-  }
-
-  QString preferredProfile = getPreferredA2dpProfile();
+  const QString preferredProfile = getPreferredA2dpProfile();
   if (preferredProfile.isEmpty()) {
-    LOG_ERROR("No suitable A2DP profile found");
+    // The Bluetooth card can appear after the connection event.
+    if (allowRetry && !m_profileRetry.isActive()) m_profileRetry.start(2000);
+    if (!allowRetry) LOG_WARN("No A2DP profile for the connected device");
     return;
   }
 
+  m_profileRetry.stop();
   LOG_INFO("Activating A2DP profile for AirPods: " << preferredProfile);
   if (!m_pulseAudio->setCardProfile(m_deviceOutputName, preferredProfile)) {
     LOG_ERROR("Failed to activate A2DP profile: " << preferredProfile);
+    return;
   }
   LOG_INFO("A2DP profile activated successfully");
 }
 
 void MediaController::removeAudioOutputDevice() {
+  m_profileRetry.stop();
   endConversation();
   if (connectedDeviceMacAddress.isEmpty() || m_deviceOutputName.isEmpty()) {
     LOG_WARN("Connected device MAC address or output name is empty, cannot remove audio output device");
@@ -208,7 +181,10 @@ void MediaController::removeAudioOutputDevice() {
 }
 
 void MediaController::setConnectedDeviceMacAddress(const QString &macAddress) {
-  if (connectedDeviceMacAddress != macAddress) endConversation();
+  if (connectedDeviceMacAddress != macAddress) {
+    m_profileRetry.stop();
+    endConversation();
+  }
   connectedDeviceMacAddress = macAddress;
   m_deviceOutputName = getAudioDeviceName();
   m_cachedA2dpProfile.clear();

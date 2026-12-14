@@ -2,9 +2,6 @@ name: Build LibrePods Linux
 
 on:
   workflow_dispatch:
-#  push:
-#    branches:
-#      - '*'
 
 jobs:
   build-linux:
@@ -12,7 +9,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
@@ -25,11 +22,9 @@ jobs:
       - name: Build project
         working-directory: linux
         run: |
-          mkdir build
-          cd build
-          cmake .. -G Ninja -DBUILD_TESTING=ON
-          ninja
-          ctest --output-on-failure
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

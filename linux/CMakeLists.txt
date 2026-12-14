@@ -92,6 +92,14 @@ target_include_directories(librepods PRIVATE ${PULSEAUDIO_INCLUDE_DIRS})
 
 if(BUILD_TESTING)
     enable_testing()
+    qt_add_executable(device-state-test tests/device-state.cpp deviceinfo.hpp battery.hpp eardetection.hpp enums.h)
+    target_include_directories(device-state-test PRIVATE .)
+    target_link_libraries(device-state-test PRIVATE Qt6::Core)
+    add_test(NAME device-state COMMAND device-state-test)
+    qt_add_executable(instance-test tests/instance.cpp)
+    target_include_directories(instance-test PRIVATE .)
+    target_link_libraries(instance-test PRIVATE Qt6::Network)
+    add_test(NAME instance COMMAND instance-test)
     qt_add_executable(conversation-volume-test
         tests/conversation-volume.cpp media/mediacontroller.cpp
         media/pulseaudiocontroller.cpp media/playerstatuswatcher.cpp)

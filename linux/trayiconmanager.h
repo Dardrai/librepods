@@ -1,5 +1,6 @@
 #include <QObject>
 #include <QSystemTrayIcon>
+#include <optional>
 
 #include "enums.h"
 
@@ -15,7 +16,7 @@ class TrayIconManager : public QObject
 public:
     explicit TrayIconManager(QObject *parent = nullptr);
 
-    void updateBatteryStatus(const QString &status);
+    void updateBatteryStatus(const QString &status, std::optional<quint8> level);
 
     void updateNoiseControlState(AirpodsTrayApp::Enums::NoiseControlMode);
 
@@ -53,8 +54,6 @@ private:
     bool m_notificationsEnabled = true;
 
     void setupMenuActions();
-
-    void updateIconFromBattery(const QString &status);
 
 signals:
     void trayClicked();

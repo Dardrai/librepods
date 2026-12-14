@@ -162,14 +162,12 @@ ApplicationWindow {
                     visible: airPodsTrayApp.airpodsConnected
                     text: qsTr("Conversational Awareness")
                     checked: airPodsTrayApp.deviceInfo.conversationalAwareness
-                    onCheckedChanged: airPodsTrayApp.setConversationalAwareness(checked)
+                    onToggled: airPodsTrayApp.setConversationalAwareness(checked)
                 }
 
-                Switch {
-                    visible: airPodsTrayApp.airpodsConnected
-                    text: qsTr("Hearing Aid")
-                    checked: airPodsTrayApp.deviceInfo.hearingAidEnabled
-                    onCheckedChanged: airPodsTrayApp.setHearingAidEnabled(checked)
+                Label {
+                    visible: airPodsTrayApp.airpodsConnected && airPodsTrayApp.deviceInfo.hearingAidReported
+                    text: airPodsTrayApp.deviceInfo.hearingAidEnabled ? qsTr("Hearing Aid · On") : qsTr("Hearing Aid · Off")
                 }
             }
 

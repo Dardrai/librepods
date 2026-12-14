@@ -63,8 +63,9 @@ QString BluetoothMonitor::getDeviceName(const QString &devicePath)
     return "Unknown";
 }
 
-bool BluetoothMonitor::checkAlreadyConnectedDevices()
+bool BluetoothMonitor::checkAlreadyConnectedDevices(const QString &target, bool *targetPaired)
 {
+    if (targetPaired) *targetPaired = false;
     QDBusInterface objectManager("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", m_dbus);
     QDBusMessage reply = objectManager.call("GetManagedObjects");
 
@@ -102,6 +103,9 @@ bool BluetoothMonitor::checkAlreadyConnectedDevices()
 
             if (isAirPods)
             {
+                if (targetPaired && !target.isEmpty() && deviceProps.value("Paired").toBool() &&
+                    target.compare(deviceProps.value("Address").toString(), Qt::CaseInsensitive) == 0)
+                    *targetPaired = true;
                 bool connected = deviceProps["Connected"].toBool();
                 if (connected)
                 {

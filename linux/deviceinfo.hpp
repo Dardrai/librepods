@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QByteArray>
 #include <QSettings>
+#include <optional>
 #include "battery.hpp"
 #include "enums.h"
 #include "eardetection.hpp"
@@ -15,7 +16,8 @@ class DeviceInfo : public QObject
     Q_PROPERTY(QString batteryStatus READ batteryStatus WRITE setBatteryStatus NOTIFY batteryStatusChanged)
     Q_PROPERTY(int noiseControlMode READ noiseControlModeInt WRITE setNoiseControlModeInt NOTIFY noiseControlModeChangedInt)
     Q_PROPERTY(bool conversationalAwareness READ conversationalAwareness WRITE setConversationalAwareness NOTIFY conversationalAwarenessChanged)
-    Q_PROPERTY(bool hearingAidEnabled READ hearingAidEnabled WRITE setHearingAidEnabled NOTIFY hearingAidEnabledChanged)
+    Q_PROPERTY(bool hearingAidEnabled READ hearingAidEnabled NOTIFY hearingAidReportChanged)
+    Q_PROPERTY(bool hearingAidReported READ hearingAidReported NOTIFY hearingAidReportChanged)
     Q_PROPERTY(int adaptiveNoiseLevel READ adaptiveNoiseLevel WRITE setAdaptiveNoiseLevel NOTIFY adaptiveNoiseLevelChanged)
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY deviceNameChanged)
     Q_PROPERTY(Battery *battery READ getBattery CONSTANT)
@@ -32,6 +34,8 @@ class DeviceInfo : public QObject
 
 public:
     explicit DeviceInfo(QObject *parent = nullptr) : QObject(parent), m_battery(new Battery(this)), m_earDetection(new EarDetection(this)) {
+        connect(getBattery(), &Battery::batteryStatusChanged, this, &DeviceInfo::updateBatteryStatus);
+        connect(getBattery(), &Battery::primaryChanged, this, &DeviceInfo::primaryChanged);
         connect(getEarDetection(), &EarDetection::statusChanged, this, &DeviceInfo::primaryChanged);
     }
 
@@ -68,13 +72,14 @@ public:
         }
     }
 
-    bool hearingAidEnabled() const { return m_hearingAidEnabled; }
-    void setHearingAidEnabled(bool enabled)
+    bool hearingAidEnabled() const { return m_hearingAidEnabled.value_or(false); }
+    bool hearingAidReported() const { return m_hearingAidEnabled.has_value(); }
+    void setHearingAidReport(std::optional<bool> enabled)
     {
         if (m_hearingAidEnabled != enabled)
         {
             m_hearingAidEnabled = enabled;
-            emit hearingAidEnabledChanged(enabled);
+            emit hearingAidReportChanged();
         }
     }
 
@@ -148,18 +153,31 @@ public:
     QString caseIcon() const { return getModelIcon(model()).second; }
     bool isLeftPodInEar() const
     {
-        if (getBattery()->getPrimaryPod() == Battery::Component::Left) return getEarDetection()->isPrimaryInEar();
-        else return getEarDetection()->isSecondaryInEar();
+        const auto primary = getBattery()->getPrimaryPod();
+        if (primary == Battery::Component::Left) return getEarDetection()->isPrimaryInEar();
+        return primary == Battery::Component::Right && getEarDetection()->isSecondaryInEar();
     }
     bool isRightPodInEar() const
     {
-        if (getBattery()->getPrimaryPod() == Battery::Component::Right) return getEarDetection()->isPrimaryInEar();
-        else return getEarDetection()->isSecondaryInEar();
+        const auto primary = getBattery()->getPrimaryPod();
+        if (primary == Battery::Component::Right) return getEarDetection()->isPrimaryInEar();
+        return primary == Battery::Component::Left && getEarDetection()->isSecondaryInEar();
     }
 
     bool adaptiveModeActive() const { return noiseControlMode() == NoiseControlMode::Adaptive; }
 
     EarDetection *getEarDetection() const { return m_earDetection; }
+
+    // Keep a confirmed reconnect target separate from the live route. Merely
+    // attempting to open a socket must never replace a known pair.
+    void confirmPair(QSettings &settings)
+    {
+        if (m_bluetoothAddress.isEmpty()) return;
+        m_lastConfirmedAddress = m_bluetoothAddress;
+        settings.setValue("DeviceInfo/lastConfirmedAddress", m_lastConfirmedAddress);
+    }
+
+    QString reconnectTarget() const { return m_lastConfirmedAddress; }
 
     void reset()
     {
@@ -170,7 +188,7 @@ public:
         setNoiseControlMode(NoiseControlMode::Off);
         setBluetoothAddress("");
         getEarDetection()->reset();
-        setHearingAidEnabled(false);
+        setHearingAidReport(std::nullopt);
     }
 
     void saveToSettings(QSettings &settings)
@@ -180,7 +198,6 @@ public:
         settings.setValue("model", static_cast<int>(model()));
         settings.setValue("magicAccIRK", magicAccIRK());
         settings.setValue("magicAccEncKey", magicAccEncKey());
-        settings.setValue("hearingAidEnabled", hearingAidEnabled());
         settings.endGroup();
     }
     void loadFromSettings(const QSettings &settings)
@@ -189,20 +206,20 @@ public:
         setModel(static_cast<AirPodsModel>(settings.value("DeviceInfo/model", (int)(AirPodsModel::Unknown)).toInt()));
         setMagicAccIRK(settings.value("DeviceInfo/magicAccIRK", QByteArray()).toByteArray());
         setMagicAccEncKey(settings.value("DeviceInfo/magicAccEncKey", QByteArray()).toByteArray());
-        setHearingAidEnabled(settings.value("DeviceInfo/hearingAidEnabled", false).toBool());
+        m_lastConfirmedAddress = settings.value("DeviceInfo/lastConfirmedAddress").toString();
     }
 
     void updateBatteryStatus()
     {
-        int leftLevel = getBattery()->getState(Battery::Component::Left).level;
-        int rightLevel = getBattery()->getState(Battery::Component::Right).level;
-        int caseLevel = getBattery()->getState(Battery::Component::Case).level;
-        if (getBattery()->getPrimaryPod() == Battery::Component::Headset) {
-            int headsetLevel = getBattery()->getState(Battery::Component::Headset).level;
-            setBatteryStatus(QString("Headset: %1%").arg(headsetLevel));
+        QStringList readings;
+        if (m_battery->getPrimaryPod() == Battery::Component::Headset) {
+            if (m_battery->isHeadsetAvailable()) readings << QString("Headset: %1%").arg(m_battery->getHeadsetLevel());
         } else {
-            setBatteryStatus(QString("Left: %1%, Right: %2%, Case: %3%").arg(leftLevel).arg(rightLevel).arg(caseLevel));
+            if (m_battery->isLeftPodAvailable()) readings << QString("Left: %1%").arg(m_battery->getLeftPodLevel());
+            if (m_battery->isRightPodAvailable()) readings << QString("Right: %1%").arg(m_battery->getRightPodLevel());
+            if (m_battery->isCaseAvailable()) readings << QString("Case: %1%").arg(m_battery->getCaseLevel());
         }
+        setBatteryStatus(readings.join(", "));
     }
 
 signals:
@@ -210,7 +227,7 @@ signals:
     void noiseControlModeChanged(NoiseControlMode mode);
     void noiseControlModeChangedInt(int mode);
     void conversationalAwarenessChanged(bool enabled);
-    void hearingAidEnabledChanged(bool enabled);
+    void hearingAidReportChanged();
     void adaptiveNoiseLevelChanged(int level);
     void deviceNameChanged(const QString &name);
     void primaryChanged();
@@ -222,7 +239,8 @@ private:
     QString m_batteryStatus;
     NoiseControlMode m_noiseControlMode = NoiseControlMode::Transparency;
     bool m_conversationalAwareness = false;
-    bool m_hearingAidEnabled = false;
+    std::optional<bool> m_hearingAidEnabled;
+    QString m_lastConfirmedAddress;
     int m_adaptiveNoiseLevel = 50;
     QString m_deviceName;
     Battery *m_battery;

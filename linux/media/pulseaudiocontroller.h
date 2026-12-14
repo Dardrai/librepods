@@ -34,9 +34,6 @@ private:
     bool m_initialized;
 
     static void contextStateCallback(pa_context *c, void *userdata);
-    static void sinkInfoCallback(pa_context *c, const pa_sink_info *info, int eol, void *userdata);
-    static void cardInfoCallback(pa_context *c, const pa_card_info *info, int eol, void *userdata);
-    static void serverInfoCallback(pa_context *c, const pa_server_info *info, void *userdata);
 
     bool waitForOperation(pa_operation *op);
 };

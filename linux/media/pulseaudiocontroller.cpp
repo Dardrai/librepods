@@ -1,6 +1,17 @@
 #include "pulseaudiocontroller.h"
 #include "logger.h"
-#include <QThread>
+namespace {
+struct PulseWrite {
+    pa_threaded_mainloop *loop;
+    bool success = false;
+
+    static void complete(pa_context *, int success, void *data) {
+        auto &result = *static_cast<PulseWrite *>(data);
+        result.success = success != 0;
+        pa_threaded_mainloop_signal(result.loop, 0);
+    }
+};
+}
 
 PulseAudioController::PulseAudioController(QObject *parent)
     : QObject(parent), m_mainloop(nullptr), m_context(nullptr), m_initialized(false)
@@ -149,18 +160,9 @@ uint32_t PulseAudioController::getSinkVolume(const QString &name, pa_cvolume &vo
 
 bool PulseAudioController::setSinkVolume(uint32_t index, const pa_cvolume &volume)
 {
-    struct Result {
-        pa_threaded_mainloop *loop;
-        bool success = false;
-    } result{m_mainloop};
-
-    auto complete = [](pa_context *, int success, void *data) {
-        auto &result = *static_cast<Result *>(data);
-        result.success = success != 0;
-        pa_threaded_mainloop_signal(result.loop, 0);
-    };
+    PulseWrite result{m_mainloop};
     pa_threaded_mainloop_lock(m_mainloop);
-    auto *op = pa_context_set_sink_volume_by_index(m_context, index, &volume, complete, &result);
+    auto *op = pa_context_set_sink_volume_by_index(m_context, index, &volume, PulseWrite::complete, &result);
     const bool done = waitForOperation(op);
     if (op) pa_operation_unref(op);
     pa_threaded_mainloop_unlock(m_mainloop);
@@ -203,22 +205,14 @@ bool PulseAudioController::setCardProfile(const QString &cardName, const QString
 {
     if (!m_initialized) return false;
 
+    PulseWrite result{m_mainloop};
     pa_threaded_mainloop_lock(m_mainloop);
-    
-    auto successCallback = [](pa_context *c, int success, void *userdata) {
-        pa_threaded_mainloop *mainloop = static_cast<pa_threaded_mainloop*>(userdata);
-        pa_threaded_mainloop_signal(mainloop, 0);
-    };
-    
-    pa_operation *op = pa_context_set_card_profile_by_name(m_context, 
-        cardName.toUtf8().constData(), 
-        profileName.toUtf8().constData(), 
-        successCallback, m_mainloop);
-    bool success = waitForOperation(op);
+    auto *op = pa_context_set_card_profile_by_name(m_context, cardName.toUtf8().constData(),
+        profileName.toUtf8().constData(), PulseWrite::complete, &result);
+    const bool done = waitForOperation(op);
     if (op) pa_operation_unref(op);
     pa_threaded_mainloop_unlock(m_mainloop);
-
-    return success;
+    return done && result.success;
 }
 
 QString PulseAudioController::getCardNameForDevice(const QString &macAddress)
@@ -235,7 +229,7 @@ QString PulseAudioController::getCardNameForDevice(const QString &macAddress)
 
     auto callback = [](pa_context *c, const pa_card_info *info, int eol, void *userdata) {
         CallbackData *d = static_cast<CallbackData*>(userdata);
-        if (eol > 0)
+        if (eol != 0)
         {
             pa_threaded_mainloop_signal(d->mainloop, 0);
             return;
@@ -280,7 +274,7 @@ bool PulseAudioController::isProfileAvailable(const QString &cardName, const QSt
 
     auto callback = [](pa_context *c, const pa_card_info *info, int eol, void *userdata) {
         CallbackData *d = static_cast<CallbackData*>(userdata);
-        if (eol > 0)
+        if (eol != 0)
         {
             pa_threaded_mainloop_signal(d->mainloop, 0);
             return;
