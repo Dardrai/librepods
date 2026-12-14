@@ -121,12 +121,10 @@ def publish(directory):
             notes = Path(temporary) / "release-notes.md"
             notes.write_text(
                 f"## LibrePods {version}\n\n"
-                "Preview build with the full AAC-ELD / PCM32 encoder. Install **LibrePods.apk**; "
-                "the existing signing key preserves updates and app data.\n\n"
                 f"{changes}\n\n"
-                "The matching modified encoder source, source provenance and SHA256SUMS are attached. "
-                "Codec compatibility still depends on the Android version and device.\n\n"
-                f"Source: https://github.com/{REPOSITORY}/commit/{commit}\n\n{marker}\n", encoding="utf-8")
+                "---\n\nInstall **LibrePods.apk** to update a previous build signed by this fork. "
+                "The release includes the matching AAC-ELD encoder source, build provenance and SHA256SUMS.\n\n"
+                f"[Source at `{commit[:7]}`](https://github.com/{REPOSITORY}/commit/{commit})\n\n{marker}\n", encoding="utf-8")
             gh("release", "create", tag, "--repo", REPOSITORY, "--target", commit, "--draft",
                "--title", f"LibrePods {version} (preview)", "--notes-file", str(notes))
         release = release_by_tag(tag)

@@ -122,7 +122,8 @@ jobs:
           for suite in native-dongle-hid-tests native-eld-tests native-hook-transaction-tests native-symbol-tests \
             native-pixel17-codec-tests native-pixel17-cohort-tests native-pixel17-registry-tests \
             native-pixel17-wire-tests native-pixel17-contract-tests native-pixel17-vtable-tests \
-            native-pixel17-wire-contract-tests native-pixel17-game-host-tests native-pixel17-hci-tests; do
+            native-pixel17-wire-contract-tests native-pixel17-game-host-tests native-pixel17-hci-tests \
+            native-exact-volume-tests; do
             build="$RUNNER_TEMP/librepods-native/$suite"
             cmake -S "android/tools/$suite" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
@@ -140,6 +141,13 @@ jobs:
             cmake --build "$build" --parallel 2
             ctest --test-dir "$build" --output-on-failure --timeout 60
           done
+      - name: Check digital tone precision and stereo isolation
+        run: |
+          build="$RUNNER_TEMP/librepods-native/hearing-audio-check"
+          cmake -S android/tools/hearing-audio-check -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build "$build" --parallel 2
+          ctest --test-dir "$build" --output-on-failure --timeout 60
+          HEARING_CHECK_BUILD="$build" python3 -B android/tools/hearing-audio-check/test_check.py
       - name: Prepare existing fork signing
         if: >-
           github.repository == 'Ripthulhu/librepods' &&
