@@ -7,6 +7,29 @@ import org.junit.Test
 import java.io.IOException
 
 class FirmwareCatalogTest {
+    @Test fun everySupportedInformationNumberSelectsOnlyItsOwnCatalog() = runBlocking {
+        for (family in FirmwareFamily.entries) {
+            val id = family.catalogId
+            val xml = catalog(entry("9B47")).replace("A3064", id).encodeToByteArray()
+            val models = AirPodsSpecs.getSpec(family.model).modelNumbers
+            assertEquals(2, family.budModels.size)
+            assertEquals(true, models.containsAll(family.budModels))
+            for (number in models) {
+                val info = buds.copy(model = family.model, modelNumber = number)
+                assertEquals(family, FirmwareFamily.forDevice(info))
+                val result = FirmwareCatalog.check(info) { url ->
+                    val directory = "com_apple_MobileAsset_UARP_$id"
+                    assertEquals("https://mesu.apple.com/assets/macos/$directory/$directory.xml", url)
+                    xml
+                } as FirmwareCheck.Available
+                assertEquals(id, result.asset.catalogId)
+                assertEquals(null, FirmwareFamily.forDevice(info.copy(modelNumber = family.caseModel)))
+            }
+        }
+        assertEquals(null, FirmwareFamily.forDevice(AppleMetadata(model = AirPodsModel.AIRPODS_PRO_1, modelNumber = "A2084")))
+        assertEquals(null, FirmwareFamily.forDevice(buds.copy(modelNumber = "A3048")))
+    }
+
     private val buds = AppleMetadata(model = AirPodsModel.AIRPODS_PRO_3, modelNumber = "A3063", version1 = "9A348")
     private val folder = "com_apple_MobileAsset_UARP_A3064"
     private val archive = "${"a".repeat(40)}.zip"

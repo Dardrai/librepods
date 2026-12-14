@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.att.types.EarFaultHistory
 import me.kavishdevar.librepods.core.bluetooth.att.types.HearingDiagnosticHistory
+import me.kavishdevar.librepods.core.bluetooth.att.types.parseSavedHearingDiagnostics
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import org.junit.Assert.assertEquals
@@ -31,6 +32,34 @@ class HearingDiagnosticsPanelTest {
 
     @Test fun apple() = exercise(DesignSystem.Apple)
     @Test fun material() = exercise(DesignSystem.Material)
+
+    @Test fun savedResultsShowOnlyTheReportedLayoutWithoutCalibrationEstimates() {
+        val state = mutableStateOf<DiagnosticView>(DiagnosticView.Idle)
+        val data = ByteArray(71).apply {
+            this[0] = 8
+            this[1] = 1
+            this[18] = 2
+            this[27] = 44
+        }
+        fun saved(product: Int) = requireNotNull(parseSavedHearingDiagnostics(data, product)).let {
+            DiagnosticView.Stored(it.left, it.right)
+        }
+        val context = RuntimeEnvironment.getApplication()
+        fun label(id: Int) = compose.onNodeWithText(context.getString(id), substring = true)
+        compose.setContent {
+            LibrePodsTheme(designSystem = DesignSystem.Material) {
+                HearingDiagnosticsPanel(state.value, savedOnly = true) { state.value = saved(0x2024) }
+            }
+        }
+        label(R.string.vent_detail).assertDoesNotExist()
+        label(R.string.vent_read).performClick()
+        label(R.string.saved_diagnostics_speaker).assertIsDisplayed()
+        label(R.string.saved_diagnostics_incomplete).assertIsDisplayed()
+        state.value = saved(0x201b)
+        label(R.string.saved_diagnostics_speaker).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.saved_diagnostics_anc, "44 · 0 · 0")).assertIsDisplayed()
+        label(R.string.vent_normal).assertDoesNotExist()
+    }
 
     private fun exercise(design: DesignSystem) {
         val state = mutableStateOf<DiagnosticView>(DiagnosticView.Idle)

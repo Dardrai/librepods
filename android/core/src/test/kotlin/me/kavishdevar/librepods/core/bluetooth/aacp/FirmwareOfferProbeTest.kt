@@ -2,6 +2,7 @@
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
 import kotlinx.coroutines.runBlocking
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -45,6 +46,61 @@ class FirmwareOfferProbeTest {
         val missingBuds = table.copyOf()
         ByteBuffer.wrap(missingBuds).putInt(12 * 40 + 4, 0)
         assertNull(FirmwareOffer.fromSuperBinary(header + missingBuds))
+    }
+
+    private fun offerWithCaseRows(family: FirmwareFamily, tags: List<String>): FirmwareOffer {
+        val rows = table.copyOf()
+        val row = ByteBuffer.wrap(rows)
+        tags.forEachIndexed { index, tag ->
+            row.position(index * 40 + 4)
+            row.put(tag.encodeToByteArray())
+            row.putInt(index * 40 + 32, 1_000 + 100 * index)
+        }
+        return requireNotNull(FirmwareOffer.fromSuperBinary(header + rows, family))
+    }
+
+    @Test fun onlyTheVerifiedFamilyCanOwnImageProgressAndCaseSupport() {
+        val layouts = mapOf(
+            "A3122" to listOf("BAPP", "NERF", "ROSE", "STFW"),
+            "A2700" to listOf("NERF", "R1FW", "STFW"),
+            "A2968" to listOf("NERF", "R1FW", "STFC"),
+            "A3058" to listOf("STFW"),
+            "A3059" to listOf("NERF", "STFW"),
+            "A3530" to listOf("STFW"),
+            "A3529" to listOf("NERF", "STFW"),
+        )
+        for (family in FirmwareFamily.entries) {
+            val tags = layouts.getValue(family.caseModel)
+            val offer = offerWithCaseRows(family, tags)
+            assertTrue(offer.hasCaseImages)
+            for (bud in family.budModels) {
+                assertTrue(offer.containsImageBytes(bud, 804, 1))
+                assertFalse(offer.containsImageBytes(bud, 1_000, 1))
+            }
+            assertFalse(offer.containsImageBytes(family.caseModel, 804, 1))
+            for (index in tags.indices) {
+                assertTrue(offer.containsImageBytes(family.caseModel, 1_000L + 100 * index, 1))
+                assertFalse(offerWithCaseRows(family, tags - tags[index]).hasCaseImages)
+            }
+            for (other in layouts.keys - family.caseModel) assertFalse(offer.containsImageBytes(other, 1_000, 1))
+            assertFalse(offer.containsImageBytes(null, 804, 1))
+            assertFalse(offerWithCaseRows(family, tags + tags.last()).hasCaseImages)
+            assertFalse(offerWithCaseRows(family, tags + "BAPP").hasCaseImages)
+        }
+    }
+
+    @Test fun pro2DualCasePackageCountsOnlyTheConnectedCasesImage() {
+        val both = listOf("NERF", "R1FW", "STFC", "STFW")
+        val lightning = offerWithCaseRows(FirmwareFamily.PRO_2_LIGHTNING, both)
+        val usbc = offerWithCaseRows(FirmwareFamily.PRO_2_USBC, both)
+        assertTrue(lightning.hasCaseImages)
+        assertTrue(usbc.hasCaseImages)
+        assertFalse(lightning.containsImageBytes("A2700", 1_200, 100))
+        assertTrue(lightning.containsImageBytes("A2700", 1_300, 100))
+        assertTrue(usbc.containsImageBytes("A2968", 1_200, 100))
+        assertFalse(usbc.containsImageBytes("A2968", 1_300, 100))
+        assertFalse(offerWithCaseRows(FirmwareFamily.PRO_2_LIGHTNING, both - "STFW").hasCaseImages)
+        assertFalse(offerWithCaseRows(FirmwareFamily.PRO_2_USBC, both - "STFC").hasCaseImages)
     }
 
     private class Peer(val recv: (Int, ByteArray) -> Unit)

@@ -13,6 +13,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateWire.rest
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateWire.u16
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateWire.words
 import me.kavishdevar.librepods.core.data.apple.BatteryHealthReading
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -66,6 +67,7 @@ class FirmwareUpdateSession(
     private val diagnosticsCapture: () -> Long? = { null },
     private val onMticDiagnostics: ((MticDiagnosticAsset) -> Unit)? = null,
     private val diagnosticsClock: () -> Long = System::currentTimeMillis,
+    val family: FirmwareFamily = asset?.family ?: FirmwareFamily.PRO_3,
 ) {
     private val peers = mutableMapOf<Int, FirmwareUpdatePeer>()
     private val finishedModels = completedModels.toMutableSet()
@@ -84,9 +86,11 @@ class FirmwareUpdateSession(
         @Synchronized get() = started && !closed && peers.values.any { it.phase == null || it.phase in transferring }
 
     val allEndpointsFinished: Boolean
-        @Synchronized get() = if (caseOnly) CASE in finishedModels &&
-            peers.values.none { it.model == CASE && it.phase in transferring }
-        else finishedModels.containsAll(firmwareBudModels) && CASE in finishedModels && !transferPending
+        @Synchronized get() = if (caseOnly) {
+            family.caseModel in finishedModels && peers.values.none { it.model == family.caseModel && it.phase in transferring }
+        } else {
+            finishedModels.containsAll(family.components) && !transferPending
+        }
 
     @Volatile var lastActivitySerial = 0L
         private set
@@ -96,8 +100,14 @@ class FirmwareUpdateSession(
     @Volatile var transportFailed = false
         private set
 
+    private fun accepts(offer: FirmwareOffer?, caseOnly: Boolean, completed: Set<String>): Boolean {
+        if (caseOnly && offer?.hasCaseImages == false) return false
+        if (offer != null && offer.family != family) return false
+        return family.components.containsAll(completed)
+    }
+
     @Synchronized fun start(): Boolean {
-        if (closed || started) return false
+        if (closed || started || !accepts(asset, caseOnly, finishedModels)) return false
         started = true
         startPeer(0)
         return !closed
@@ -105,12 +115,14 @@ class FirmwareUpdateSession(
 
     @Synchronized fun prepareTransfer(offer: FirmwareOffer, caseOnly: Boolean = false,
         completedModels: Set<String> = emptySet()): Boolean {
-        if (!discovering) return false
+        if (!discovering || !accepts(offer, caseOnly, completedModels)) return false
+        val knownRoot = peers.getValue(0).model
+        if (knownRoot != null && knownRoot !in family.budModels) return false
         asset = offer
         this.caseOnly = caseOnly
         finishedModels.clear()
         finishedModels.addAll(completedModels)
-        priorRootModel = peers.getValue(0).model
+        priorRootModel = knownRoot
         if (peers.values.any { it.mtic != null }) {
             // A sleeping device may announce only once. Keep its negotiated channel, then recheck identities.
             val negotiated = peers.values.filter { it.protocolVersion != 0 }
@@ -155,8 +167,12 @@ class FirmwareUpdateSession(
         peers[id] = peer
         armReadRetry(peer)
         sendSync(peer)
-        // Tahoe also asks the new primary for its case record. This optional read does not gate UARP.
-        if (id == 0 && !closed) write(byteArrayOf(4, 0, 4, 0, MessageOpcode.CASE_INFO_REQUEST.value, 0))
+        if (id == 0) requestCaseInfo()
+    }
+
+    private fun requestCaseInfo() {
+        // Only Pro 3 has a verified supplementary case record. UARP discovers the case independently.
+        if (!closed && family == FirmwareFamily.PRO_3) write(byteArrayOf(4, 0, 4, 0, MessageOpcode.CASE_INFO_REQUEST.value, 0))
     }
 
     private fun retire(peer: FirmwareUpdatePeer) {
@@ -166,7 +182,7 @@ class FirmwareUpdateSession(
 
     private fun retireDownstream(peer: FirmwareUpdatePeer) {
         retire(peer)
-        if (peer.model == CASE) onCaseRouteEnded()
+        if (peer.model == family.caseModel) onCaseRouteEnded()
     }
 
     @Synchronized fun close() {
@@ -188,7 +204,7 @@ class FirmwareUpdateSession(
             armReadRetry(peer)
             requestOutstandingRead(peer)
         }
-        if (!closed) write(byteArrayOf(4, 0, 4, 0, MessageOpcode.CASE_INFO_REQUEST.value, 0))
+        requestCaseInfo()
         return !closed
     }
 
@@ -260,7 +276,7 @@ class FirmwareUpdateSession(
     }
 
     private fun canRecoverCase(peer: FirmwareUpdatePeer): Boolean {
-        if (asset == null || peer.model != CASE || CASE in finishedModels) return false
+        if (asset == null || peer.model != family.caseModel || family.caseModel in finishedModels) return false
         if (peer.firmwareDataSent || peer.firmwareProcessed) return false
         if (peer.paused || caseRouteRecoveries >= MAX_CASE_ROUTE_RECOVERIES) return false
         return peer.phase == null || peer.phase in recoverablePhases
@@ -355,6 +371,9 @@ class FirmwareUpdateSession(
         send(peer, 0xffff, modelRequest)
     }
 
+    private fun supportsModel(id: Int, model: String?) =
+        if (id == 0) model in family.budModels else model in family.components
+
     private fun readModel(peer: FirmwareUpdatePeer, data: ByteBuffer) {
         if (peer.protocolVersion == 0 || peer.model != null || peer.phase != null) return
         val model = modelFromReply(data) ?: return
@@ -362,7 +381,7 @@ class FirmwareUpdateSession(
             resetRoot()
             return
         }
-        val supportedModel = model in firmwareBudModels || (peer.id != 0 && model == CASE)
+        val supportedModel = supportsModel(peer.id, model)
         peer.model = model
         if (!canReadMticFrom(peer)) peer.mtic = null
         onIdentity(FirmwareEndpointIdentity(peer.id, model, peer.protocolVersion, supportedModel && peer.transferProtocol))
@@ -432,9 +451,9 @@ class FirmwareUpdateSession(
             else -> return
         }
         noteProgress(peer)
-        // A downstream can negotiate early; verify the primary is a Pro 3 before offering to any peer.
+        // A downstream can negotiate early. Wait for the primary to identify its family.
         peers.values.toList().forEach(::offerIfReady)
-        if (peer.id == 0 && peer.hasBudVersions) probeKnownRoutes(peer)
+        if (peer.id == 0 && peer.hasVersions) probeKnownRoutes(peer)
     }
 
     private fun probeKnownRoutes(root: FirmwareUpdatePeer) {
@@ -449,13 +468,13 @@ class FirmwareUpdateSession(
     private fun offerIfReady(peer: FirmwareUpdatePeer) {
         if (closed) return
         val root = peers.getValue(0)
-        if (peer.phase != null || root.model !in firmwareBudModels) return
+        if (peer.phase != null || root.model !in family.budModels || !supportsModel(peer.id, peer.model)) return
         val active = peer.active ?: return
         if (asset == null) {
             publishReadback(peer, active)
             return
         }
-        if (!root.hasBudVersions) return
+        if (!root.hasVersions) return
         val staged = peer.staged ?: return
         publish(peer, FirmwareUpdatePhase.DISCOVERED)
         if (!shouldOffer(peer, active)) return
@@ -478,7 +497,7 @@ class FirmwareUpdateSession(
 
     private fun shouldOffer(peer: FirmwareUpdatePeer, active: List<Long>): Boolean {
         val offer = asset ?: return false
-        if (caseOnly && peer.model != CASE) return false
+        if (caseOnly && peer.model != family.caseModel) return false
         if (peer.model in finishedModels && active != offer.version) return false
         return peers.values.none { it !== peer && it.model == peer.model && it.phase in transferring }
     }
@@ -497,8 +516,8 @@ class FirmwareUpdateSession(
             sendRange(peer, request, status, byteArrayOf())
             return
         }
-        // Captured maximum data sizes on the respective transports.
-        val maximum = if (peer.model == CASE) 206L else 971L
+        // Keep downstream cases within the smaller payload limit observed on Pro 3.
+        val maximum = if (peer.model == family.caseModel) 206L else 971L
         val count = minOf(requested.toLong(), size - offset, maximum).toInt()
         val bytes = ticket?.copyOfRange(offset.toInt(), offset.toInt() + count) ?: readRange(offset, count)
         if (bytes == null || bytes.size != count) {
@@ -563,10 +582,14 @@ class FirmwareUpdateSession(
         if (data.remaining() != 30) return
         val body = data.rest()
         if (ByteBuffer.wrap(body).int == CaseMtic.TAG) {
-            incomingMtic(peer, body)
+            if (family == FirmwareFamily.PRO_3) incomingMtic(peer, body)
             return
         }
-        if (peer.model != CASE || peer.phase !in serving) return
+        if (family.requiresCaseSigning && peer.model == family.caseModel && peer.phase in serving)
+            incomingChallenge(peer, body)
+    }
+
+    private fun incomingChallenge(peer: FirmwareUpdatePeer, body: ByteArray) {
         val incoming = challengeHeader(body) ?: return
         val (id, size) = incoming
         if (peer.mtic?.id == id) return
@@ -574,7 +597,7 @@ class FirmwareUpdateSession(
         send(peer, 0x0d, body)
         if (closed || peer.challenge != null) return
         if (peer.ticketId != 0) {
-            // Pro 3's verified package has one personalized ROSE payload.
+            // Only one personalized payload is expected per case.
             send(peer, 9, words(id, 2))
             fail(peer)
             return
@@ -601,7 +624,7 @@ class FirmwareUpdateSession(
     }
 
     private fun canReadMticFrom(peer: FirmwareUpdatePeer): Boolean =
-        (peer.id != 0 && peer.model == CASE) || (hasBudMticConsumer(peer) && peer.model in firmwareBudModels)
+        (peer.id != 0 && peer.model == family.caseModel) || (hasBudMticConsumer(peer) && peer.model in firmwareBudModels)
 
     private fun hasBudMticConsumer(peer: FirmwareUpdatePeer): Boolean = onBatteryHealth != null ||
         (onMticDiagnostics != null && (peer.mtic?.diagnosticToken != null || diagnosticsCapture() != null))
@@ -761,7 +784,6 @@ class FirmwareUpdateSession(
     companion object {
         private const val CONTROLLER_VERSION = 7
         private const val MAX_CASE_ROUTE_RECOVERIES = 2
-        private const val CASE = "A3122"
         private const val IM4M = 0x494d344d
         private val serving = setOf(FirmwareUpdatePhase.OFFERED, FirmwareUpdatePhase.TRANSFERRING, FirmwareUpdatePhase.PERSONALIZING)
         private val recoverablePhases = setOf(FirmwareUpdatePhase.OFFERED, FirmwareUpdatePhase.TRANSFERRING)

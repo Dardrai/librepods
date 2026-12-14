@@ -20,8 +20,9 @@ take an AirPod out.
 
 - [Customize the Quick Settings tile and stem controls](android/README.md#airpods-controls).
   Choose whether Conversation Awareness pauses music or lowers its volume.
-- On AirPods Pro 3, [update the earbuds and charging case](android/README.md#airpods-firmware-updates),
-  request a full charge or [back up hearing settings](android/README.md#back-up-hearing-settings).
+- [Update the earbuds and charging case](android/README.md#airpods-firmware-updates)
+  on AirPods Pro 3. Support for AirPods Pro 2, AirPods 4 and AirPods 5 is experimental.
+- On AirPods Pro 3, request a full charge or [back up hearing settings](android/README.md#back-up-hearing-settings).
 - On supported rooted Pixels, [try Game Mode and head tracking](android/README.md#native-aac-eld-game-mode-and-spatial-audio)
   with the experimental AAC-ELD encoder.
 

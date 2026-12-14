@@ -1,17 +1,45 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.core.bluetooth.aacp
 
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import java.nio.ByteBuffer
 
-/** Metadata for the offered portion of Apple's A3064 SuperBinary. The ZIP entry has a separate trailer. */
-class FirmwareOffer private constructor(val version: List<Long>, val size: Long, val payloadCount: Int,
-    private val images: List<Image>) {
+/** The family comes from the verified Apple package. The SuperBinary header alone cannot identify it. */
+class FirmwareOffer private constructor(
+    val family: FirmwareFamily, val version: List<Long>, val size: Long, val payloadCount: Int,
+    private val images: List<Image>,
+) {
     private data class Image(val tag: Int, val offset: Long, val end: Long)
-    val hasCaseImages = images.map { it.tag }.containsAll(caseTags)
+    private val caseTags = when (family) {
+        FirmwareFamily.PRO_3 -> setOf(BAPP, NERF, ROSE, STFW)
+        FirmwareFamily.PRO_2_LIGHTNING -> setOf(NERF, R1FW, STFW)
+        FirmwareFamily.PRO_2_USBC -> setOf(NERF, R1FW, STFC)
+        FirmwareFamily.AIRPODS_4, FirmwareFamily.AIRPODS_5 -> setOf(STFW)
+        FirmwareFamily.AIRPODS_4_ANC, FirmwareFamily.AIRPODS_5_WCC -> setOf(NERF, STFW)
+    }
 
-    internal fun containsImageBytes(model: String?, offset: Long, count: Int): Boolean = images.any {
-        val target = if (model == "A3122") it.tag in caseTags else it.tag == FTAB
-        target && offset < it.end && offset + count > it.offset
+    // The Pro 2 package can contain both STM images. Only the matching one counts
+    // toward completeness or transfer progress on this case.
+    val hasCaseImages = completeCaseLayout()
+
+    private fun completeCaseLayout(): Boolean {
+        val alternate = when (family) {
+            FirmwareFamily.PRO_2_LIGHTNING -> STFC
+            FirmwareFamily.PRO_2_USBC -> STFW
+            else -> null
+        }
+        val found = images.map { it.tag }.filterNot { it == FTAB || it == alternate }
+        return found.size == caseTags.size && found.containsAll(caseTags)
+    }
+
+    internal fun containsImageBytes(model: String?, offset: Long, count: Int): Boolean {
+        if (model !in family.components) return false
+        if (count <= 0 || offset !in 0L..(size - count)) return false
+        val bud = model in family.budModels
+        return images.any {
+            val target = if (bud) it.tag == FTAB else it.tag in caseTags
+            target && offset < it.end && offset + count > it.offset
+        }
     }
 
     internal fun body(assetId: Int): ByteArray = ByteBuffer.allocate(30).apply {
@@ -27,7 +55,7 @@ class FirmwareOffer private constructor(val version: List<Long>, val size: Long,
         version.indices.firstOrNull { version[it] != other[it] }?.let { version[it] < other[it] } ?: false
 
     companion object {
-        fun fromSuperBinary(headerAndRows: ByteArray): FirmwareOffer? {
+        fun fromSuperBinary(headerAndRows: ByteArray, family: FirmwareFamily = FirmwareFamily.PRO_3): FirmwareOffer? {
             if (headerAndRows.size < 44) return null
             val data = ByteBuffer.wrap(headerAndRows)
             if (data.int != 3 || data.int != 44) return null
@@ -41,12 +69,17 @@ class FirmwareOffer private constructor(val version: List<Long>, val size: Long,
             val count = (tableSize / 40).toInt()
             val images = data.images(count, size) ?: return null
             if (images.none { it.tag == FTAB }) return null
-            return FirmwareOffer(version, size, count, images)
+            return FirmwareOffer(family, version, size, count, images)
         }
 
-        private val caseTags = setOf(0x42415050, 0x4e455246, 0x524f5345, 0x53544657) // BAPP, NERF, ROSE, STFW
-
         private const val FTAB = 0x46544142
+        private const val BAPP = 0x42415050
+        private const val NERF = 0x4e455246
+        private const val R1FW = 0x52314657
+        private const val ROSE = 0x524f5345
+        private const val STFC = 0x53544643
+        private const val STFW = 0x53544657
+        private val imageTags = setOf(FTAB, BAPP, NERF, R1FW, ROSE, STFC, STFW)
 
         private fun ByteBuffer.images(count: Int, size: Long): List<Image>? {
             val images = mutableListOf<Image>()
@@ -58,7 +91,7 @@ class FirmwareOffer private constructor(val version: List<Long>, val size: Long,
                 val offset = uint32()
                 val length = uint32()
                 if (offset + length > size) return null
-                if (length > 0 && (tag == FTAB || tag in caseTags)) images += Image(tag, offset, offset + length)
+                if (length > 0 && tag in imageTags) images += Image(tag, offset, offset + length)
             }
             return images
         }

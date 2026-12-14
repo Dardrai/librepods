@@ -43,7 +43,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.awaitsCaseVerification
 import me.kavishdevar.librepods.core.bluetooth.aacp.canCheckCaseUpdate
 import me.kavishdevar.librepods.core.bluetooth.aacp.canRetryCaseUpdate
 import me.kavishdevar.librepods.core.bluetooth.aacp.compareActiveBuild
-import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.devices.FirmwareCatalog
@@ -65,15 +65,17 @@ internal fun FirmwareUpdateControls(metadata: AppleMetadata, testOffer: (suspend
     var reply by remember { mutableStateOf<String?>(null) }
     val checked = result
     val updating = operation.busy || progress?.reconnecting == true
-    val asset = (checked as? FirmwareCheck.Matched)?.asset?.takeIf { it.catalogId == "A3064" && it.sha256 != null }
-    val guide = if (startFailed) R.string.firmware_peer_unavailable else firmwareUpdateGuide(operation, progress, endpoints)
+    val family = FirmwareFamily.forDevice(metadata)
+    val asset = (checked as? FirmwareCheck.Matched)?.asset?.takeIf { it.catalogId == family?.catalogId && it.sha256 != null }
+    val guide = if (startFailed) R.string.firmware_peer_unavailable
+        else firmwareUpdateGuide(operation, progress, endpoints, family)
     val readFromStatus = if (!updating && guide in versionCheckGuides) readVersions else null
 
     val checkDescription = when {
         checking -> stringResource(R.string.firmware_checking)
-        asset != null && componentModels.all { (endpoints[it].compareActiveBuild(asset.build) ?: -1) >= 0 } ->
+        asset != null && family != null && family.components.all { (endpoints[it].compareActiveBuild(asset.build) ?: -1) >= 0 } ->
             stringResource(R.string.firmware_components_current)
-        metadata.model == AirPodsModel.AIRPODS_PRO_3 && checked is FirmwareCheck.Matched ->
+        family != null && checked is FirmwareCheck.Matched ->
             stringResource(R.string.firmware_catalog_build, checked.build)
         else -> checked.description(resources)
     }
@@ -98,14 +100,15 @@ internal fun FirmwareUpdateControls(metadata: AppleMetadata, testOffer: (suspend
             }
         )
     }
-    if (metadata.model == AirPodsModel.AIRPODS_PRO_3 && (readVersions != null || endpoints.isNotEmpty())) {
+    if (family != null && (readVersions != null || endpoints.isNotEmpty())) {
         Spacer(Modifier.height(12.dp))
         StyledList(title = stringResource(R.string.firmware_components)) {
-            for (model in componentModels) {
+            for (model in family.components) {
                 val label = when (model) {
                     "A3064" -> stringResource(R.string.firmware_earbud, stringResource(R.string.left), model)
                     "A3063" -> stringResource(R.string.firmware_earbud, stringResource(R.string.right), model)
-                    else -> stringResource(R.string.firmware_case)
+                    family.caseModel -> stringResource(R.string.firmware_case)
+                    else -> stringResource(R.string.firmware_earbud_model, model)
                 }
                 styledListItem(contentText = label,
                     supportingText = endpoints[model].componentStatus(resources), enabled = false)
@@ -118,7 +121,8 @@ internal fun FirmwareUpdateControls(metadata: AppleMetadata, testOffer: (suspend
     }
     if (asset != null && requestInstall != null && !updating)
         FirmwareInstallActions(asset, endpoints, enabled = !testing && !checking, requestInstall = requestInstall)
-    if (asset != null && !updating && testOffer != null) {
+    val canProbe = !updating && family == FirmwareFamily.PRO_3
+    if (canProbe && asset != null && testOffer != null) {
         Spacer(Modifier.height(12.dp))
         val probeDescription = when {
             testing -> stringResource(R.string.firmware_probe_running)
@@ -210,16 +214,21 @@ internal data class FirmwareInstallRequest(val asset: FirmwareAsset, val caseOnl
 @Composable
 private fun FirmwareInstallActions(asset: FirmwareAsset, endpoints: Map<String, FirmwareEndpointRecord>,
     enabled: Boolean, requestInstall: (FirmwareInstallRequest) -> Unit) {
-    val case = endpoints["A3122"]
+    val family = FirmwareFamily.fromCatalog(asset.catalogId) ?: return
+    val case = endpoints[family.caseModel]
     val casePending = case.awaitsCaseVerification(asset.build)
-    val needsBuds = endpoints.needsFirmware(asset.build, caseOnly = false)
-    val needsCase = endpoints.needsFirmware(asset.build, caseOnly = true, explicitCaseRetry = casePending)
+    val needsBuds = endpoints.needsFirmware(asset.build, caseOnly = false, family = family)
+    val needsCase = endpoints.needsFirmware(asset.build, caseOnly = true, explicitCaseRetry = casePending, family = family)
     if (!needsBuds && !needsCase) return
 
     Spacer(Modifier.height(12.dp))
     StyledList {
         if (needsBuds) styledListItem(contentText = stringResource(R.string.firmware_install, asset.build),
-            supportingText = if (casePending) stringResource(R.string.firmware_pending_case_buds_only) else null,
+            supportingText = when {
+                casePending -> stringResource(R.string.firmware_pending_case_buds_only)
+                family != FirmwareFamily.PRO_3 -> stringResource(R.string.firmware_model_preview)
+                else -> null
+            },
             enabled = enabled, onClick = { requestInstall(FirmwareInstallRequest(asset, caseOnly = false)) })
         if (needsCase) {
             val label = when {
@@ -238,15 +247,13 @@ private fun FirmwareInstallActions(asset: FirmwareAsset, endpoints: Map<String, 
     }
 }
 
-private val budModels = listOf("A3064", "A3063")
-private val componentModels = budModels + "A3122"
-
 internal suspend fun metadataForFirmwareCheck(
     metadata: AppleMetadata,
     endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>?,
     readVersions: (() -> Boolean)?,
 ): AppleMetadata {
-    if (metadata.model != AirPodsModel.AIRPODS_PRO_3 || endpointReads == null) return metadata
+    if (endpointReads == null) return metadata
+    val budModels = FirmwareFamily.forDevice(metadata)?.budModels ?: return metadata
     val matchingModels = if (metadata.modelNumber in budModels) listOf(metadata.modelNumber) else budModels
     fun installed(records: Map<String, FirmwareEndpointRecord>) = matchingModels.firstNotNullOfOrNull {
         records[it]?.takeIf { record -> record.fresh }?.active
@@ -262,12 +269,13 @@ internal suspend fun metadataForFirmwareCheck(
 
 internal fun Map<String, FirmwareEndpointRecord>.needsFirmware(
     build: String, caseOnly: Boolean, explicitCaseRetry: Boolean = false,
+    family: FirmwareFamily = FirmwareFamily.PRO_3,
 ): Boolean {
-    val case = this["A3122"]
+    val case = this[family.caseModel]
     return when {
         explicitCaseRetry -> caseOnly && case.canRetryCaseUpdate(build)
         caseOnly -> !case.awaitsCaseVerification(build) && case.canCheckCaseUpdate(build)
-        else -> budModels.any { (this[it].compareActiveBuild(build) ?: 0) < 0 }
+        else -> family.budModels.any { (this[it].compareActiveBuild(build) ?: 0) < 0 }
     }
 }
 
@@ -275,21 +283,29 @@ private val FirmwareEndpointUpdate.awaitingReadback get() = phase == FirmwareUpd
     (phase == FirmwareUpdatePhase.DEFERRED && (flags == 3 || flags == 6))
 
 internal fun firmwareUpdateGuide(operation: FirmwareOperation, progress: FirmwareUpdateProgress?,
-    records: Map<String, FirmwareEndpointRecord>): Int? {
+    records: Map<String, FirmwareEndpointRecord>, family: FirmwareFamily? = progress?.family ?: FirmwareFamily.PRO_3): Int? {
+    if (family == null || (progress != null && progress.family != family)) return null
     if (progress?.reconnecting == true) return R.string.firmware_reconnecting
     val resumed = (progress?.resumeAttempts ?: 0) > 0
     preparationGuide(operation, progress?.signingFailure?.stage, resumed)?.let { return it }
     if (progress == null) return when (operation) {
         FirmwareOperation.INTERRUPTED -> R.string.firmware_transfer_interrupted
         FirmwareOperation.SERVING -> R.string.firmware_wait_for_data
-        else -> records["A3122"].caseReadbackGuide()
+        else -> records[family.caseModel].caseReadbackGuide()
     }
-    val targets = if (progress.caseOnly) listOf("A3122") else componentModels
+    return transferGuide(operation, progress, records)
+}
+
+private fun transferGuide(operation: FirmwareOperation, progress: FirmwareUpdateProgress,
+    records: Map<String, FirmwareEndpointRecord>): Int? {
+    val family = progress.family
+    val targets = if (progress.caseOnly) listOf(family.caseModel) else family.components.toList()
     if (targets.all { model -> records[model]?.fresh == true && records[model]?.active == progress.build })
         return if (progress.caseOnly) R.string.firmware_case_confirmed else R.string.firmware_all_confirmed
     if (targets.all { (records[it].compareActiveBuild(progress.build) ?: -1) >= 0 }) return null
     return if (operation == FirmwareOperation.SERVING) progress.servingGuide()
-        else progress.afterTransferGuide(operation, targets, records) ?: records["A3122"].caseReadbackGuide()
+        else progress.afterTransferGuide(operation, targets, records)
+            ?: records[family.caseModel].caseReadbackGuide()
 }
 
 private fun FirmwareEndpointRecord?.caseReadbackGuide(): Int? {
@@ -315,13 +331,13 @@ private fun preparationGuide(operation: FirmwareOperation, failedSigningStage: F
 
 private fun FirmwareUpdateProgress.servingGuide(): Int = when {
     caseOnly -> caseServingGuide()
-    endpoints["A3122"]?.phase == FirmwareUpdatePhase.PERSONALIZING -> R.string.firmware_getting_ticket
+    endpoints[family.caseModel]?.phase == FirmwareUpdatePhase.PERSONALIZING -> R.string.firmware_getting_ticket
     firmwareDataSent -> R.string.firmware_receiving
     else -> R.string.firmware_wait_for_data
 }
 
 private fun FirmwareUpdateProgress.caseServingGuide(): Int {
-    val caseUpdate = endpoints["A3122"]
+    val caseUpdate = endpoints[family.caseModel]
     val canCloseLid = resumeAttempts == 0 && caseUpdate?.phase in waitingForCaseData
     return when {
         caseUpdate?.awaitingReadback == true -> R.string.firmware_wait_for_install
@@ -355,7 +371,7 @@ private fun FirmwareUpdateProgress.afterTransferGuide(operation: FirmwareOperati
     }
     if (hasApplyReply) {
         val allAnswered = unresolved.all { endpoints[it]?.awaitingReadback == true }
-        if (caseOnly && records["A3122"].canRetryCaseUpdate(build)) return R.string.firmware_version_still_old
+        if (caseOnly && records[family.caseModel].canRetryCaseUpdate(build)) return R.string.firmware_version_still_old
         return if (allAnswered) R.string.firmware_wait_for_install else R.string.firmware_partial_update
     }
     if (operation == FirmwareOperation.INTERRUPTED) return when {

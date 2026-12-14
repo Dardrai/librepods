@@ -4,14 +4,15 @@ package me.kavishdevar.librepods.core.bluetooth.aacp
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.devices.FirmwareCatalog
 import me.kavishdevar.librepods.core.devices.FirmwareFailure
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 
 fun FirmwareEndpointRecord?.compareActiveBuild(build: String): Int? =
-    this?.takeIf { it.fresh }?.active?.let { FirmwareCatalog.compareBuilds("A3064", it, build) }
+    this?.takeIf { it.fresh }?.active?.let { FirmwareCatalog.compareBuilds(it, build) }
 
 /** The sleeping case can report its version during a case-only session. */
 fun FirmwareEndpointRecord?.canCheckCaseUpdate(build: String): Boolean {
     val lastBuild = this?.active ?: return true
-    val comparison = FirmwareCatalog.compareBuilds("A3064", lastBuild, build) ?: return true
+    val comparison = FirmwareCatalog.compareBuilds(lastBuild, build) ?: return true
     return comparison < 0
 }
 
@@ -29,12 +30,14 @@ fun FirmwareEndpointRecord?.canRetryCaseUpdate(build: String): Boolean =
 data class RequestedUpdate(
     val asset: FirmwareAsset, val caseOnly: Boolean, val completedModels: Set<String> = emptySet(),
 ) {
-    val pending get() = if (caseOnly) "A3122" !in completedModels else !completedModels.containsAll(components)
-    fun targets(model: String) = model in components && (!caseOnly || model == "A3122")
+    private val family = FirmwareFamily.fromCatalog(asset.catalogId)
+    val pending get() = family?.components.orEmpty().any { targets(it) && it !in completedModels }
+    fun targets(model: String) = family != null && model in family.components && (!caseOnly || model == family.caseModel)
     fun canReconnect(attempts: Int) = pending && attempts < MAX_RECONNECTS
 
     fun excludingPendingCase(record: FirmwareEndpointRecord?): RequestedUpdate =
-        if (!caseOnly && record.awaitsCaseVerification(asset.build)) copy(completedModels = completedModels + "A3122") else this
+        if (!caseOnly && family != null && record.awaitsCaseVerification(asset.build))
+            copy(completedModels = completedModels + family.caseModel) else this
 
     fun observed(endpoint: FirmwareEndpointUpdate): RequestedUpdate =
         if (targets(endpoint.model) && endpoint.finishedForThisAttempt)
@@ -42,7 +45,6 @@ data class RequestedUpdate(
 
     companion object {
         const val MAX_RECONNECTS = 3
-        private val components = setOf("A3063", "A3064", "A3122")
     }
 }
 
@@ -54,6 +56,7 @@ data class FirmwareUpdateProgress(
     val firmwareOfferAcknowledged: Boolean = false, val firmwareRangeSent: Boolean = false,
     val signingFailure: FirmwareFailure? = null,
     val downloadPercent: Int? = null, val firmwareBytesSent: Long = 0,
+    val family: FirmwareFamily = FirmwareFamily.PRO_3,
 ) {
     internal fun observed(update: FirmwareEndpointUpdate): FirmwareUpdateProgress {
         val previous = endpoints[update.model]

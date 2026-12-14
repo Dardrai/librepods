@@ -4,8 +4,10 @@ package me.kavishdevar.librepods.core.bluetooth.aacp
 import java.nio.ByteBuffer
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateWire.displayVersion
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateWire.u16
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 
-internal val firmwareBudModels = setOf("A3063", "A3064")
+// MTIC and battery reports have only been decoded for the Pro 3.
+internal val firmwareBudModels = FirmwareFamily.PRO_3.budModels
 
 internal class FirmwareUpdatePeer(val id: Int) {
     private var sequence = 0
@@ -21,7 +23,7 @@ internal class FirmwareUpdatePeer(val id: Int) {
     var readGeneration = 0
     var caseRouteCheckPending = false
     var progressSerial = 0L
-    val hasBudVersions get() = model in firmwareBudModels && active != null && staged != null
+    val hasVersions get() = active != null && staged != null
     var phase: FirmwareUpdatePhase? = null
     var firmwareId = 0
     var firmwareOfferAcknowledged = false
@@ -40,11 +42,12 @@ internal class FirmwareUpdatePeer(val id: Int) {
     }
 
     fun installationPhase(root: FirmwareUpdatePeer, offer: FirmwareOffer, active: List<Long>, staged: List<Long>): FirmwareUpdatePhase = when {
+        root.model !in offer.family.budModels || model !in offer.family.components -> FirmwareUpdatePhase.DECLINED
         !transferProtocol || !root.transferProtocol || root.active?.displayVersion() == null -> FirmwareUpdatePhase.DECLINED
         active.displayVersion() == null -> FirmwareUpdatePhase.DECLINED
         active == offer.version -> FirmwareUpdatePhase.UP_TO_DATE
         offer.olderThan(active) -> FirmwareUpdatePhase.DECLINED
-        model == "A3122" && !offer.hasCaseImages -> FirmwareUpdatePhase.DECLINED
+        model == offer.family.caseModel && !offer.hasCaseImages -> FirmwareUpdatePhase.DECLINED
         staged == offer.version -> FirmwareUpdatePhase.APPLYING
         staged.any { it != 0L } -> FirmwareUpdatePhase.DEFERRED
         else -> FirmwareUpdatePhase.OFFERED

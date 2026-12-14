@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.devices.FirmwareCatalog
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import java.util.Locale
 
 data class FirmwareEndpointRecord(
@@ -49,14 +50,15 @@ data class FirmwareEndpointRecord(
             update.phase == FirmwareUpdatePhase.ACCEPTED ||
             (update.phase == FirmwareUpdatePhase.DEFERRED && update.flags in setOf(3, 6))
         return copy(phase = update.phase, target = build ?: target, flags = update.flags,
-            fresh = fresh && (update.model != "A3122" || !awaitingApplyReadback),
+            fresh = fresh && (update.model !in caseModels || !awaitingApplyReadback),
             interrupted = update.phase == FirmwareUpdatePhase.INTERRUPTED)
     }
 }
 
 private val transferPhases = setOf(FirmwareUpdatePhase.OFFERED, FirmwareUpdatePhase.TRANSFERRING,
     FirmwareUpdatePhase.PERSONALIZING, FirmwareUpdatePhase.APPLYING)
-private val supportedModels = listOf("A3063", "A3064", "A3122")
+private val supportedModels = FirmwareFamily.entries.flatMap { it.components }.toSet()
+private val caseModels = FirmwareFamily.entries.map { it.caseModel }.toSet()
 
 internal fun CaseInfoReport.isPro3Case() = vendor == 0x004c && vendorSource == 1 && product == 0x000c3202u
 
@@ -129,10 +131,11 @@ class FirmwareUpdateHistory(context: Context, address: String) {
         if (caseSource == CaseSource.DIRECT) caseSource = CaseSource.LAST_DIRECT
     }
 
-    @Synchronized fun caseRouteEnded() {
-        caseSource = CaseSource.FORWARDED
-        val old = state.value["A3122"] ?: return
-        state.value = state.value + ("A3122" to old.disconnected())
+    @Synchronized fun caseRouteEnded(model: String = "A3122") {
+        if (model !in caseModels) return
+        if (model == "A3122") caseSource = CaseSource.FORWARDED
+        val old = state.value[model] ?: return
+        state.value = state.value + (model to old.disconnected())
     }
 
     private fun load(model: String): FirmwareEndpointRecord? {

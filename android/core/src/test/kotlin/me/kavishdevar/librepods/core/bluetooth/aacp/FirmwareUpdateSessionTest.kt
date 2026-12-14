@@ -5,19 +5,38 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import me.kavishdevar.librepods.core.data.apple.BatteryHealthReading
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import org.junit.Assert.*
 import org.junit.Test
 
 class FirmwareUpdateSessionTest {
-    private val image = ByteBuffer.allocate(512).apply {
+    private val image = packageImage("BAPP", "NERF", "ROSE", "STFW")
+    private val otherCases = mapOf(
+        FirmwareFamily.PRO_2_LIGHTNING to "A2700",
+        FirmwareFamily.PRO_2_USBC to "A2968",
+        FirmwareFamily.AIRPODS_4 to "A3058",
+        FirmwareFamily.AIRPODS_4_ANC to "A3059",
+        FirmwareFamily.AIRPODS_5 to "A3530",
+        FirmwareFamily.AIRPODS_5_WCC to "A3529",
+    )
+
+    private fun packageImage(vararg caseTags: String) = ByteBuffer.allocate(512).apply {
         putInt(3); putInt(44); putInt(capacity())
         putInt(9); putInt(1); putInt(47); putInt(0)
-        putLong(0); putInt(44); putInt(200)
-        for (tag in listOf("FTAB", "BAPP", "NERF", "ROSE", "STFW")) {
+        putLong(0); putInt(44); putInt((caseTags.size + 1) * 40)
+        for (tag in listOf("FTAB", *caseTags)) {
             putInt(40); put(tag.toByteArray()); putLong(0); putLong(0)
             putLong(0); putInt(244); putInt(20)
         }
     }.array()
+
+    private fun packageFor(family: FirmwareFamily) = when (family) {
+        FirmwareFamily.PRO_2_LIGHTNING -> packageImage("R1FW", "NERF", "STFW")
+        FirmwareFamily.PRO_2_USBC -> packageImage("R1FW", "NERF", "STFC")
+        FirmwareFamily.AIRPODS_4, FirmwareFamily.AIRPODS_5 -> packageImage("STFW")
+        FirmwareFamily.AIRPODS_4_ANC, FirmwareFamily.AIRPODS_5_WCC -> packageImage("STFW", "NERF")
+        FirmwareFamily.PRO_3 -> image
+    }
 
     private fun words(vararg values: Int): ByteArray = ByteBuffer.allocate(values.size * 2).apply {
         values.forEach { putShort(it.toShort()) }
@@ -38,6 +57,7 @@ class FirmwareUpdateSessionTest {
         packageBytes: ByteArray = image,
         readBatteryHealth: Boolean = false,
         diagnosticsArchive: MticDiagnosticsArchive? = null,
+        family: FirmwareFamily = FirmwareFamily.PRO_3,
         personalize: (ByteArray, Int, (ByteArray?) -> Unit) -> Unit = { _, _, done -> done(null) },
     ) {
         val updates = mutableListOf<FirmwareEndpointUpdate>()
@@ -52,7 +72,7 @@ class FirmwareUpdateSessionTest {
         var failNextRangeWrite = false
         private var seq = 0
         val session = FirmwareUpdateSession(
-            if (readOnly) null else requireNotNull(FirmwareOffer.fromSuperBinary(packageBytes)),
+            if (readOnly) null else requireNotNull(FirmwareOffer.fromSuperBinary(packageBytes, family)),
             { off, n -> packageBytes.copyOfRange(off.toInt(), off.toInt() + n) },
             { updates.add(it) }, { frame ->
                 if (frame.contentEquals(byteArrayOf(4, 0, 4, 0, 0x22, 0))) {
@@ -74,6 +94,7 @@ class FirmwareUpdateSessionTest {
                 diagnosticsArchive.retain(1, record)
             } else null,
             diagnosticsClock = { 1000L + seq },
+            family = family,
         ).also { assertTrue(it.start()) }
 
         fun send(id: Int, type: Int, data: ByteArray = byteArrayOf()) {
@@ -125,6 +146,169 @@ class FirmwareUpdateSessionTest {
         f.version(0, 5, major = 10, build = 123, branch = 2)
         assertEquals("10C123", f.updates.last().active)
         assertFalse(f.writes.any { it.type == 5 })
+    }
+
+    @Test fun updatesReadBothBudsAndWaitForTheMatchingCase() {
+        for ((family, first, second) in listOf(
+            Triple(FirmwareFamily.PRO_2_LIGHTNING, "A2699", "A2698"),
+            Triple(FirmwareFamily.PRO_2_USBC, "A3048", "A3047"),
+            Triple(FirmwareFamily.AIRPODS_4, "A3050", "A3053"),
+            Triple(FirmwareFamily.AIRPODS_4_ANC, "A3056", "A3055"),
+            Triple(FirmwareFamily.AIRPODS_5, "A3531", "A3532"),
+            Triple(FirmwareFamily.AIRPODS_5_WCC, "A3440", "A3439"),
+        )) {
+            val bytes = packageFor(family)
+            val f = Fixture(readOnly = true, family = family, packageBytes = bytes)
+            f.info(0, first, build = 47, protocol = words(0, 5))
+            f.info(1, second, build = 34, protocol = words(0, 6))
+            assertEquals(listOf("9B47", "9B34"), f.updates.map { it.active })
+            assertFalse(f.writes.any { it.type in setOf(5, 7, 0x0a) })
+            val offer = requireNotNull(FirmwareOffer.fromSuperBinary(bytes, family))
+            assertTrue(f.session.prepareTransfer(offer))
+            f.info(0, first, build = 47, protocol = words(0, 5))
+            f.info(1, second, build = 34, protocol = words(0, 6))
+            f.send(0, 0x17, words(2)) // The case identifies itself after both buds finish.
+            assertEquals(1, f.writes.single { it.type == 5 }.peer)
+            val id = f.assetId(1)
+            f.range(1, id, 244, 20)
+            assertTrue(f.updates.last().firmwareDataSent)
+            f.send(1, 9, words(id, 1))
+            assertEquals(1, f.writes.single { it.type == 0x0a }.peer)
+            assertFalse(f.session.allEndpointsFinished)
+            f.send(1, 0x0b, words(0, 1))
+            assertFalse(f.session.allEndpointsFinished)
+            f.info(2, otherCases.getValue(family), build = 47)
+            assertEquals(FirmwareUpdatePhase.UP_TO_DATE, f.phase(2))
+            assertTrue(f.session.allEndpointsFinished)
+            assertEquals(0, f.caseRequests)
+        }
+    }
+
+    @Test fun sameBuildFromDifferentFamilyCannotPromoteOrResumeTheSession() {
+        val family = FirmwareFamily.PRO_2_USBC
+        val other = requireNotNull(FirmwareOffer.fromSuperBinary(packageFor(FirmwareFamily.AIRPODS_4), FirmwareFamily.AIRPODS_4))
+        val matching = requireNotNull(FirmwareOffer.fromSuperBinary(packageFor(family), family))
+        val f = Fixture(readOnly = true, family = family)
+        f.info(0, "A3047", build = 34, staged = 47)
+        assertFalse(f.session.prepareTransfer(other))
+        assertFalse(f.session.prepareTransfer(other, caseOnly = true))
+        assertFalse(f.session.prepareTransfer(matching, completedModels = setOf("A3053")))
+        assertFalse(f.writes.any { it.type in setOf(5, 7, 0x0a) })
+        val resume = FirmwareUpdateSession(other, { _, _ -> null }, {}, { error("Unexpected write") }, family = family)
+        assertFalse(resume.start())
+        assertTrue(f.session.prepareTransfer(matching))
+        f.info(0, "A3048", build = 34, staged = 47)
+        assertEquals(0, f.writes.single { it.type == 0x0a }.peer)
+    }
+
+    @Test fun mismatchedPeerAndReplacedRootCannotOfferApplyOrServeTheOldImage() {
+        val f = Fixture(family = FirmwareFamily.AIRPODS_4)
+        f.info(0, "A3050", build = 34)
+        val id = f.assetId(0)
+        f.writes.clear()
+        f.info(1, "A3056", build = 34, staged = 47)
+        f.range(1, id, 0, 44)
+        f.session.primaryChanged()
+        f.info(1, "A3053", build = 34, staged = 47)
+        f.info(0, "A3047", build = 34)
+        f.range(0, id, 0, 44)
+        assertFalse(f.writes.any { it.type in setOf(5, 7, 0x0a) })
+        assertEquals(0L, f.session.firmwareBytesSent)
+    }
+
+    @Test fun catalogAndRetailIdentifiersCannotActAsLightningBuds() {
+        val f = Fixture(family = FirmwareFamily.PRO_2_LIGHTNING)
+        f.info(0, "A2618", build = 34, staged = 47)
+        f.info(1, "A2698", build = 34)
+        f.session.primaryChanged()
+        f.info(0, "A2699", build = 47)
+        f.info(1, "A2931", build = 34, staged = 47)
+        assertEquals(setOf("A2699"), f.updates.map { it.model }.toSet())
+        assertFalse(f.writes.any { it.type in setOf(5, 7, 0x0a) })
+        assertFalse(f.session.allEndpointsFinished)
+    }
+
+    @Test fun otherFamiliesIgnorePro3MticAndWrongCaseEvenWhenModelArrivesLate() {
+        val mtic = "4d544943000a000100000009000000000000015c00000000000023460014".hexToByteArray()
+        for (family in otherCases.keys) {
+            val f = Fixture(family = family, readBatteryHealth = true, packageBytes = packageFor(family))
+            f.info(0, family.budModels.first(), build = 47)
+            f.send(0, 5, mtic)
+            f.send(0, 0x17, words(1))
+            f.send(1, 0)
+            f.send(1, 2, words(0, 6))
+            f.send(1, 5, mtic)
+            f.modelReply(1, "A3122")
+            f.version(1, 5, 9, 34)
+            f.version(1, 6, 9, 47)
+            f.send(1, 5, challengeOffer(2, 44))
+            assertFalse(f.identities.last().supportsUpdate)
+            assertFalse(f.writes.any { it.type in setOf(5, 6, 7, 0x0a, 0x0d) })
+            assertEquals(0, f.caseRequests)
+        }
+    }
+
+    @Test fun caseOnlyOfferUsesTheDiscoveredPeerAndSignsOnlyPro2ChallengesOutsidePro3() {
+        val mtic = "4d544943000a000100000009000000000000015c00000000000023460014".hexToByteArray()
+        for ((family, model) in otherCases) {
+            val bytes = packageFor(family)
+            var signedId: Int? = null
+            val f = Fixture(readOnly = true, family = family, packageBytes = bytes, readBatteryHealth = true) { _, fw, done ->
+                signedId = fw
+                done(ByteArray(64))
+            }
+            f.info(0, family.budModels.first(), build = 34)
+            f.info(1, model, build = 34, protocol = words(0, 5))
+            assertEquals(model, f.updates.last().model)
+            assertEquals("9B34", f.updates.last().active)
+            assertTrue(f.writes.none { it.type in setOf(5, 7, 0x0a) })
+            assertTrue(f.session.prepareTransfer(requireNotNull(FirmwareOffer.fromSuperBinary(bytes, family)), caseOnly = true))
+            f.info(0, family.budModels.first(), build = 34, staged = 47)
+            f.info(1, model, build = 34, protocol = words(0, 5))
+            assertEquals(1, f.writes.single { it.type == 5 }.peer)
+            val fw = f.assetId(1)
+            f.range(1, fw, 244, 256)
+            assertEquals(206L, f.session.firmwareBytesSent)
+            assertTrue(f.updates.last().firmwareDataSent)
+            f.send(1, 5, mtic)
+            assertFalse(f.writes.any { it.type in setOf(6, 0x0d) })
+            assertEquals(0, f.caseRequests)
+            f.send(1, 5, challengeOffer(2, 44))
+            if (model == "A2700" || model == "A2968") {
+                val request = f.writes.single { it.type == 6 }.body
+                f.send(1, 7, words(0) + request + words(44) + ByteArray(44))
+                assertEquals(fw, signedId)
+                val ticket = f.assetId(1)
+                assertNotEquals(fw, ticket)
+                f.range(1, ticket, 0, 64)
+                f.send(1, 9, words(ticket, 1))
+            } else {
+                assertNull(signedId)
+                assertFalse(f.writes.any { it.type in setOf(6, 0x0d) })
+            }
+            assertFalse(f.writes.any { it.type == 0x0a })
+            f.send(1, 9, words(fw, 1))
+            assertEquals(1, f.writes.single { it.type == 0x0a }.peer)
+            f.send(1, 0x0b, words(0, 1))
+            assertTrue(f.session.allEndpointsFinished)
+        }
+    }
+
+    @Test fun missingImagesOrUnsupportedCaseProtocolCannotApplyEvenWhenStaged() {
+        val budOnly = packageImage()
+        for ((family, model) in otherCases) {
+            val discovery = Fixture(readOnly = true, family = family)
+            val incomplete = requireNotNull(FirmwareOffer.fromSuperBinary(budOnly, family))
+            assertFalse(discovery.session.prepareTransfer(incomplete, caseOnly = true))
+            for ((bytes, protocol) in listOf(budOnly to words(0, 6), packageFor(family) to words(0, 7))) {
+                val f = Fixture(family = family, packageBytes = bytes)
+                f.info(0, family.budModels.first(), build = 47)
+                f.info(1, model, build = 34, staged = 47, protocol = protocol)
+                f.send(1, 5, challengeOffer(2, 44))
+                assertEquals(FirmwareUpdatePhase.DECLINED, f.phase(1))
+                assertTrue(f.writes.none { it.type in setOf(5, 6, 7, 0x0a, 0x0d) })
+            }
+        }
     }
 
     @Test fun caseOnlyUpdateOffersALaterReleaseAndReadsItBackAfterReconnect() {

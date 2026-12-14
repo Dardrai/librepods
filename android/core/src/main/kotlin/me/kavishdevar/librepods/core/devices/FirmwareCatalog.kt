@@ -40,13 +40,10 @@ sealed interface FirmwareCheck {
 object FirmwareCatalog {
     private val catalogIds = mapOf(
         AirPodsModel.AIRPODS_1 to "A1523", AirPodsModel.AIRPODS_2 to "A2032", AirPodsModel.AIRPODS_3 to "A2564",
-        AirPodsModel.AIRPODS_4 to "A3053", AirPodsModel.AIRPODS_4_ANC to "A3056",
-        AirPodsModel.AIRPODS_5 to "A3532", AirPodsModel.AIRPODS_5_WCC to "A3440",
-        AirPodsModel.AIRPODS_PRO_1 to "A2084", AirPodsModel.AIRPODS_PRO_2_LIGHTNING to "A2618",
-        AirPodsModel.AIRPODS_PRO_2_USBC to "A3048", AirPodsModel.AIRPODS_PRO_3 to "A3064",
+        AirPodsModel.AIRPODS_PRO_1 to "A2084",
         AirPodsModel.AIRPODS_MAX_LIGHTNING to "A2096", AirPodsModel.AIRPODS_MAX_USBC to "A3184",
         AirPodsModel.AIRPODS_MAX_2 to "A3454",
-    )
+    ) + FirmwareFamily.entries.associate { it.model to it.catalogId }
     private val legacy = setOf("A1523", "A2032", "A2564", "A2084", "A2096", "A3184")
 
     suspend fun check(metadata: AppleMetadata): FirmwareCheck = checkWithDiagnostics(metadata) {}
@@ -62,7 +59,7 @@ object FirmwareCatalog {
         val id = catalogIds[metadata.model] ?: return FirmwareCheck.Unsupported
         if (AirPodsModel.fromModelNumber(metadata.modelNumber) != metadata.model) return FirmwareCheck.Unsupported
         val installed = metadata.publicFirmware ?: return FirmwareCheck.UnknownInstalled
-        val localOrder = releaseOrder(id, installed) ?: return FirmwareCheck.UnknownInstalled
+        val localOrder = releaseOrder(installed, id == "A1523") ?: return FirmwareCheck.UnknownInstalled
         val type = if (id in legacy) "com.apple.MobileAsset.MobileAccessoryUpdate.$id.EA" else "com.apple.MobileAsset.UARP.$id"
         val folder = type.replace('.', '_')
         val platform = if (id == "A1523") "" else "macos/"
@@ -96,7 +93,7 @@ object FirmwareCatalog {
         val assets = requireNotNull(catalog["Assets"]).also { require(it.tagName == "array") }
         return assets.elements().map { entry ->
             val asset = asset(entry.fields(), id, type.replace('.', '_'))
-            requireNotNull(releaseOrder(id, asset.build)) to asset
+            requireNotNull(releaseOrder(asset.build, id == "A1523")) to asset
         }
     }
 
@@ -147,14 +144,16 @@ object FirmwareCatalog {
     }
     private val dotted = Regex("""([1-9][0-9]?)\.([0-9]{1,3})\.([0-9]{1,3})""")
     private val publicBuild = Regex("""([1-9][0-9]?)([A-Z])([0-9]{1,5})""")
-    fun compareBuilds(id: String, installed: String, target: String): Int? {
-        val local = releaseOrder(id, installed) ?: return null
-        val available = releaseOrder(id, target) ?: return null
+    fun compareBuilds(id: String, installed: String, target: String): Int? =
+        compareBuilds(installed, target, legacyNumber = id == "A1523")
+
+    internal fun compareBuilds(installed: String, target: String, legacyNumber: Boolean = false): Int? {
+        val local = releaseOrder(installed, legacyNumber) ?: return null
+        val available = releaseOrder(target, legacyNumber) ?: return null
         return local.compareTo(available)
     }
 
-    private fun releaseOrder(id: String, build: String): Release? {
-        val legacyNumber = id == "A1523"
+    private fun releaseOrder(build: String, legacyNumber: Boolean): Release? {
         val match = (if (legacyNumber) dotted else publicBuild).matchEntire(build) ?: return null
         val (major, branch, revision) = match.destructured
         return Release(major.toInt(), if (legacyNumber) branch.toInt() else branch.single().code, revision.toInt())

@@ -49,6 +49,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateProgress
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
@@ -71,7 +72,10 @@ fun VersionScreen(
         VersionContent(uiState.metadata, navigateBack,
             if (connected && LocalDebugMode.current) viewModel::testFirmwareOffer else null, viewModel.firmwareEndpoints, operation,
             if (connected) viewModel::startFirmwareUpdate else null,
-            if (connected) viewModel::readFirmwareVersions else null, progress)
+            if (connected) viewModel::readFirmwareVersions else null, progress) {
+            if (connected && uiState.metadata.model == uiState.state.liveFirmwareMetadata?.model)
+                HearingDiagnosticsSection(viewModel, uiState.state, showEstimate = false)
+        }
     }
 }
 
@@ -81,7 +85,7 @@ internal fun VersionContent(metadata: AppleMetadata, navigateBack: (() -> Unit)?
     endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>? = null,
     operation: FirmwareOperation = FirmwareOperation.IDLE,
     install: ((FirmwareAsset, Boolean, Boolean) -> Boolean)? = null, readVersions: (() -> Boolean)? = null,
-    progress: FirmwareUpdateProgress? = null) {
+    progress: FirmwareUpdateProgress? = null, savedDiagnostics: @Composable () -> Unit = {}) {
     val backdrop = rememberLayerBackdrop()
     val endpoints = endpointReads?.collectAsState()?.value.orEmpty()
     val busy = operation.busy || progress?.reconnecting == true
@@ -121,11 +125,15 @@ internal fun VersionContent(metadata: AppleMetadata, navigateBack: (() -> Unit)?
                             pending = request
                         })
                 }
+                if (!busy && pending == null) savedDiagnostics()
                 Spacer(modifier = Modifier.height(bottomPadding))
             }
         }
         pending?.let { (asset, caseOnly, explicitCaseRetry) ->
-            if (install == null || busy || !endpoints.needsFirmware(asset.build, caseOnly, explicitCaseRetry)) {
+            val family = FirmwareFamily.forDevice(metadata)?.takeIf {
+                asset.catalogId == it.catalogId && endpoints.needsFirmware(asset.build, caseOnly, explicitCaseRetry, it)
+            }
+            if (install == null || busy || family == null) {
                 LaunchedEffect(pending) { pending = null }
             } else {
                 BackHandler { pending = null }
@@ -139,7 +147,8 @@ internal fun VersionContent(metadata: AppleMetadata, navigateBack: (() -> Unit)?
                     caseOnly -> R.string.firmware_update_case
                     else -> R.string.firmware_confirm_install
                 }
-                val setup = stringResource(R.string.firmware_install_description)
+                val setup = stringResource(if (family.requiresCaseSigning) R.string.firmware_install_description
+                    else R.string.firmware_embedded_case_description)
                 StyledConfirmationDialog(
                     showDialog = remember { mutableStateOf(true) },
                     title = stringResource(title, asset.build),

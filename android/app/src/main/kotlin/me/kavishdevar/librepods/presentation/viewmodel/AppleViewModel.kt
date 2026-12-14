@@ -75,7 +75,7 @@ import me.kavishdevar.librepods.core.data.heartrate.HeartRateSample
 import me.kavishdevar.librepods.core.data.recording.Recording
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
-import me.kavishdevar.librepods.core.devices.AirPodsPro3OfferPackage
+import me.kavishdevar.librepods.core.devices.AirPodsFirmwarePackage
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareOfferResult
 import me.kavishdevar.librepods.core.devices.AppleSettings
@@ -632,7 +632,7 @@ class AppleViewModel(
     internal suspend fun testFirmwareOffer(asset: FirmwareAsset): FirmwareOfferResult? {
         val socket = device.aacp.captureAudioSocket() ?: return null
         if (device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3) return null
-        val offer = AirPodsPro3OfferPackage.download(asset)?.offer ?: return null
+        val offer = AirPodsFirmwarePackage.download(asset)?.offer ?: return null
         return device.aacp.probeFirmwareOffer(offer, socket)
     }
 }

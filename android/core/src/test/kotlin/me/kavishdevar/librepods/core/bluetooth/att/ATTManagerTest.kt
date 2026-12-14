@@ -97,7 +97,8 @@ class ATTManagerTest {
 
     @Test fun diagnosticsAreOptionalReadOnlyAndNeverRequestASelfCheck() = runBlocking {
         val uuid = UUID.fromString("a4120002-95c5-4d6f-9098-0f0b41457e0a").attBytes()
-        for (scenario in listOf("ok", "missing", "ambiguous", "notify", "short", "wrongVersion", "lost", "busy", "error", "mtu")) {
+        val products = mapOf("ok" to 0x2027, "lightning" to 0x2014, "usb" to 0x2024, "anc" to 0x201b)
+        for (scenario in products.keys + listOf("missing", "ambiguous", "notify", "short", "wrongVersion", "lost", "busy", "error", "mtu")) {
             val socket = Transport(receiveMtu = if (scenario == "mtu") 72 else 256)
             var owner = ATTOwner(Any(), 1)
             val manager = ATTManager({ owner }, { socket })
@@ -112,13 +113,28 @@ class ATTManagerTest {
                     if (scenario == "lost") owner = ATTOwner(Any(), 2)
                     if (scenario == "error") byteArrayOf(1, 10, 0x25, 1, 2)
                     else byteArrayOf(11, if (scenario == "wrongVersion") 7 else 8) +
-                        ByteArray(if (scenario == "short") 69 else 70)
+                        ByteArray(if (scenario == "short") 69 else 70).apply {
+                            this[0] = 1 // Left timestamp only. The right ear has no saved result.
+                            this[17] = 2 // Bit 9 of the left result.
+                            this[26] = 44
+                        }
                 }
                 else -> error("Unexpected command")
             } }
             try {
-                val value = manager.readSavedDiagnostics { scenario != "busy" }
-                assertEquals(scenario, scenario == "ok", value != null)
+                val value = manager.readSavedDiagnostics(products[scenario] ?: 0x2027) { scenario != "busy" }
+                assertEquals(scenario, scenario in products, value != null)
+                if (value != null) {
+                    if (scenario == "anc") {
+                        assertEquals(listOf(44, 0, 0), value.left.ancScores)
+                        assertNull(value.left.componentFlags)
+                    } else {
+                        assertEquals(true, value.left.componentFlags?.get("speaker"))
+                        assertNull(value.left.ancScores)
+                    }
+                    assertNull(value.right.componentFlags)
+                    assertNull(value.right.ancScores)
+                }
                 val reads = socket.requests.filter { it.first().toInt() == 10 }
                 assertTrue(socket.requests.all { it.first().toInt() in listOf(6, 8, 10) })
                 assertTrue(reads.all { it.u16(1) == 0x125 })

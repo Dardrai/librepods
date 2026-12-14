@@ -14,6 +14,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateProgress
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.FirmwareFailure
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.FirmwareFailureReason
 import me.kavishdevar.librepods.core.devices.FirmwareStage
 import org.junit.Assert.assertEquals
@@ -23,6 +24,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FirmwareUpdateControlsTest {
+    @Test fun statusUsesBothBudsAndThePairedCaseAndRequiresFreshReports() {
+        for (family in FirmwareFamily.entries) {
+            val full = FirmwareUpdateProgress("9B47", caseOnly = false, family = family)
+            val buds = family.budModels.associateWith { current }
+            val device = buds + (family.caseModel to current)
+            val other = FirmwareFamily.entries.first { it != family }
+            val oldCase = current.copy(active = "8B41")
+            assertFalse(device.needsFirmware("9B47", true, family = family))
+            assertTrue((buds + (family.caseModel to oldCase)).needsFirmware("9B47", true, family = family))
+            assertFalse((buds + (other.budModels.first() to oldCase)).needsFirmware("9B47", false, family = family))
+            assertTrue((device + (family.budModels.last() to oldCase)).needsFirmware("9B47", false, family = family))
+            assertEquals(R.string.firmware_all_confirmed, firmwareUpdateGuide(FirmwareOperation.IDLE, full, device))
+            assertNull(firmwareUpdateGuide(FirmwareOperation.IDLE, full, device, other))
+            assertNull(firmwareUpdateGuide(FirmwareOperation.IDLE, full, buds + (other.caseModel to current)))
+            val case = full.copy(caseOnly = true)
+            assertNull(firmwareUpdateGuide(FirmwareOperation.IDLE, case, mapOf(family.caseModel to current.copy(fresh = false))))
+            assertEquals(R.string.firmware_case_confirmed, firmwareUpdateGuide(FirmwareOperation.IDLE, case, device))
+        }
+    }
+
     private val current = FirmwareEndpointRecord(active = "9B47", fresh = true)
     private val currentBuds = mapOf("A3064" to current, "A3063" to current)
     private val caseOnly = FirmwareUpdateProgress("9B47", caseOnly = true)

@@ -2,6 +2,20 @@
 <!-- Use English until translations are available for this screen. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="vent_title">AirPods diagnostics</string>
+    <string name="saved_diagnostics_detail">Read the last hardware checks stored on your AirPods. These may be old. This does not start a new check, play sound or change settings.</string>
+    <string name="saved_diagnostics_unavailable">No compatible record was available. Keep both AirPods connected and out of the case, pause audio and microphone use, then retry.</string>
+    <string name="saved_diagnostics_incomplete">No completed result</string>
+    <string name="saved_diagnostics_anc">Saved ANC values · %1$s</string>
+    <string name="saved_diagnostics_no_flags">No component flags in the saved result</string>
+    <string name="saved_diagnostics_flags">Saved flags · %1$s</string>
+    <string name="saved_diagnostics_distortion">Distortion</string>
+    <string name="saved_diagnostics_frequency">Frequency response</string>
+    <string name="saved_diagnostics_speaker">Speaker</string>
+    <string name="saved_diagnostics_rear_vent">Rear vent</string>
+    <string name="saved_diagnostics_front_vent">Front vent</string>
+    <string name="saved_diagnostics_bottom_mic">Bottom microphone</string>
+    <string name="saved_diagnostics_top_mic">Top microphone</string>
+    <string name="saved_diagnostics_inner_mic">Inner microphone</string>
     <string name="vent_read">Read saved diagnostics</string>
     <string name="vent_detail">Uses past AirPods checks to estimate which hearing test calibration each ear would use. History stays on this phone. Reading it does not start a check or change your hearing profile.</string>
     <string name="vent_busy">Reading saved diagnostics…</string>

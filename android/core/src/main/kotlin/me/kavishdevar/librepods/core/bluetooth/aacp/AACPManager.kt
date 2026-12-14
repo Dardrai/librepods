@@ -74,6 +74,7 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.BaseCapability
@@ -178,6 +179,7 @@ class AACPManager(private val device: AppleDevice,
     val firmwareHistory by lazy { FirmwareUpdateHistory(device.context, device.macAddress.value) }
     private val updateController = lazy {
         FirmwareUpdateController(firmwareHistory, ::sendAudioPacket, resumeDevice = device.bluetoothDevice,
+            connectedFamily = ::firmwareFamily,
             onRootReset = device.audioDiagnostics::routeChanged,
             diagnosticsCapture = { device.audioDiagnostics.captureToken },
             onMticDiagnostics = { expected, asset ->
@@ -199,10 +201,18 @@ class AACPManager(private val device: AppleDevice,
     val firmwareOperation get() = updateController.value.operation
     val firmwareProgress get() = updateController.value.progress
 
+    private fun firmwareFamily(): FirmwareFamily? {
+        val live = device.state.value.liveFirmwareMetadata
+        if (live != null) return FirmwareFamily.forDevice(live)
+        // Existing Pro 3 sessions may announce the paired model before the Information packet.
+        // Wait for live identification before opening UARP on the other families.
+        return FirmwareFamily.PRO_3.takeIf { device.metadata.value.model == it.model }
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     private fun firmwareSettingsSocket(): BluetoothSocket? = captureSettingsSocket()?.takeIf {
         settingsStartup?.stemAcceptance == null && firmwareProbe == null &&
-            device.metadata.value.model == AirPodsModel.AIRPODS_PRO_3 &&
+            firmwareFamily() != null &&
             device.bluetoothDevice.bondState == BluetoothDevice.BOND_BONDED
     }
 
@@ -238,7 +248,7 @@ class AACPManager(private val device: AppleDevice,
         val probe = synchronized(this@AACPManager) {
             if (captureSettingsSocket() !== expected || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED)
                 return@withContext FirmwareOfferResult(FirmwareOfferOutcome.UNAVAILABLE)
-            if (device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3)
+            if (offer.family != FirmwareFamily.PRO_3 || firmwareFamily() != offer.family)
                 return@withContext FirmwareOfferResult(FirmwareOfferOutcome.INCOMPATIBLE)
             val lastChange = firmwareRouteChangedAt
             if (firmwareProbe != null || SystemClock.elapsedRealtime() - lastChange < 5_000 ||
@@ -246,7 +256,7 @@ class AACPManager(private val device: AppleDevice,
                 return@withContext FirmwareOfferResult(FirmwareOfferOutcome.BUSY)
             val session = FirmwareOfferProbe(nextFirmwareAsset, { Log.i("LibrePodsFirmware", it) }) { packet ->
                 sendAudioPacket(expected, packet) {
-                    check(firmwareRouteChangedAt == lastChange && captureSettingsSocket() === expected)
+                    check(firmwareRouteChangedAt == lastChange && captureSettingsSocket() === expected && firmwareFamily() == offer.family)
                 }
             }
             nextFirmwareAsset = nextFirmwareAsset % 65534 + 1
@@ -1208,7 +1218,7 @@ class AACPManager(private val device: AppleDevice,
                 } else {
                     rtBuddyManager?.stemPrimarySettled()
                     device.updateState { it.copy(stemPrimarySwitching = false) }
-                    if (device.metadata.value.model == AirPodsModel.AIRPODS_PRO_3) beginFirmwareSession()
+                    beginFirmwareSession()
                 }
             }
             resetFirmware?.invoke()
@@ -1495,7 +1505,8 @@ class AACPManager(private val device: AppleDevice,
                 publishForTransport(this, sourceSocket, ::captureAudioSocket) {
                     device.updateState { it.copy(liveFirmwareMetadata = informationPacket.metadata) }
                     device.updateMetadata { informationPacket.metadata }
-                    if (informationPacket.metadata.model == AirPodsModel.AIRPODS_PRO_3) beginFirmwareSession()
+                    if (updateController.isInitialized()) updateController.value.identityReported()
+                    beginFirmwareSession()
                 }
                 sendInfoClock(sourceSocket, informationPacket.metadata.model)
             }

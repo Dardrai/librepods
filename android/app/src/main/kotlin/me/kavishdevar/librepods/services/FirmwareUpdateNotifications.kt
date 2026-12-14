@@ -26,6 +26,7 @@ import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.FirmwareCatalog
 import me.kavishdevar.librepods.core.devices.FirmwareCheck
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.presentation.activities.MainActivity
 import java.util.concurrent.TimeUnit
 
@@ -97,7 +98,8 @@ internal class FirmwareUpdateNotifications(
         val tag = address.value
         if (!result.shouldAnnounce(primaryModel, records)) {
             // A sleeping case may still owe us a version. Keep its existing notice until we can compare again.
-            if (result.asset.catalogId != "A3064" || records["A3122"].compareActiveBuild(result.build) != null)
+            val family = FirmwareFamily.fromCatalog(result.asset.catalogId)
+            if (family == null || records[family.caseModel].compareActiveBuild(result.build) != null)
                 manager.cancel(tag, NOTIFICATION_ID)
             return
         }
@@ -150,8 +152,9 @@ private fun AppleMetadata.catalogVersion() = model.name to publicFirmware
 internal fun FirmwareCheck.Matched.shouldAnnounce(
     primaryModel: String, records: Map<String, FirmwareEndpointRecord>,
 ): Boolean {
-    if (asset.catalogId != "A3064") return this is FirmwareCheck.Available
-    return listOf("A3063", "A3064", "A3122").any { model ->
+    val family = FirmwareFamily.fromCatalog(asset.catalogId) ?: return this is FirmwareCheck.Available
+    val pairOnly = primaryModel !in family.budModels && family.budModels.none { records[it]?.fresh == true }
+    return (pairOnly && this is FirmwareCheck.Available) || family.components.any { model ->
         val record = records[model]
         val older = record.compareActiveBuild(build)?.let { it < 0 }
             ?: (model == primaryModel && this is FirmwareCheck.Available)

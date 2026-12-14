@@ -18,9 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.core.data.apple.BatteryHealthReading
-import me.kavishdevar.librepods.core.devices.AirPodsPro3OfferPackage
+import me.kavishdevar.librepods.core.devices.AirPodsFirmwarePackage
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.devices.FirmwareFailure
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.FirmwareSigningRetry
 import me.kavishdevar.librepods.core.devices.VerifiedFirmwareImage
 
@@ -44,13 +45,14 @@ class FirmwareUpdateController(
     private val resumeDevice: BluetoothDevice? = null,
     private val download: (suspend (FirmwareAsset, (FirmwareFailure) -> Unit) -> VerifiedFirmwareImage?)? = null,
     private val preflightSigning: suspend ((FirmwareSigningRetry) -> Unit) -> FirmwareFailure? =
-        AirPodsPro3OfferPackage::checkCaseSigning,
+        AirPodsFirmwarePackage::checkCaseSigning,
     private val onSigningRetry: (FirmwareSigningRetry) -> Unit = {},
     private val onBatteryHealth: ((BluetoothSocket, BatteryHealthReading) -> Unit)? = null,
     private val diagnosticsCapture: () -> Long? = { null },
     private val onMticDiagnostics: ((BluetoothSocket, MticDiagnosticAsset) -> Unit)? = null,
+    private val connectedFamily: () -> FirmwareFamily? = { FirmwareFamily.PRO_3 },
 ) {
-    private class Run(val socket: BluetoothSocket) {
+    private class Run(val socket: BluetoothSocket, val family: FirmwareFamily) {
         val install = CompletableDeferred<RequestedUpdate>()
         var request: RequestedUpdate? = null
         var mayResume = true
@@ -61,8 +63,8 @@ class FirmwareUpdateController(
         @Volatile var image: VerifiedFirmwareImage? = null
         @Volatile var targetBuild: String? = null
 
-        fun canStartInstall(on: BluetoothSocket, asset: FirmwareAsset?) =
-            socket === on && !install.isCompleted && asset != null
+        fun canStartInstall(on: BluetoothSocket, asset: FirmwareAsset?, connected: FirmwareFamily) =
+            socket === on && family == connected && !install.isCompleted && asset != null
     }
 
     @Volatile private var current: Run? = null
@@ -81,20 +83,17 @@ class FirmwareUpdateController(
     @Synchronized fun begin(socket: BluetoothSocket, asset: FirmwareAsset?, scope: CoroutineScope,
         caseOnly: Boolean = false, completedModels: Set<String> = emptySet(), explicitCaseRetry: Boolean = false): Boolean {
         if (!scope.isActive) return false
+        val family = connectedFamily() ?: return false
         val previous = current
-        if (previous?.canStartInstall(socket, asset) == false) return false
+        if (previous?.canStartInstall(socket, asset, family) == false) return false
         expireIfDue()
         val waiting = resume
         if (asset == null && waiting?.canAttach(socket, resumeDevice) == false) return false
-        val run = previous ?: Run(socket)
+        val run = previous ?: Run(socket, family)
         val request = if (asset == null) waiting?.request else
-            authorizeInstall(asset, caseOnly, completedModels, explicitCaseRetry) ?: return false
+            authorizeInstall(family, asset, caseOnly, completedModels, explicitCaseRetry) ?: return false
         if (request != null) {
-            if (asset == null && waiting != null) {
-                run.transferUntil = waiting.transferUntil
-                run.image = waiting.image
-            }
-            startRequest(run, request, resuming = asset == null)
+            if (!attachRequest(run, request, if (asset == null) waiting else null)) return false
         } else if (attempt.value == null) {
             state.value = FirmwareOperation.IDLE
         }
@@ -106,9 +105,20 @@ class FirmwareUpdateController(
         return true
     }
 
-    private fun authorizeInstall(asset: FirmwareAsset, caseOnly: Boolean, completedModels: Set<String>,
+    private fun attachRequest(run: Run, request: RequestedUpdate, waiting: Resume?): Boolean {
+        val family = run.family
+        if (request.asset.catalogId != family.catalogId || !family.components.containsAll(request.completedModels)) return false
+        if (waiting != null) {
+            run.transferUntil = waiting.transferUntil
+            run.image = waiting.image
+        }
+        startRequest(run, request, resuming = waiting != null)
+        return true
+    }
+
+    private fun authorizeInstall(family: FirmwareFamily, asset: FirmwareAsset, caseOnly: Boolean, completedModels: Set<String>,
         explicitCaseRetry: Boolean): RequestedUpdate? {
-        val case = history.endpoints.value["A3122"]
+        val case = history.endpoints.value[family.caseModel]
         if (explicitCaseRetry && (!caseOnly || !case.canRetryCaseUpdate(asset.build))) return null
         if (caseOnly && case.awaitsCaseVerification(asset.build) && !explicitCaseRetry) return null
         return RequestedUpdate(asset, caseOnly, completedModels.toSet()).excludingPendingCase(case)
@@ -126,10 +136,11 @@ class FirmwareUpdateController(
         attempt.value = if (resuming && last != null)
             last.copy(reconnecting = false, resumeAttempts = last.resumeAttempts + 1, signingFailure = null,
                 downloadPercent = last.downloadPercent.takeIf { run.image != null })
-        else FirmwareUpdateProgress(request.asset.build, request.caseOnly)
+        else FirmwareUpdateProgress(request.asset.build, request.caseOnly, family = run.family)
         run.mayResume = true
         run.request = request
-        state.value = if (request.caseOnly && run.image == null) FirmwareOperation.CHECKING_SIGNING else FirmwareOperation.DOWNLOADING
+        state.value = if (request.caseOnly && run.family.requiresCaseSigning && run.image == null)
+            FirmwareOperation.CHECKING_SIGNING else FirmwareOperation.DOWNLOADING
         run.install.complete(request)
     }
 
@@ -158,19 +169,19 @@ class FirmwareUpdateController(
     }
 
     private suspend fun prepareTransfer(run: Run, install: RequestedUpdate, session: FirmwareUpdateSession): Boolean {
-        if (run.image != null) return current === run
-        if (install.caseOnly && !checkCaseSigning(run)) return false
+        if (run.image != null) return ownsRoute(run)
+        if (install.caseOnly && run.family.requiresCaseSigning && !checkCaseSigning(run)) return false
         val reportFailure: (FirmwareFailure) -> Unit = { if (current === run) onFailure(it) }
         val image = if (download != null) download(install.asset, reportFailure) else {
-            AirPodsPro3OfferPackage.download(install.asset, reportFailure) { percent ->
+            AirPodsFirmwarePackage.download(install.asset, reportFailure) { percent ->
                 synchronized(this) {
                     if (current === run) attempt.value = attempt.value?.copy(downloadPercent = percent)
                 }
             }
         }
-        if (image == null) return false
+        if (image == null || image.offer.family != run.family) return false
         synchronized(this) {
-            if (current !== run) return false
+            if (!ownsRoute(run)) return false
             run.transferUntil = SystemClock.elapsedRealtime() + TRANSFER_WINDOW_MS
             run.image = image
             run.targetBuild = install.asset.build
@@ -179,9 +190,9 @@ class FirmwareUpdateController(
     }
 
     private suspend fun checkCaseSigning(run: Run): Boolean {
-        val failure = preflightSigning { retry -> if (current === run) onSigningRetry(retry) }
+        val failure = preflightSigning { retry -> if (ownsRoute(run)) onSigningRetry(retry) }
         return synchronized(this) {
-            if (current !== run) return@synchronized false
+            if (!ownsRoute(run)) return@synchronized false
             if (failure != null) {
                 signingFailed(run, failure)
                 return@synchronized false
@@ -214,22 +225,25 @@ class FirmwareUpdateController(
         }
     }
 
+    private fun ownsRoute(run: Run) = current === run && connectedFamily() == run.family
+
     private fun openSession(run: Run, scope: CoroutineScope) =
         FirmwareUpdateSession(run.image?.offer, { offset, length -> run.image?.read(offset, length) },
+            family = run.family,
             caseOnly = run.request?.caseOnly == true, completedModels = run.request?.completedModels.orEmpty(),
             onEndpoint = { update ->
                 synchronized(this) {
-                    if (current === run) {
+                    if (ownsRoute(run)) {
                         history.observe(update, run.targetBuild)
                         recordProgress(run, update)
                         onEndpoint(update)
                     }
                 }
             },
-            write = { packet -> current === run && write(run.socket, packet) { check(current === run) } },
+            write = { packet -> ownsRoute(run) && write(run.socket, packet) { check(ownsRoute(run)) } },
             personalize = { challenge, assetId, reply ->
                 scope.launch {
-                    fun isCurrent() = current === run && run.session?.isAwaitingSigning(assetId) == true
+                    fun isCurrent() = ownsRoute(run) && run.session?.isAwaitingSigning(assetId) == true
                     val ticket = run.image?.personalizeCase(challenge, assetId, isCurrent = ::isCurrent,
                         onRetry = { retry -> if (isCurrent()) onSigningRetry(retry) },
                         onFailure = { failure -> if (isCurrent()) signingFailed(run, failure) })
@@ -244,7 +258,7 @@ class FirmwareUpdateController(
             onMticDiagnostics = mticDiagnosticsPublisher(run),
             shouldExpirePassiveMtic = { current === run && !run.install.isCompleted },
             onCaseRouteEnded = {
-                synchronized(this) { if (current === run) history.caseRouteEnded() }
+                synchronized(this) { if (current === run) history.caseRouteEnded(run.family.caseModel) }
             },
             scheduleReadRetry = { retry -> scope.launch { delay(5_000); retry() } },
             onRootReset = {
@@ -270,7 +284,7 @@ class FirmwareUpdateController(
             run.request = request.observed(update)
             attempt.value = progress.observed(update)
         } else if (update.phase == FirmwareUpdatePhase.DISCOVERED && update.active == progress.build) {
-            if (progress.caseOnly && update.model != "A3122") return
+            if (progress.family != run.family || (progress.caseOnly && update.model != run.family.caseModel)) return
             attempt.value = progress.observed(update.copy(phase = FirmwareUpdatePhase.UP_TO_DATE, finishedForThisAttempt = true))
         }
     }
@@ -302,7 +316,7 @@ class FirmwareUpdateController(
     }
 
     fun feed(socket: BluetoothSocket, packet: ByteArray) {
-        val run = current?.takeIf { it.socket === socket } ?: return
+        val run = current?.takeIf { it.socket === socket && ownsRoute(it) } ?: return
         run.session?.feed(packet)
     }
 
@@ -340,6 +354,15 @@ class FirmwareUpdateController(
         previous?.job?.cancel()
         if (previous != null) history.versionSessionEnded()
         return true
+    }
+
+    /** A live Information packet supersedes a cached model, even on the same socket. */
+    @Synchronized fun identityReported() {
+        val previous = current?.family ?: attempt.value?.family ?: return
+        if (connectedFamily() == previous) return
+        disconnected()
+        attempt.value = null
+        state.value = FirmwareOperation.IDLE
     }
 
     @Synchronized fun disconnected(temporary: Boolean = false) {

@@ -19,10 +19,36 @@ class HearingReading internal constructor(
 suspend fun AppleDevice.readHearingBackup(session: Long, pair: String): HearingReading? =
     withHearingBackup(session, pair, false) { it.reading() }
 
-suspend fun AppleDevice.readSavedHearingDiagnostics(session: Long, pair: String): SavedHearingDiagnostics? =
-    withHearingBackup(session, pair, false) { access ->
-        fun permitted() = access.current() && state.value.hearingBackupPair(macAddress.value) == pair
-        att.readSavedDiagnostics(::permitted)?.takeIf { permitted() }
+/** A saved-results read is independent of permission to read or replace a fitting. */
+@ConsistentCopyVisibility
+data class SavedDiagnosticsTarget internal constructor(
+    val pair: String, internal val product: Int, internal val session: Long,
+    internal val generation: Long, internal val primary: Int,
+) {
+    // Only the 9B47 Pro 3 path has a verified local history and calibration model.
+    val supportsVentEstimate get() = product == 0x2027
+}
+
+fun AppleState.savedDiagnosticsTarget(address: String): SavedDiagnosticsTarget? {
+    val info = liveFirmwareMetadata ?: return null
+    if (controlSession <= 0 || stemPrimarySwitching) return null
+    if (AirPodsModel.fromModelNumber(info.modelNumber) != info.model) return null
+    val product = when (info.model) {
+        AirPodsModel.AIRPODS_PRO_2_LIGHTNING -> 0x2014
+        AirPodsModel.AIRPODS_PRO_2_USBC -> 0x2024
+        AirPodsModel.AIRPODS_4_ANC -> 0x201b
+        AirPodsModel.AIRPODS_PRO_3 -> if (info.publicFirmware == "9B47") 0x2027 else return null
+        else -> return null
+    }
+    val primary = budRoleRaw.firstOrNull()?.takeIf { it in 1..2 } ?: return null
+    val pair = info.hearingPairKey(address) ?: return null
+    return SavedDiagnosticsTarget(pair, product, controlSession, stemActionGeneration, primary)
+}
+
+suspend fun AppleDevice.readSavedHearingDiagnostics(target: SavedDiagnosticsTarget): SavedHearingDiagnostics? =
+    withHearingBackup(target.session, target.pair, false) { access ->
+        fun permitted() = access.current() && state.value.savedDiagnosticsTarget(macAddress.value) == target
+        att.readSavedDiagnostics(target.product, ::permitted)?.takeIf { permitted() }
     }
 
 suspend fun AppleDevice.restoreHearingBackup(saved: HearingBackup, reviewed: HearingReading): HearingRestoreResult =

@@ -113,7 +113,66 @@ were verified. A3063 and A3064 reported 8B34 before an Android update and
 9B47 afterward. A separate A3122 update showed 8B41 then 9B47. The first
 post-install read came 11 min 26 s later. This measures the check time.
 
+### Firmware families
+
+The [family map](../../android/core/src/main/kotlin/me/kavishdevar/librepods/core/devices/FirmwareFamily.kt)
+joins three identifiers. Use the catalog ID to fetch the archive, the live
+earbud ID to identify a UARP peer and the case ID to select the case route.
+For example, the Pro 2 Lightning catalog uses A2618 while the peers report
+other numbers. A retail model may identify the pair without being an
+individual transfer target.
+
+| Family | Catalog | Earbud peers | Case | Case images in 9B47 | Ticket |
+| --- | --- | --- | --- | --- | --- |
+| Pro 3 | A3064 | A3064, A3063 | A3122 | BAPP, NERF, ROSE, STFW | ROSE |
+| Pro 2 Lightning | A2618 | A2699, A2698 | A2700 | NERF, R1FW, STFW | R1FW |
+| Pro 2 USB-C | A3048 | A3048, A3047 | A2968 | NERF, R1FW, STFC | R1FW |
+| 4 | A3053 | A3053, A3050 | A3058 | STFW | Packaged |
+| 4 ANC | A3056 | A3056, A3055 | A3059 | NERF, STFW | Packaged |
+| 5 | A3532 | A3532, A3531 | A3530 | STFW | Packaged |
+| 5 Wireless Charging Case | A3440 | A3440, A3439 | A3529 | NERF, STFW | Packaged |
+
+The table gives the updater's allowed models. Only Pro 3 has completed a
+hardware update here. Confirm the peer numbers on other models during
+read-only discovery, especially the second AirPods 5 earbud. Apple's
+[model list](https://support.apple.com/en-us/109525) identifies the retail
+variants and compatible cases. Matching image bytes across variants do
+not make the cases interchangeable.
+
+Two details in the 9B47 target maps make live discovery important. Both
+Pro 2 packages list the Lightning earbud numbers in the map, including the
+USB-C package. The AirPods 5 case maps list the corresponding AirPods 4
+number alongside the new case number. LibrePods waits for the expected
+live model and declines a different model. If discovery stalls, check
+the identity reply before treating a missing offer as a signing failure.
+
+Both Pro 2 archives include STFW and STFC. Count only the appropriate
+image toward case progress. The two archives share a board name and a
+release number but contain different earbud images. Check the catalog
+checksum, URL, both bundle identifiers and embedded build before offering
+the SuperBinary. A changed family retires the previous transfer and any
+pending resume. A primary change within a pair keeps the same family.
+
+For the [signing exchange](../../android/core/src/main/kotlin/me/kavishdevar/librepods/core/devices/CasePersonalization.kt),
+the Pro 3 ROSE row measures `rkos`, `sbd1` and `icnf`. The two Pro 2 R1FW
+rows measure only `rkos` and `sbd1`. Match the challenge to the asset ID,
+payload row and measurements. Check the returned ticket against the case
+identifiers, domain, nonce hash and each digest. The Pro 2 board and chip
+IDs come from the challenge and still need live confirmation. AirPods 4
+and 5 packages have no corresponding personalization row. LibrePods skips
+the signing request on those models.
+
+For offline tests, set `LIBREPODS_FIRMWARE_9B47_DIR` to a directory of
+Apple archives ending in `<catalog>-9B47.zip`. Optionally set
+`LIBREPODS_FIRMWARE_CATALOG_DIR` to a directory of `<catalog>-macos.xml`
+files and any additional `<catalog>-<build>.zip` files they reference.
+Run `./gradlew :core:testDebugUnitTest --rerun-tasks` from `android`.
+The tests use local files and simulated challenges and tickets. They
+neither contact Apple's signer nor send firmware to a device.
+
 ### Asset direction
+
+The following exchange was observed with Pro 3.
 
 1. **Case to host.** An MTIC announcement can precede the model reply.
    After identifying A3122, Tahoe echoed `0D`, read the 44-byte SuperBinary

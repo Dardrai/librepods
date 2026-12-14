@@ -180,18 +180,31 @@ and its exact generated variant.
 
 ## Saved diagnostics
 
-On direct Pro 3 / 9B47 the app reads `A4120002` only on demand. Require
-one readable declaration, both ears present, idle audio and an unchanged
-pair, ATT bearer, control session and primary. The
+On a direct connection, **Read saved diagnostics** requests `A4120002`
+once. Keep both earbuds out of the case and pause audio and microphone use.
+The app requires one readable declaration and an unchanged pair, ATT bearer,
+control session and primary. It checks the model number against the family
+in the live Information report. The
 [version-8 parser](../../android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/att/types/HearingDiagnostics.kt)
 accepts exactly 71 bytes.
+
+| Model | Where to read | What appears per ear |
+| --- | --- | --- |
+| Pro 2 Lightning (`2014`) and USB-C (`2024`) | About → Version | Stored component flags |
+| AirPods 4 with ANC (`201B`) | About → Version | Three raw ANC values without a pass/fail interpretation |
+| Pro 3 (`2027`) on 9B47 | Hearing Aid | Local history and calibration estimate |
+
+The Pro 2 and AirPods 4 ANC paths have been tested with simulated ATT
+replies. Availability on physical units still needs confirmation. These
+reads leave no local history and do not grant access to hearing backups.
+Standard AirPods 4 have no verified result layout.
 
 | Offset | Meaning |
 | --- | --- |
 | 0 | Version 8 |
 | 1, 9 | Raw u64 LE measurement timestamps. Preserve without timezone adjustment. |
 | 17, 21 | u32 LE result words. General status in bits 0–2, measurement in 3–5. |
-| 25–32 | ANC bytes. Scoring requires product `201B`, excluding Pro 3. |
+| 25–32 | ANC bytes. Only `201B` uses 27, 29, 31 for the left ear and 28, 30, 32 for the right. |
 | 33, 37 | u32 LE first-use values |
 | 41–70 | Opaque tail |
 

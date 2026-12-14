@@ -22,6 +22,7 @@ import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.FirmwareCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +43,18 @@ import java.util.concurrent.TimeUnit
 class FirmwareUpdateNotificationsTest {
     private val asset = FirmwareAsset("A3064", "9B47", "", 0, "", null)
     private val address = MacAddress("00:11:22:33:44:55")
+
+    @Test fun noticesFollowTheMatchedCaseEvenIfThePrimaryAlreadyRunsTheCatalogVersion() {
+        val old = FirmwareEndpointRecord(active = "8B41", fresh = true)
+        for (family in FirmwareFamily.entries) {
+            val result = FirmwareCheck.NoNewer("9B47", asset.copy(catalogId = family.catalogId))
+            val primary = family.budModels.first()
+            assertTrue(result.shouldAnnounce(primary, mapOf(family.caseModel to old)))
+            assertFalse(result.shouldAnnounce(primary, mapOf(family.caseModel to old.copy(fresh = false))))
+            val other = FirmwareFamily.entries.first { it != family }
+            assertFalse(result.shouldAnnounce(primary, mapOf(other.caseModel to old)))
+        }
+    }
 
     @Test fun caseUpdateRequiresAFreshOlderReadingAndSkipsAnAcceptedUpdate() {
         val result = FirmwareCheck.NoNewer("9B47", asset)

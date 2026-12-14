@@ -224,7 +224,7 @@ class ATTManager internal constructor(
     }
 
     /** A4120002 only. Never enter test mode or enqueue a case self-check. No writable handle. */
-    internal suspend fun readSavedDiagnostics(canRead: () -> Boolean): SavedHearingDiagnostics? = operation.withLock {
+    internal suspend fun readSavedDiagnostics(product: Int, canRead: () -> Boolean): SavedHearingDiagnostics? = operation.withLock {
         if (!canRead()) return@withLock null
         val active = connect() ?: return@withLock null
         val handle = active.savedDiagnostics ?: return@withLock null
@@ -236,7 +236,7 @@ class ATTManager internal constructor(
                 active.bearer!!.request(request, 11, canSend = ::current)
             } ?: return@withLock null
             if (!current() || reply.size != 72 || reply[0].toInt() != 11) return@withLock null
-            parseSavedHearingDiagnostics(reply.copyOfRange(1, reply.size), 0x2027)
+            parseSavedHearingDiagnostics(reply.copyOfRange(1, reply.size), product)
         } catch (error: Exception) {
             retire(active, retryable(error))
             if (error is kotlinx.coroutines.CancellationException) throw error

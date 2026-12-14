@@ -22,6 +22,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdateHistory
 import me.kavishdevar.librepods.core.bluetooth.aacp.FirmwareUpdatePhase
 import me.kavishdevar.librepods.core.devices.FirmwareAsset
 import me.kavishdevar.librepods.core.devices.FirmwareFailure
+import me.kavishdevar.librepods.core.devices.FirmwareFamily
 import me.kavishdevar.librepods.core.devices.FirmwareFailureReason
 import me.kavishdevar.librepods.core.devices.FirmwareStage
 import me.kavishdevar.librepods.core.devices.VerifiedFirmwareImage
@@ -51,6 +52,72 @@ class FirmwareUpdateConnectionTest {
         writes.add(packet)
     }, resumeDevice = pair, preflightSigning = { null })
     private val asset = FirmwareAsset("A3064", "9B47", "", 0, "", null)
+
+    private fun offerFor(family: FirmwareFamily) = mock(FirmwareOffer::class.java).also {
+        Mockito.`when`(it.family).thenReturn(family)
+        Mockito.`when`(it.hasCaseImages).thenReturn(true)
+    }
+
+    @Test fun caseDownloadRequiresTheLiveFamilyAndCannotResumeOnAnotherVariant() {
+        var family = FirmwareFamily.AIRPODS_5_WCC
+        val tested = FirmwareUpdateController(history, { _, _, guard -> guard(); true }, resumeDevice = pair,
+            connectedFamily = { family }, preflightSigning = { error("No Pro 3 preflight for this case") })
+        val original = socket()
+        try {
+            assertFalse(tested.begin(original, asset, scope))
+            val matching = asset.copy(catalogId = family.catalogId)
+            assertFalse(tested.begin(original, matching, scope, completedModels = setOf("A3059")))
+            assertTrue(tested.begin(original, matching, scope, caseOnly = true))
+            assertEquals(FirmwareOperation.DOWNLOADING, tested.operation.value)
+            assertEquals(family, tested.progress.value?.family)
+            tested.disconnected(temporary = true)
+            family = FirmwareFamily.AIRPODS_4_ANC
+            assertFalse(tested.resume(socket(), scope))
+            family = FirmwareFamily.AIRPODS_5_WCC
+            assertTrue(tested.resume(socket(), scope))
+        } finally { tested.disconnected() }
+    }
+
+    @Test fun liveIdentityReplacesCachedDiscoveryAndRetiresOnlyIncompatibleResume() {
+        var family: FirmwareFamily? = FirmwareFamily.PRO_3
+        val tested = FirmwareUpdateController(history, { _, _, guard -> guard(); true }, resumeDevice = pair,
+            connectedFamily = { family })
+        val first = socket()
+        try {
+            assertTrue(tested.begin(first, null, scope))
+            family = FirmwareFamily.AIRPODS_4
+            tested.identityReported()
+            assertTrue(tested.begin(first, null, scope))
+            assertTrue(tested.begin(first, asset.copy(catalogId = "A3053"), scope, caseOnly = true))
+            tested.disconnected(temporary = true)
+            tested.identityReported()
+            assertTrue(tested.progress.value!!.reconnecting)
+            family = FirmwareFamily.AIRPODS_5
+            tested.identityReported()
+            assertNull(tested.progress.value)
+            val second = socket()
+            assertFalse(tested.resume(second, scope))
+            assertTrue(tested.begin(second, null, scope))
+            family = null
+            tested.identityReported()
+            assertFalse(tested.begin(second, null, scope))
+        } finally { tested.disconnected() }
+    }
+
+    @Test fun matchingBuildFromAnotherCatalogCannotBePromotedToInstall() {
+        val image = mock(VerifiedFirmwareImage::class.java)
+        val other = offerFor(FirmwareFamily.AIRPODS_4)
+        Mockito.`when`(image.offer).thenReturn(other)
+        val tested = FirmwareUpdateController(history, { _, _, guard -> guard(); true },
+            download = { _, _ -> image }, connectedFamily = { FirmwareFamily.AIRPODS_5 },
+            preflightSigning = { error("No signing on this model") })
+        try {
+            assertTrue(tested.begin(socket(), asset.copy(catalogId = "A3532"), scope, caseOnly = true))
+            drain()
+            assertEquals(FirmwareOperation.UNAVAILABLE, tested.operation.value)
+            assertFalse(requireNotNull(tested.progress.value).firmwareDataSent)
+        } finally { tested.disconnected() }
+    }
 
     private fun socket(device: BluetoothDevice = pair) = mock(BluetoothSocket::class.java).also {
         Mockito.`when`(it.remoteDevice).thenReturn(device)
@@ -92,7 +159,7 @@ class FirmwareUpdateConnectionTest {
 
     @Test fun temporaryDisconnectReusesVerifiedImageOnlyForOriginalRequestAndPair() {
         val image = mock(VerifiedFirmwareImage::class.java)
-        val offer = mock(FirmwareOffer::class.java)
+        val offer = offerFor(FirmwareFamily.PRO_3)
         Mockito.`when`(image.offer).thenReturn(offer)
         var downloads = 0
         var signingChecks = 0
@@ -159,7 +226,8 @@ class FirmwareUpdateConnectionTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun activeTransferAndRetainedImageShareOneDeadlineAcrossReconnect() = runTest {
         val image = mock(VerifiedFirmwareImage::class.java)
-        Mockito.`when`(image.offer).thenReturn(mock(FirmwareOffer::class.java))
+        val offer = offerFor(FirmwareFamily.PRO_3)
+        Mockito.`when`(image.offer).thenReturn(offer)
         var downloads = 0
         val tested = FirmwareUpdateController(history, { _, _, guard -> guard(); true }, resumeDevice = pair,
             download = { _, _ -> downloads++; image }, preflightSigning = { null })

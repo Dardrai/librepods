@@ -18,7 +18,9 @@ class VerifiedFirmwareImage internal constructor(val offer: FirmwareOffer, priva
     suspend fun personalizeCase(challenge: ByteArray, firmwareAssetId: Int, isCurrent: () -> Boolean = { true },
         onRetry: (FirmwareSigningRetry) -> Unit = {}, onFailure: (FirmwareFailure) -> Unit = {}): ByteArray? =
         withContext(Dispatchers.IO) {
-            CasePersonalization.answerWithDiagnostics(challenge, firmwareAssetId, image, onFailure, isCurrent = isCurrent, onRetry = onRetry)
+            if (!offer.hasCaseImages || !offer.family.requiresCaseSigning) return@withContext null
+            CasePersonalization.answerWithDiagnostics(challenge, firmwareAssetId, image, onFailure,
+                isCurrent = isCurrent, onRetry = onRetry, family = offer.family)
         }
 
     fun read(offset: Long, length: Int): ByteArray? {
@@ -27,12 +29,12 @@ class VerifiedFirmwareImage internal constructor(val offer: FirmwareOffer, priva
     }
 }
 
-object AirPodsPro3OfferPackage {
+object AirPodsFirmwarePackage {
     private const val BUNDLE = "AssetData/Firmware.acsw/"
     private const val HEADER_BYTES = 44
     private const val MAX_PACKAGE_BYTES = 64 * 1024 * 1024
     private const val DOWNLOAD_TIMEOUT_MS = 180_000L
-    private val cdn = Regex("""https://updates\.cdn-apple\.com/(?:[A-Za-z0-9_-]+/)+com_apple_MobileAsset_UARP_A3064/(?:[a-f0-9]{40}|[a-f0-9]{64})\.zip""")
+    private val cdn = Regex("""https://updates\.cdn-apple\.com/(?:[A-Za-z0-9_-]+/)+com_apple_MobileAsset_UARP_(A[0-9]{4})/(?:[a-f0-9]{40}|[a-f0-9]{64})\.zip""")
     private val sha256 = Regex("[0-9a-f]{64}")
 
     suspend fun checkCaseSigning(onRetry: (FirmwareSigningRetry) -> Unit = {}): FirmwareFailure? =
@@ -60,8 +62,12 @@ object AirPodsPro3OfferPackage {
             verifyArchive(asset, archive, onFailure)
         }
 
-    internal fun eligible(asset: FirmwareAsset) = asset.catalogId == "A3064" && cdn.matches(asset.archiveUrl) &&
-        asset.archiveSize in 1L..(MAX_PACKAGE_BYTES - HEADER_BYTES).toLong() && asset.sha256?.matches(sha256) == true
+    internal fun eligible(asset: FirmwareAsset): Boolean {
+        val family = FirmwareFamily.fromCatalog(asset.catalogId) ?: return false
+        val folder = cdn.matchEntire(asset.archiveUrl)?.groupValues?.get(1)
+        return folder == family.catalogId && asset.archiveSize in 1L..(MAX_PACKAGE_BYTES - HEADER_BYTES).toLong() &&
+            asset.sha256?.matches(sha256) == true
+    }
 
     internal suspend fun inspect(asset: FirmwareAsset, input: InputStream, onFailure: (FirmwareFailure) -> Unit = {},
                                  onProgress: (Int) -> Unit = {}): VerifiedFirmwareImage? {
@@ -93,7 +99,7 @@ object AirPodsPro3OfferPackage {
             if (MessageDigest.getInstance("SHA-256").digest(archive).toHexString() != asset.sha256)
                 firmwareFailure(FirmwareStage.VERIFY, FirmwareFailureReason.CHECKSUM)
             ZipInputStream(archive.inputStream()).use {
-                requireNotNull(readImage(it, asset.build, MAX_PACKAGE_BYTES - archive.size))
+                requireNotNull(readImage(it, asset, MAX_PACKAGE_BYTES - archive.size))
             }
         }
 
@@ -108,39 +114,48 @@ object AirPodsPro3OfferPackage {
         }
     }
 
-    private suspend fun readImage(zip: ZipInputStream, build: String, maxImageBytes: Int): VerifiedFirmwareImage? {
-        var verifiedBundle = false
+    private fun matchesBundle(zip: ZipInputStream, expected: String, image: Boolean): Boolean {
+        val bytes = zip.readNBytes(8193)
+        if (bytes.size !in 1..8192) return false
+        val fields = applePlistFields(bytes)
+        if (fields.plistValue("CFBundleIdentifier", "string") != expected) return false
+        return !image || fields.plistValue("FirmwareImageFile", "string") == "firmware.uarp"
+    }
+
+    private suspend fun readImage(zip: ZipInputStream, asset: FirmwareAsset, maxImageBytes: Int): VerifiedFirmwareImage? {
+        val family = FirmwareFamily.fromCatalog(asset.catalogId) ?: return null
+        // The two Pro 2 archives can share a board and build but contain different earbud images.
+        val required = mutableMapOf(
+            "Info.plist" to "com.apple.MobileAsset.UARP.${family.catalogId}",
+            BUNDLE + "Info.plist" to "com.apple.accessory.updater.payload.${family.catalogId}",
+        )
         var result: VerifiedFirmwareImage? = null
         while (true) {
             currentCoroutineContext().ensureActive()
             val entry = zip.nextEntry ?: break
             when (entry.name) {
-                BUNDLE + "Info.plist" -> {
-                    if (verifiedBundle) return null
-                    val bytes = zip.readNBytes(8193)
-                    if (bytes.size !in 1..8192) return null
-                    val fields = applePlistFields(bytes)
-                    if (fields.plistValue("CFBundleIdentifier", "string") != "com.apple.accessory.updater.payload.A3064" ||
-                        fields.plistValue("FirmwareImageFile", "string") != "firmware.uarp") return null
-                    verifiedBundle = true
+                "Info.plist", BUNDLE + "Info.plist" -> {
+                    val expected = required.remove(entry.name) ?: return null
+                    if (!matchesBundle(zip, expected, image = entry.name.startsWith(BUNDLE))) return null
                 }
                 BUNDLE + "firmware.uarp" -> {
                     if (result != null) return null
-                    result = readSuperBinary(zip, build, maxImageBytes) ?: return null
+                    result = readSuperBinary(zip, family, asset.build, maxImageBytes) ?: return null
                 }
             }
         }
-        return result.takeIf { verifiedBundle }
+        return result.takeIf { required.isEmpty() }
     }
 
-    private suspend fun readSuperBinary(zip: ZipInputStream, build: String, maxImageBytes: Int): VerifiedFirmwareImage? {
+    private suspend fun readSuperBinary(zip: ZipInputStream, family: FirmwareFamily, build: String,
+                                        maxImageBytes: Int): VerifiedFirmwareImage? {
         val header = zip.readNBytes(HEADER_BYTES)
         if (header.size != HEADER_BYTES) return null
         val imageSize = ByteBuffer.wrap(header).getInt(8)
         if (imageSize !in HEADER_BYTES..maxImageBytes) firmwareFailure(FirmwareStage.VERIFY, FirmwareFailureReason.SIZE)
         val image = header.copyOf(imageSize)
         readFully(zip, image, header.size)
-        val offer = FirmwareOffer.fromSuperBinary(image) ?: return null
+        val offer = FirmwareOffer.fromSuperBinary(image, family) ?: return null
         val (major, branch, revision, suffix) = offer.version
         if (branch !in 0..25 || suffix != 0L || build != "${major}${'A' + branch.toInt()}$revision") return null
         // The ZIP entry also holds distributor metadata after the offered SuperBinary.

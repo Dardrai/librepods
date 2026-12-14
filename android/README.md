@@ -126,15 +126,27 @@ builds also offer [High-Quality Calls](HQ-COMMUNICATION.md) under
 
 ## AirPods firmware updates
 
-For directly paired AirPods Pro 3, open **AirPods settings → About → Firmware
-update → Check for firmware updates**. The updater uses the direct control
-connection and needs no additional root permission. Manage background
-alerts under **Settings → About → Firmware update notifications**.
+Connect the AirPods directly to Android and open **AirPods settings → About →
+Firmware update → Check for firmware updates**. No additional root permission
+is needed. Manage alerts under **Settings → About → Firmware update notifications**.
+
+| Model | Earbuds and charging case |
+| --- | --- |
+| AirPods Pro 3 | Both updates verified on hardware |
+| AirPods Pro 2 (Lightning or USB-C) | Experimental, including case signing |
+| AirPods 4 (standard or ANC) | Experimental |
+| AirPods 5 (standard or Wireless Charging Case) | Experimental |
+
+The experimental models passed offline package checks. Installation and
+version readback still need testing on those devices. On other models,
+seeing a catalog entry does not imply LibrePods can install the update.
+Check the [model and case numbers](https://support.apple.com/en-us/109525)
+if a component is missing.
 
 1. Pause playback, plug the case into power, put both buds inside and start
    with the lid open. Keep the case near the phone.
 2. Choose **Install**. If only the case is behind, choose **Update charging
-   case only**. Case updates are experimental. Close the lid when prompted
+   case only**. Close the lid when prompted
    and leave it closed during transfer and reconnection.
 3. After the case accepts the install request, leave it powered with both buds
    inside for about 15 minutes. Open the lid, reconnect and tap **Read installed
@@ -142,9 +154,15 @@ alerts under **Settings → About → Firmware update notifications**.
    reports the old build, let it charge longer and check again before retrying.
 
 LibrePods checks Apple’s catalog for your model. Once you choose to install,
-it downloads the package from Apple and verifies its checksum and build.
-If the case requests a signing ticket, the app sends its signing identifiers
-and nonce to Apple.
+it downloads the package from Apple and verifies its checksum, build and
+model identifiers. For cases that require a signing ticket, LibrePods sends
+the case identifiers, nonce hash and firmware measurements to Apple.
+See the [case update protocol](../docs/protocol/case.md#firmware-families)
+for the model checks and remaining hardware tests.
+
+On AirPods Pro 2 and AirPods 4 with ANC, **About → Version → Read saved
+diagnostics** can also request [stored results](../docs/protocol/hearing.md#saved-diagnostics).
+This experimental read leaves hearing settings unchanged.
 
 ## Hearing settings
 

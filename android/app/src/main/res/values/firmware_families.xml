@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use English until translations are available for the additional families. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="firmware_earbud_model">Earbud · %1$s</string>
+    <string name="firmware_model_preview">Experimental support for this model. Check both earbuds and the charging case after reconnecting.</string>
+    <string name="firmware_embedded_case_description">Pause playback, plug the case into power and put both earbuds inside. Start with the lid open and keep the case near your phone.\n\nLibrePods downloads the update from Apple. Support for this model is experimental. Check the installed versions after reconnecting.</string>
+</resources>

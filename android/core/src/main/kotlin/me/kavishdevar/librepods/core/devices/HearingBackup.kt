@@ -17,8 +17,12 @@ enum class HearingRestoreResult { RESTORED, RECHECK, PARTIAL }
 fun AppleState.hearingBackupPair(address: String): String? {
     val info = liveFirmwareMetadata ?: return null
     if (controlSession <= 0 || info.model != AirPodsModel.AIRPODS_PRO_3 || info.publicFirmware != "9B47") return null
-    val ids = listOf(address, info.serialNumber, info.leftSerialNumber, info.rightSerialNumber)
-    if (ids.any { it.isBlank() || '|' in it } || info.leftSerialNumber == info.rightSerialNumber) return null
+    return info.hearingPairKey(address)
+}
+
+internal fun AppleMetadata.hearingPairKey(address: String): String? {
+    val ids = listOf(address, serialNumber, leftSerialNumber, rightSerialNumber)
+    if (ids.any { it.isBlank() || '|' in it } || leftSerialNumber == rightSerialNumber) return null
     return MessageDigest.getInstance("SHA-256").digest(ids.joinToString("|").encodeToByteArray()).toHexString()
 }
 

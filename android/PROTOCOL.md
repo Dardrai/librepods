@@ -13,7 +13,7 @@ can have the same number and mean different things.
 | Read or restore a hearing profile | [Classic ATT](#android-att-access) · [Hearing modes](#independent-hearing-modes) · [Accommodations](#headphone-accommodations) · [Backup](#hearing-profile-backup) |
 | Inspect sensors and fit | [Clock and motion](#host-clock-and-sensors) · [Stem detection](#stem-sensor-readings) · [Ambient noise](#spl0-ambient-noise) · [Seal check](#acoustic-seal-check-on-pro-3) |
 | Diagnose playback | [Game Mode](GAME-MODE.md) · [Pixel AAC-ELD](AAC-ELD-XPOSED.md) · [Microphone](HQ-COMMUNICATION.md) · [Receiver reports](#receiver-reports-on-airpods-pro-3) |
-| Inspect the case | [Battery](#charging-case-ble-battery-fallback) · [Temporary full charge](#temporary-full-charge) · [Case version](#pro-3-case-firmware-version) |
+| Inspect or update the case | [Battery](#charging-case-ble-battery-fallback) · [Temporary full charge](#temporary-full-charge) · [Case version](#pro-3-case-firmware-version) · [Firmware families and signing](../docs/protocol/case.md#firmware-families) |
 
 This guide describes Android's acceptance rules. **On wire** means a capture
 contained the bytes. **Confirmed** requires the feature's own matching reply
@@ -376,9 +376,11 @@ measurement nor the internal playback indicator calibrates per-ear output.
 
 ## Saved hearing diagnostics and calibration estimates
 
-`A4120002` reads [saved component diagnostics](../docs/protocol/hearing.md#saved-diagnostics).
-Reading them starts no self-check. The estimate uses local history and
-never changes the fitting.
+`A4120002` reads [saved hardware diagnostics](../docs/protocol/hearing.md#saved-diagnostics).
+On a direct connection, Pro 2 reports component flags and AirPods 4 with ANC
+reports raw ANC values when a compatible record is available. Only Pro 3 on
+9B47 uses local history for the calibration estimate. Reading these records
+starts no self-check and never changes the fitting.
 
 ## Acoustic seal check on Pro 3
 
@@ -437,6 +439,12 @@ layout and synthetic example](../docs/protocol/case.md#battery-advertisements).
 CaseInfo `0x23` uses a 25-byte v3 body. A fresh case reply or a UARP active
 version from A3122 establishes the installed build. A firmware offer does
 not. See [case versions and transfer order](../docs/protocol/case.md#versions-and-updates).
+
+For Pro 2, AirPods 4 and AirPods 5, use the matching case's active UARP
+version after reconnect. The updater checks the connected family, Apple
+catalog and endpoint model before serving an image. The [firmware family
+table](../docs/protocol/case.md#firmware-families) distinguishes the two
+signing layouts and the cases with packaged images.
 
 ## Receiver reports on AirPods Pro 3
 
