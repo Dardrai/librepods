@@ -9,7 +9,7 @@ need listening checks.
 
 ## Set up a call
 
-1. Use a compatible rooted Android 17 (SDK 37) system with the
+1. Use an up-to-date rooted Google Pixel running Android 17 (SDK 37) with the
    [direct AAC-ELD route](AAC-ELD-XPOSED.md), the Bluetooth module and a
    root helper through libsu or root-mode Shizuku. A shell-only Shizuku
    grant is insufficient for call routing.

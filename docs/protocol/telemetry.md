@@ -9,7 +9,8 @@ glitch, establish its cause or measure acoustic latency.
 
 ## Collect comparable runs
 
-1. Enable the optional Audio Diagnostics capture **before** playback.
+1. Follow the [Live signals setup](../../android/README.md#live-signals).
+   In **Playback**, enable **Keep diagnostic records** before starting music.
    Opening the view or changing the toggle does not request an asset.
 2. In **Live signals → Playback**, mark a hitch, distortion or silence
    as it happens. For an uneventful run explicitly mark it clean before

@@ -3,7 +3,13 @@
 **[Download the signed APK](https://github.com/Ripthulhu/librepods/releases/latest/download/LibrePods.apk)**
 · [Release notes and checksums](https://github.com/Ripthulhu/librepods/releases/latest)
 
-[Connect](#installation) · [Controls](#airpods-controls) · [Game Mode](#native-aac-eld-game-mode-and-spatial-audio) · [Firmware](#airpods-firmware-updates) · [Hearing settings](#hearing-settings) · [Build](#development-builds)
+[Feature status](../README.md#feature-availability) · [Connect](#installation) · [Firmware](#airpods-firmware-updates) · [Controls](#airpods-controls) · [Battery Health](#battery-health) · [Game Mode](#native-aac-eld-game-mode-and-spatial-audio) · [Hearing](#hearing-settings) · [Diagnostics](#live-signals) · [Build](#development-builds)
+
+**Looking for an AirPods update?** Pair directly with Android, open your
+AirPods in LibrePods and choose **About → Firmware update**. On Pro 3 you
+can [update both earbuds or just the case](#airpods-firmware-updates)
+without borrowing an Apple device. To update the LibrePods app itself,
+use the APK above.
 
 ## Installation
 
@@ -30,7 +36,10 @@ Uninstalling deletes settings and any local hearing backup.
 
 A phone can play music through its AirPods even when its Bluetooth stack
 blocks the separate connection LibrePods uses for controls. The app
-recognizes these builds for direct control without root.
+recognizes these builds for direct control without root. This check covers
+the control connection used for settings and firmware updates. The
+[native AAC-ELD encoder](#native-aac-eld-game-mode-and-spatial-audio)
+has a separate, Pixel-only requirement.
 
 | Android version | Phones |
 | --- | --- |
@@ -55,6 +64,18 @@ This access helps confirm pairing, reconnect profiles, control playback
 and recover volume. Features that load code into Android’s Bluetooth process
 also require root and the appropriate Xposed module.
 
+### Two-device audio switching
+
+On supported phones, **Settings → Advanced Options → Act as an Apple device**
+can let the AirPods stay connected to two hosts and switch playback between
+them. The option uses the root identity module on Android 17 or later, or
+the Bluetooth-scoped Xposed module on older versions. Restart Bluetooth
+after a change. Other Bluetooth accessories will briefly disconnect.
+
+This feature is experimental. If one host is a Mac or iPad, connect it
+first and then connect Android. Both hosts can stay connected while one
+plays audio. You do not need to link the phone to a PC app.
+
 ## AirPods controls
 
 Available controls depend on the pair, firmware and connection. The app
@@ -62,15 +83,21 @@ opens with the Apple theme. You can switch to Material in **Settings**.
 
 | To change | Where to look |
 | --- | --- |
-| Listening modes | Open the AirPods tile. Choose its toggles in **Settings → Quick Settings**. If Off is missing, check **Allow Off** in the AirPods settings. |
+| Listening modes | Open the AirPods tile. Choose its toggles in **Settings → Quick Settings**. If Off is missing, check **Off Listening Mode** in the AirPods settings. |
 | Battery display | The battery page marks saved readings **Last seen**. The notification and widget show live readings only. A reported 0% means empty. |
 | Ear detection | Enable automatic pause to resume the same player after reinsertion. Changing the audio route or disabling ear detection cancels the pending resume. |
-| Stem actions | **Stem controls** assigns presses and holds by app. Camera actions and AirPods Pro 3 swipe scrolling need LibrePods Accessibility and a supported foreground app. |
+| Stem actions | Under **Stem controls**, choose a side and a press pattern. Use **App rules** to override it in one app. |
+| [Swipe scrolling](../docs/stem-controls.md#swipe-scrolling) | On Pro 3, set **Swipe action → Scroll screen** for a reading app and keep **Volume** as the default. Requires Accessibility access and an unlocked screen. |
+| [Camera shutter](../docs/stem-controls.md#camera-and-diagnostics) | Pick a trigger and enable LibrePods Accessibility. Camera control needs a recognized shutter in the foreground camera app. |
+| Head Gestures | Nod to answer an incoming call or shake your head to decline it. |
 
 [Custom stem controls](PROTOCOL.md#stem-controls-without-media-playback)
 work with playback paused. Calls and confirmed playback ownership by
 another host suspend them. LibrePods reapplies saved controls on reconnect
 or when the other bud takes over.
+
+See the [stem control guide](../docs/stem-controls.md) for per-app defaults,
+assistant shortcuts and troubleshooting.
 
 ### Conversation Awareness
 
@@ -82,6 +109,17 @@ or set separate levels for the start of speech and the rest of the conversation.
 both levels are limits based on Android’s maximum volume. Zero means silence.
 If you adjust the volume yourself, LibrePods keeps your change.
 
+### Battery Health
+
+On Pro 3, open **Battery Health** to see separate sections for the left
+earbud, right earbud and case. **Charge level** shows the remaining charge. **Health reports**
+can include charge cycles, reported capacity in mAh, recorded temperatures
+and charging time. The case can also report time spent charging wirelessly.
+
+Check the date of the latest report. Each component reports independently.
+**Not reported yet** means the app has no value for that field. LibrePods
+doesn't convert a capacity reading into a battery health percentage.
+
 ### Temporary full charge
 
 On directly connected AirPods Pro 3 running 9B47 with Optimized Charge Limit
@@ -91,14 +129,30 @@ and preserves the limit. The screen shows the requested expiry. Open the
 case near your phone for new battery readings. The case does not confirm
 whether it accepted the request.
 
+### Heart rate
+
+Open **Heart Rate** on a directly connected pair of AirPods Pro 3 to view
+readings and choose a measurement interval. Alerts are optional. Grant
+Health Connect write access if you want to save readings there.
+
 ## Native AAC-ELD, Game Mode and spatial audio
 
-These experimental features require a supported rooted Pixel build.
-For direct Bluetooth playback, follow the [Xposed and AAC-ELD setup](AAC-ELD-XPOSED.md).
+**The native AAC-ELD encoder and direct Game Mode currently work only on
+up-to-date Google Pixels.** The tested setup uses a rooted Pixel 10 Pro XL
+on Android 17 with current system and Google Play system updates. The
+Bluetooth module must also match a supported build. Running Android 17
+alone doesn't establish compatibility.
+
+These features need [Xposed and the codec opt-in](AAC-ELD-XPOSED.md#what-you-need).
+Pixel229 includes the encoder but leaves it disabled by default. The opt-in
+tool needs a matching debug installation. Installing the public APK alone
+won't enable AAC-ELD. If you're using [a Pico dongle](DONGLE.md), the board
+encodes the audio and controls its own Game Mode.
 After an update to the Bluetooth hook, restart Bluetooth and reconnect the
 AirPods. Changes to `system_server` hooks require a phone restart.
 
-1. With the microphone idle, start music through the directly paired AirPods.
+1. With the microphone idle, start music through directly paired AirPods Pro 3.
+   [Check that AAC-ELD is active](AAC-ELD-XPOSED.md#check-the-active-codec).
 2. Open **AirPods settings → Audio → Game Mode**. Leave **Receiver target**
    at the default **60 ms** for the first check. This sets the requested
    receiver buffer. Total playback latency also includes the rest of the
@@ -113,16 +167,26 @@ normal buffering. If distortion persists during active AAC-ELD playback,
 **Debug → Recover AAC-ELD audio** briefly restarts the stream. See
 [Game Mode timing and recovery](GAME-MODE.md).
 
-For spatial audio on supported Android 17 builds, enable **Spatial Audio**
-and **Head Tracking** with compatible media. On AirPods Pro 3 running 9B47,
+### Spatial audio
+
+On supported rooted Android 17 builds with a working spatializer, enable
+**Spatial Audio** and **Head Tracking** with compatible media. On Pro 3 running 9B47,
 check **New timestamps** in the motion viewer to see how often the sensor
 time advances. Repeated reports can make the input rate look higher.
 The [Pixel Dolby decoder](app/src/main/cpp/spatial/README.md) is a separate
 installation for that route.
 
-Calls use Android’s Bluetooth route by default. Some rooted Android 17
-builds also offer [High-Quality Calls](HQ-COMMUNICATION.md) under
-**Microphone Mode**.
+### Recorder and calls
+
+On compatible direct connections, **Microphone → Recorder** captures up
+to 60 seconds of AirPods microphone audio as a WAV file. Grant microphone
+access and connect the helper when prompted.
+
+Calls use Android’s Bluetooth route by default. On up-to-date rooted Pixels
+with the direct AAC-ELD setup, **Microphone Mode → High-Quality Calls** can keep
+playback in stereo while the AirPods microphone is active. A short
+two-way cellular call worked on the Pixel 10 Pro XL. Long calls and VoIP
+still need testing. See the [call setup guide](HQ-COMMUNICATION.md).
 
 ## AirPods firmware updates
 
@@ -130,24 +194,27 @@ Connect the AirPods directly to Android and open **AirPods settings → About �
 Firmware update → Check for firmware updates**. No additional root permission
 is needed. Manage alerts under **Settings → About → Firmware update notifications**.
 
-| Model | Earbuds and charging case |
-| --- | --- |
-| AirPods Pro 3 | Both updates verified on hardware |
-| AirPods Pro 2 (Lightning or USB-C) | Experimental, including case signing |
-| AirPods 4 (standard or ANC) | Experimental |
-| AirPods 5 (standard or Wireless Charging Case) | Experimental |
+| Model | Pixel229 | Follow-up code |
+| --- | --- | --- |
+| AirPods Pro 3 | Earbuds and case verified on hardware | Same update flow |
+| AirPods Pro 2 (Lightning or USB-C) | Catalog check | Earbud and case transfers, including case signing |
+| AirPods 4 (standard or ANC) | Catalog check | Earbud and case transfers |
+| AirPods 5 (standard or Wireless Charging Case) | Catalog check | Earbud and case transfers |
 
-The experimental models passed offline package checks. Installation and
-version readback still need testing on those devices. On other models,
-seeing a catalog entry does not imply LibrePods can install the update.
+The six additional variants passed offline checks using Apple packages.
+Installation, case signing where required and version readback still
+need testing on those devices. Seeing a catalog entry means LibrePods
+can look up a build. The install options depend on the connected model
+and the versions reported by the earbuds and case.
 Check the [model and case numbers](https://support.apple.com/en-us/109525)
 if a component is missing.
 
 1. Pause playback, plug the case into power, put both buds inside and start
    with the lid open. Keep the case near the phone.
 2. Choose **Install**. If only the case is behind, choose **Update charging
-   case only**. Close the lid when prompted
-   and leave it closed during transfer and reconnection.
+   case only**. If LibrePods hasn't seen the case version yet, choose
+   **Check and update case if needed**. Case updates are experimental.
+   Close the lid when prompted and leave it closed during transfer.
 3. After the case accepts the install request, leave it powered with both buds
    inside for about 15 minutes. Open the lid, reconnect and tap **Read installed
    versions**. Check each component against the target. If the case still
@@ -160,9 +227,10 @@ the case identifiers, nonce hash and firmware measurements to Apple.
 See the [case update protocol](../docs/protocol/case.md#firmware-families)
 for the model checks and remaining hardware tests.
 
-On AirPods Pro 2 and AirPods 4 with ANC, **About → Version → Read saved
-diagnostics** can also request [stored results](../docs/protocol/hearing.md#saved-diagnostics).
-This experimental read leaves hearing settings unchanged.
+**After Pixel229**, the experimental Pro 2 and AirPods 4 ANC code also adds
+**About → Firmware update → Read saved diagnostics**. This requests
+[stored results](../docs/protocol/hearing.md#saved-diagnostics) and leaves
+hearing settings unchanged.
 
 ## Hearing settings
 
@@ -221,16 +289,54 @@ in that ear and marks each estimate with an asterisk.
 
 </details>
 
+## Live signals
+
+On a direct connection, turn on **Settings → Advanced Options → Enable debug
+mode**. Open your AirPods settings and choose **debug → Live signals**.
+The following checks were developed with AirPods Pro 3 on 9B47.
+
+| Tab | What to look for |
+| --- | --- |
+| Playback | Mark listening problems and compare reports from the AirPods. |
+| In-ear | **Follow wear events** requests a detailed reading after insertion or removal. It stops when you leave the tab. |
+| Stem sensors | See which sensors the current AirPod offered. The 15-second raw test is available only with a verified pair of sensor services. |
+| Noise | Check how the room changes across eight frequency bands without playing tones. |
+| Context | Compare when speech, wear and other messages arrive. The meaning of the separate Multimodal Context flag is still unknown. |
+
+If **Stem sensors** shows five services, ordinary stem controls can still
+work. The [optional discovery sequence](../docs/protocol/sensors.md#fresh-classic-connections)
+has exposed 20 services on a fresh idle connection. Automatic discovery
+defaults to off. Disabling it stops future attempts. There is no verified
+undo command for Fast Connect itself.
+
+### Investigate a playback glitch
+
+1. In **Playback**, enable **Keep diagnostic records** before starting music.
+2. Tap **Hitch**, **Distortion** or **Silence** when you hear it. If the run
+   sounds clean, tap **Clean** before pausing.
+3. Pause and wait for Bluetooth playback to stop. The AirPods can send a
+   report after the music ends. Repeat with the same pair and audio route
+   to compare a clean run with a faulty one.
+
+The [comparison](../docs/protocol/telemetry.md#collect-comparable-runs) covers
+whole listening sessions. A missing report tells you nothing about whether
+a glitch occurred. **Listening insights** shows separate reports for noise
+control, Personalized Volume and Conversation Awareness when available.
+
+LibrePods records no sound during this check. Turning off **Keep diagnostic
+records** clears the in-memory history. Review exported JSON before sharing
+it because raw records can include device identifiers.
+
 ### Monitor ambient noise
 
-On directly paired AirPods Pro 3 with firmware 9B47, **Debug → Live signals
-→ Noise** starts by listening for [ambient noise reports](PROTOCOL.md#spl0-ambient-noise).
+The **Noise** tab starts by listening for [ambient noise reports](PROTOCOL.md#spl0-ambient-noise).
 For the 20-second check, wear both buds and pause playback, calls, microphone
 use, head tracking and heart rate. It temporarily enters hearing-test mode,
 which may change how your surroundings sound. It plays no tones.
 
 Allow about five seconds for the first room estimate. Stay on the screen for
 the final mode and profile checks. The room estimate clears if readings stop.
+The check measures room noise. The public APK has no calibrated hearing test.
 
 ## Development builds
 

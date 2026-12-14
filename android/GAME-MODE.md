@@ -1,7 +1,9 @@
 # Game Mode
 
-For AirPods connected **directly to the phone**, Game Mode reduces the
-receiver buffer and changes Bluetooth scheduling on supported Pixel builds.
+For AirPods connected **directly to the phone**, Game Mode currently requires
+an up-to-date rooted Google Pixel on Android 17 with [native AAC-ELD](AAC-ELD-XPOSED.md#what-you-need)
+active. It reduces the receiver buffer and changes Bluetooth scheduling.
+
 For AirPods connected **through a Pico**, [the dongle](DONGLE.md) owns the
 encoder, radio and receiver settings. The Android controls for these two
 routes are independent.
@@ -33,7 +35,7 @@ and [clock state](../docs/airpods-pro3-9b47/audio-runtime.md#1-playback-target-c
 | Symptom | What to check |
 | --- | --- |
 | Game Mode unavailable | Confirm a direct Pro 3 connection, active AAC-ELD playback and a compatible Bluetooth module. The Note8 prototype lacks the controller operations required here. |
-| Waiting for timing | The stream needs Delay Reporting, a settled Start and working encoder, pacing and controller controls. If AVDTP did not negotiate Delay Reporting, ordinary AAC-ELD can still work. |
+| Waiting for timing | Wait for a fresh delay report after playback starts. AAC-ELD can play without delay reporting, but Game Mode requires it. |
 | Music stays distorted after a handoff | Turn Game Mode off while the same player continues. Wait for normal buffering to complete. If playback is still distorted and **Debug → Recover AAC-ELD audio** is available, use it once. |
 | Restart unconfirmed | Another player can keep Bluetooth active through a pause. A changed route, call, microphone session or Bluetooth process can also invalidate the check. Check the active player and output before trying again. |
 

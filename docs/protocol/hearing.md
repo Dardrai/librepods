@@ -190,12 +190,12 @@ accepts exactly 71 bytes.
 
 | Model | Where to read | What appears per ear |
 | --- | --- | --- |
-| Pro 2 Lightning (`2014`) and USB-C (`2024`) | About → Version | Stored component flags |
-| AirPods 4 with ANC (`201B`) | About → Version | Three raw ANC values without a pass/fail interpretation |
+| Pro 2 Lightning (`2014`) and USB-C (`2024`) | About → Firmware update | Stored component flags |
+| AirPods 4 with ANC (`201B`) | About → Firmware update | Three raw ANC values without a pass/fail interpretation |
 | Pro 3 (`2027`) on 9B47 | Hearing Aid | Local history and calibration estimate |
 
-The Pro 2 and AirPods 4 ANC paths have been tested with simulated ATT
-replies. Availability on physical units still needs confirmation. These
+The Pro 2 and AirPods 4 ANC paths were added after Pixel229 and tested with
+simulated ATT replies. Availability on physical units still needs confirmation. These
 reads leave no local history and do not grant access to hearing backups.
 Standard AirPods 4 have no verified result layout.
 

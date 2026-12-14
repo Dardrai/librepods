@@ -377,10 +377,11 @@ measurement nor the internal playback indicator calibrates per-ear output.
 ## Saved hearing diagnostics and calibration estimates
 
 `A4120002` reads [saved hardware diagnostics](../docs/protocol/hearing.md#saved-diagnostics).
-On a direct connection, Pro 2 reports component flags and AirPods 4 with ANC
-reports raw ANC values when a compatible record is available. Only Pro 3 on
-9B47 uses local history for the calibration estimate. Reading these records
-starts no self-check and never changes the fitting.
+Only Pro 3 on 9B47 uses local history for the calibration estimate. The
+follow-up to Pixel229 adds parsers for Pro 2 component flags and AirPods 4
+ANC values. Tests used simulated ATT replies for those models. Availability
+on the devices remains unverified. Reading these records starts no
+self-check and leaves the fitting unchanged.
 
 ## Acoustic seal check on Pro 3
 

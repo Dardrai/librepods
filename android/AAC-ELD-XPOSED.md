@@ -1,18 +1,20 @@
 # AAC-ELD playback on Android
 
-LibrePods can add Apple AAC-ELD to Android’s Bluetooth audio source on
-specific rooted systems. The phone encodes music and sends it directly to
-the AirPods. This guide covers that route. See [Game Mode](GAME-MODE.md)
+**Current support is limited to up-to-date, rooted Google Pixels running
+Android 17.** The phone encodes music and sends it directly to the AirPods.
+This guide covers that route. See [Game Mode](GAME-MODE.md)
 for buffering, [high-quality communication](HQ-COMMUNICATION.md) for the
 microphone and [dongle setup](DONGLE.md) for a separate Pico encoder.
 
 ## What you need
 
-- A compatible Bluetooth system image and an Xposed framework with the
-  LibrePods module enabled for Bluetooth. The main tested route is the
-  Pixel 10 Pro XL on Android 17 (SDK 37) with AirPods Pro 3. An Android
-  version alone does not establish support. Bluetooth module updates can
-  change compatibility independently.
+- **Pixel and Bluetooth build.** Check both Android and Google Play system
+  updates. The main tested setup is a Pixel 10 Pro XL on Android 17
+  (SDK 37) with AirPods Pro 3. Bluetooth can update independently, so even
+  a current Pixel needs a compatible Bluetooth module. The encoder checks
+  the loaded module before registering. The older Note8 experiment is
+  documented below for developers.
+- **Root and Xposed.** Enable the LibrePods module for Bluetooth.
 - **Codec opt-in.** Debug and Release APKs contain the encoder. The
   Bluetooth process checks `aac_eld_hook` at startup, defaulting to off.
   This is separate from Apple identity (`vendor_id_hook`), the Shizuku

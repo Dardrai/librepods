@@ -1,9 +1,12 @@
 # LibrePods for Linux
 
-The Linux desktop app shows AirPods battery levels in the system tray.
-Use the tray menu to switch listening modes or toggle Conversation Awareness.
-The included `librepods-ctl` utility lets you bind a listening mode to a
-keyboard shortcut.
+The Qt desktop app shows AirPods battery levels in the system tray.
+Switch listening modes, toggle Conversation Awareness or bind a listening
+mode to a [keyboard shortcut](#listening-mode-shortcuts).
+
+For earbud and charging case updates, use the [Android updater](../android/README.md#airpods-firmware-updates).
+See [feature availability](../README.md#feature-availability) for the full
+Linux and Android comparison.
 
 ## Build and connect
 
@@ -29,9 +32,20 @@ cmake --build linux/build
 ./linux/build/librepods
 ```
 
-Choose **Open** or **Settings** from the tray menu. The optional phone
-address belongs to the older cross-device integration. Leave it empty for a
-direct connection between your AirPods and Linux.
+## Desktop controls
+
+Choose **Open** or **Settings** from the tray menu.
+
+| Where | What you can change |
+| --- | --- |
+| Main window | Pick a listening mode, adjust **Adaptive Noise Level** or toggle **Conversational Awareness**. On supported pairs, the window also shows the reported Hearing Aid state. |
+| Settings | Pause when you remove one AirPod, wait until you remove both or choose **Never**. Rename the pair while connected. |
+| Desktop integration | Enable startup at login and system notifications. |
+
+The optional phone address belongs to the older cross-device integration.
+Leave it empty for a direct connection between your AirPods and Linux.
+The **One Bud ANC Mode** switch currently changes the displayed setting
+without sending the command to the AirPods.
 
 ## Listening mode shortcuts
 

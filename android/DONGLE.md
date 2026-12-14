@@ -133,7 +133,7 @@ On the Bluetooth control transport, automatic pause uses LibrePods' existing
 root/Shizuku player ownership checks against
 the dongle's actual Android audio route. It resumes only the player LibrePods
 paused, while that claim remains valid. It never sends a global Play command.
-Observed USB playback revokes a phone pause, and reinsertion checks current
+Observed USB playback revokes a phone pause. On reinsertion, LibrePods checks
 the current input before resuming. Idle input alone does not revoke the pause.
 The app does not run this Bluetooth-address-based pause policy for USB.
 USB media and volume keys remain firmware/system paths, without a second relay.
@@ -241,8 +241,7 @@ selectable list. The cached Pixel 7 SDK37 framework requires a selectable
 mandatory SBC codec before accepting codec preferences. The current Pixel 10 UI
 and status agree with this explanation; its framework was not freshly inspected.
 
-A separate source-only native fix stops ELD appearing as selectable before a
-peer advertises compatible Apple capabilities. Its host tests pass, but it is
-**not installed** and does not resolve the SBC rate mismatch. No Android UI gate
-is bypassed and no unsupported 44.1 kHz input is advertised. See
-[the capability reporting check](AAC-ELD-XPOSED.md#peer-selectable-codec-reporting-30-october-source-only).
+On the [native AAC-ELD path](AAC-ELD-XPOSED.md#peer-selectable-codec-reporting),
+LibrePods waits for compatible Apple capabilities before reporting ELD as
+selectable. That check leaves the SBC sample rates and Android's codec
+menu requirements unchanged.

@@ -6,7 +6,7 @@
 | --- | --- |
 | What is the charge now? | A fresh connected reading, then a uniquely associated nearby advertisement. |
 | Has the temporary charging request been sent? | Three completed writes on the same connection. The case's actual policy remains unknown. |
-| Which build is installed? | Fresh CaseInfo or the case endpoint's active UARP version after reconnect. |
+| Which build is installed? | Read the matching case endpoint's active UARP version after reconnect. On Pro 3 a fresh CaseInfo reply also works. |
 | Did the case receive the update? | Distinguish an offer, a range request, bytes served, signing, Apply and the later active build. |
 
 ## Battery advertisements
@@ -132,8 +132,9 @@ individual transfer target.
 | 5 | A3532 | A3532, A3531 | A3530 | STFW | Packaged |
 | 5 Wireless Charging Case | A3440 | A3440, A3439 | A3529 | NERF, STFW | Packaged |
 
-The table gives the updater's allowed models. Only Pro 3 has completed a
-hardware update here. Confirm the peer numbers on other models during
+Pixel229 installs updates on Pro 3. The other six rows describe the
+follow-up code, tested against Apple packages offline. Only Pro 3 has
+completed a hardware update here. Confirm the peer numbers on other models during
 read-only discovery, especially the second AirPods 5 earbud. Apple's
 [model list](https://support.apple.com/en-us/109525) identifies the retail
 variants and compatible cases. Matching image bytes across variants do
