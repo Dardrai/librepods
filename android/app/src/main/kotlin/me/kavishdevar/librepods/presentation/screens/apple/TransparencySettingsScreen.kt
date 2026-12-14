@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -41,15 +40,12 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseTransparencySettingsResponse
 import me.kavishdevar.librepods.core.bluetooth.att.types.sendTransparencySettings
-import me.kavishdevar.librepods.core.devices.AccommodationsResult
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.SettingsReadStatus
 import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffold
 import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
-import me.kavishdevar.librepods.presentation.screens.settings.ObserveDongleControls
-import me.kavishdevar.librepods.presentation.screens.settings.rememberLibrePodsService
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import me.kavishdevar.librepods.presentation.viewmodel.hearingEditorIdle
 
@@ -67,29 +63,10 @@ fun TransparencySettingsScreen(viewModel: AppleViewModel, navigateBack: (() -> U
         TransparencyControls(live.displayed, ui.state.controlSession, live.revision,
             writable = viewModel.transparencyTransportAvailable && ui.state.hearingEditorIdle(),
             canEnable = ui.state.hearingModes.customTransparencyAllowed,
-            transportAvailable = viewModel.transparencyTransportAvailable, result = null,
+            transportAvailable = viewModel.transparencyTransportAvailable,
             onEdit = { editor.edit(live.revision, it) }, onFinished = { editor.flush() },
             onCanceled = { editor.cancel(live.revision) }, readStatus = ui.state.transparencyReadStatus,
             connected = connection == ConnectionState.CONNECTED)
-    }
-}
-
-@Composable
-internal fun DongleTransparencyScreen(navigateBack: (() -> Unit)?,
-    controller: me.kavishdevar.librepods.dongle.DongleController? = rememberLibrePodsService()?.dongleControls) {
-    if (controller == null) return
-    val state by controller.state.collectAsState()
-    ObserveDongleControls(controller)
-    val editor = remember(controller) { controller.liveTransparencyEditor() }
-    val live by editor.state.collectAsState()
-    TransparencyPage(navigateBack) {
-        TransparencyControls(live.displayed, state.controlSession, live.revision,
-            writable = state.connected && (!state.busy || live.pending || live.requested != null) && state.status?.microphoneActive == false,
-            canEnable = state.hearingModes.customTransparencyAllowed,
-            transportAvailable = true, result = state.transparencyResult,
-            onEdit = { editor.edit(live.revision, it) }, onFinished = { editor.flush() },
-            onCanceled = { editor.cancel(live.revision) }, pending = live.pending, error = state.error,
-            readStatus = state.transparencyReadStatus, connected = state.connected)
     }
 }
 
@@ -106,8 +83,8 @@ private fun TransparencyPage(navigateBack: (() -> Unit)?, content: @Composable (
 @Composable
 internal fun TransparencyControls(data: ByteArray, session: Long, revision: Long = 0,
     writable: Boolean, canEnable: Boolean, transportAvailable: Boolean,
-    result: AccommodationsResult?, onEdit: ((ByteArray) -> ByteArray?) -> Unit,
-    onFinished: () -> Unit = {}, onCanceled: () -> Unit = {}, pending: Boolean = false, error: String? = null,
+    onEdit: ((ByteArray) -> ByteArray?) -> Unit,
+    onFinished: () -> Unit = {}, onCanceled: () -> Unit = {},
     readStatus: SettingsReadStatus? = null, connected: Boolean = true) {
     val original = remember(data.toList()) { parseTransparencySettingsResponse(data)?.takeIf { data.size == 104 } }
     fun edit(transform: (me.kavishdevar.librepods.core.bluetooth.att.types.TransparencySettings) -> me.kavishdevar.librepods.core.bluetooth.att.types.TransparencySettings) {
@@ -163,8 +140,4 @@ internal fun TransparencyControls(data: ByteArray, session: Long, revision: Long
     } else Text(stringResource(readStatus?.let { settingsReadMessage(it, connected) }
         ?: if (transportAvailable) R.string.settings_waiting else R.string.transparency_transport_unavailable),
         color = MaterialTheme.colorScheme.onSurfaceVariant)
-    when {
-        result == AccommodationsResult.UNCONFIRMED -> Text(stringResource(R.string.att_setting_not_confirmed), color = MaterialTheme.colorScheme.error)
-        error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-    }
 }

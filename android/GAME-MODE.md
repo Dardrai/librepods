@@ -4,10 +4,6 @@ For AirPods connected **directly to the phone**, Game Mode currently requires
 an up-to-date rooted Google Pixel on Android 17 with [native AAC-ELD](AAC-ELD-XPOSED.md#what-you-need)
 active. It reduces the receiver buffer and changes Bluetooth scheduling.
 
-For AirPods connected **through a Pico**, [the dongle](DONGLE.md) owns the
-encoder, radio and receiver settings. The Android controls for these two
-routes are independent.
-
 ## Direct Bluetooth setup
 
 1. Connect AirPods Pro 3 to a [supported Pixel with AAC-ELD](AAC-ELD-XPOSED.md).
@@ -143,10 +139,8 @@ Pro 3. They illustrate what each measurement can establish.
   [replacement-route recovery](app/src/main/kotlin/me/kavishdevar/librepods/utils/GameReceiverRecovery.kt)
   and [manual restart](app/src/main/kotlin/me/kavishdevar/librepods/utils/NativeAudioRestart.kt)
   cover distinct failure cases.
-- [Pixel controller](app/src/main/cpp/eld/pixel17_game_runtime.cpp),
-  [priority values](app/src/main/cpp/eld/pixel17_hci.h) and
-  [dongle protocol](https://github.com/Ripthulhu/airpods-dongle/blob/main/docs/CONTROL-EXTENSIONS.md#game-mode)
-  describe the separate transports.
+- The [Pixel controller](app/src/main/cpp/eld/pixel17_game_runtime.cpp) applies
+  the [Bluetooth scheduling policy](app/src/main/cpp/eld/pixel17_hci.h).
 
 To compare encoder progress with outgoing packets, use the
 [RTP capture checks](tools/pixel-rtp-trial/README.md). Live inspection reads

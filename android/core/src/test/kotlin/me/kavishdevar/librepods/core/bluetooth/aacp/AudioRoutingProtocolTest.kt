@@ -8,7 +8,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.packet.routingRequestPacket
 import org.junit.Assert.*
 import org.junit.Test
 
-class DongleProtocolParityTest {
+class AudioRoutingProtocolTest {
     private val peer = MacAddress("01:23:45:67:89:AB")
     // Independent firmware wire fixtures, with a synthetic host address.
     private val hijack = "040004001000ab8967452301620001e54a6c6f63616c73636f7265306446726561736f6e4848696a61636b763251617564696f526f7574696e6753636f7265312d015f617564696f526f7574696e675365744f776e657273686970546f46616c7365014b72656d6f746573636f7265a5".hexToByteArray()

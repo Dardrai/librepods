@@ -6,12 +6,7 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifi
 import me.kavishdevar.librepods.core.bluetooth.att.types.hearingAidSettingsWritable
 import me.kavishdevar.librepods.core.bluetooth.att.types.parseTransparencySettingsResponse
 import me.kavishdevar.librepods.core.devices.*
-import me.kavishdevar.librepods.data.LiveValueState
 import me.kavishdevar.librepods.audio.NativeHeadTrackingState
-import me.kavishdevar.librepods.dongle.DongleState
-import me.kavishdevar.librepods.dongle.appleUiState
-import me.kavishdevar.librepods.dongle.appleControlBytes
-import me.kavishdevar.librepods.dongle.canWriteControl
 import me.kavishdevar.librepods.utils.NativeGameModeController
 import me.kavishdevar.librepods.utils.NativeGameModePolicy
 import me.kavishdevar.librepods.R
@@ -52,37 +47,49 @@ internal fun nativeQuickSettings(metadata: AppleMetadata, state: AppleState, set
             it == R.string.native_game_mode_start_failed || it == R.string.native_game_mode_restore_failed ||
                 it == R.string.native_game_mode_stopping
         })
-    val loudSupported = metadata.model != AirPodsModel.UNKNOWN && BaseCapability.LOUD_SOUND_REDUCTION in AirPodsSpecs.getSpec(metadata.model).baseCapabilities &&
+    val knownModel = metadata.model != AirPodsModel.UNKNOWN
+    val capabilities = if (knownModel) AirPodsSpecs.getSpec(metadata.model).baseCapabilities else emptySet()
+    val loudSupported = BaseCapability.LOUD_SOUND_REDUCTION in capabilities &&
         (protectedSettingsSupported || state.loudSoundReductionEnabled)
     val loud = QuickSettingState(QuickSetting.LOUD_SOUND_REDUCTION,
         state.loudSoundReductionEnabled.takeIf { state.loudSoundReductionReadStatus == SettingsReadStatus.AVAILABLE },
-        loudSupported, loudSupported && idle && loudSoundWritable && state.loudSoundReductionReadStatus == SettingsReadStatus.AVAILABLE && pending.isEmpty(), QuickSetting.LOUD_SOUND_REDUCTION in pending,
+        loudSupported, loudSupported && idle && !ordinaryBusy && loudSoundWritable && state.loudSoundReductionReadStatus == SettingsReadStatus.AVAILABLE && pending.isEmpty(), QuickSetting.LOUD_SOUND_REDUCTION in pending,
         state.loudSoundReductionReadStatus == SettingsReadStatus.READING)
-    val earId = ControlCommandIdentifier.EAR_DETECTION_CONFIG
-    val earChoice = state.effectiveEarDetection(settings)
-    val reportedEar = earId.decodeBoolean(state.controlStates[earId]?.takeIf { earId in state.liveControlReports })
-    val spatialSupported = metadata.model != AirPodsModel.UNKNOWN && spatial?.spatialSupported == true
-    val trackingSupported = metadata.model != AirPodsModel.UNKNOWN &&
+    val spatialSupported = knownModel && spatial?.spatialSupported == true
+    val trackingSupported = knownModel &&
         spatial?.let { it.calibrated || it.enabled == true } == true
     val audioBusy = spatial?.let { it.busy || it.spatialBusy } == true
     val spatialRecovery = spatialSupported && spatial?.spatialEnabled == null &&
         (spatial?.spatialAvailable == true || spatial?.desiredSpatialEnabled != null)
     val trackingRecovery = trackingSupported && spatial?.enabled == null && spatial?.desiredTrackingEnabled != null
-    return quickSettings(metadata, state, canWrite, gameToggle, loud, profileAvailable, protectedSettingsSupported, idle, pending).map { toggle ->
-        val id = toggle.setting.control
-        when {
-            toggle.setting == QuickSetting.EAR_DETECTION -> toggle.copy(checked = if (toggle.supported) earChoice else null,
-                enabled = toggle.supported && idle && pending.isEmpty() && canWrite(earId), requested = toggle.supported && reportedEar != earChoice)
-            id != null -> {
-                val choice = id.decodeBoolean(state.effectiveControl(id, settings))
-                val report = id.decodeBoolean(state.controlStates[id]?.takeIf { id in state.liveControlReports })
-                toggle.copy(checked = choice, enabled = toggle.supported && choice != null && idle && pending.isEmpty() && canWrite(id),
-                    requested = choice != null && report != choice)
-            }
-            toggle.setting == QuickSetting.GAME_MODE -> toggle
-            else -> toggle.copy(enabled = toggle.enabled && !ordinaryBusy)
-        }
-    } + listOf(
+    fun ordinary(setting: QuickSetting, supported: Boolean): QuickSettingState {
+        val id = checkNotNull(setting.control)
+        val reported = id.decodeBoolean(state.controlStates[id]?.takeIf { id in state.liveControlReports })
+        val choice = if (setting == QuickSetting.EAR_DETECTION) state.effectiveEarDetection(settings).takeIf { supported }
+            else id.decodeBoolean(state.effectiveControl(id, settings))
+        return QuickSettingState(setting, choice, supported,
+            enabled = supported && choice != null && idle && pending.isEmpty() && canWrite(id),
+            requested = choice != null && reported != choice)
+    }
+    val canReadProfile = profileAvailable && hearingAidSettingsWritable(state.hearingAidData) &&
+        parseTransparencySettingsResponse(state.transparencyData)?.enabled == false
+    fun hearing(setting: QuickSetting, mode: HearingMode): QuickSettingState {
+        val reported = if (mode == HearingMode.HEARING_AID) state.hearingModes.hearingAidEnabled else state.hearingModes.mediaAssistEnabled
+        val supported = BaseCapability.HEARING_AID in capabilities &&
+            (protectedSettingsSupported || reported == true || state.hearingModes.uncertain == mode)
+        val canChange = supported && idle && !ordinaryBusy && pending.isEmpty()
+        if (state.hearingModes.uncertain == mode) return QuickSettingState(setting, null, supported,
+            canChange && state.hearingModeRequestAllowed(false) && state.hearingModes.canChange(mode, false),
+            pending = state.hearingModes.pending == mode || setting in pending, recoveryOff = true)
+        return QuickSettingState(setting, reported, supported, canChange && reported != null && state.hearingModeRequestAllowed(!reported) &&
+            state.hearingModes.canChange(mode, !reported) && (reported || canReadProfile),
+            state.hearingModes.pending == mode || setting in pending)
+    }
+    return listOf(ordinary(QuickSetting.CONVERSATION_AWARENESS, BaseCapability.CONVERSATION_AWARENESS in capabilities),
+        ordinary(QuickSetting.EAR_DETECTION, knownModel), gameToggle,
+        ordinary(QuickSetting.PERSONALIZED_VOLUME, BaseCapability.ADAPTIVE_VOLUME in capabilities), loud,
+        ordinary(QuickSetting.EN352_PROTECTION, BaseCapability.PPE in capabilities),
+        hearing(QuickSetting.HEARING_AID, HearingMode.HEARING_AID), hearing(QuickSetting.MEDIA_ASSIST, HearingMode.MEDIA_ASSIST),
         QuickSettingState(QuickSetting.SPATIAL_AUDIO, spatial?.spatialEnabled.takeIf { spatialSupported }, spatialSupported,
             spatialSupported && connected && pending.isEmpty() && !audioBusy && (spatialRecovery || spatial?.spatialEnabled != null &&
                 (spatial.spatialAvailable || spatial.spatialEnabled == true)), pending = audioBusy, recoveryOff = spatialRecovery),
@@ -100,55 +107,4 @@ internal fun retainQuickPresentation(previous: ListeningModeSnapshot?, current: 
         if (!value.supported || value.recoveryOff || value.checked != null || known?.checked == null) value else value.copy(checked = known.checked,
             enabled = false, reading = reading, requested = false, retained = true)
     })
-}
-
-internal fun dongleQuickSettings(dongle: DongleState, edits: Map<Int, LiveValueState<Long>> = emptyMap(),
-    game: LiveValueState<Boolean>? = null): List<QuickSettingState> {
-    val ui = dongle.appleUiState()
-    val state = ui.state.copy(requestedControls = ui.state.requestedControls + edits.mapNotNull { (id, edit) ->
-        val control = ControlCommandIdentifier.fromByte(id.toByte()) ?: return@mapNotNull null
-        edit.requested?.let { control to appleControlBytes(it) }
-    }.toMap())
-    val idle = dongle.connected && dongle.status?.controlsReady == true && dongle.status.microphoneActive == false && !dongle.busy
-    val requested = game?.displayed ?: dongle.audio?.gameRequested
-    val supported = ui.metadata.model != AirPodsModel.UNKNOWN && dongle.audio != null && (dongle.audio.flags and 8 == 8 || requested == true)
-    val gameToggle = QuickSettingState(QuickSetting.GAME_MODE, requested, supported,
-        idle && supported && requested != null, game?.pending == true)
-    return quickSettings(ui.metadata, state, dongle::canWriteControl, gameToggle,
-        QuickSettingState(QuickSetting.LOUD_SOUND_REDUCTION, null, false, false), ui.vendorIdHook, ui.vendorIdHook, idle, emptySet(),
-        QuickSetting.entries.filter { setting -> setting.control?.let { edits[it.value.toInt() and 255]?.pending } == true }.toSet())
-}
-
-private fun quickSettings(metadata: AppleMetadata, state: AppleState,
-    canWrite: (ControlCommandIdentifier) -> Boolean, game: QuickSettingState, loud: QuickSettingState,
-    profileAvailable: Boolean, protectedSettingsSupported: Boolean, idle: Boolean, pending: Set<QuickSetting>, ordinaryPending: Set<QuickSetting> = emptySet()): List<QuickSettingState> {
-    val knownModel = metadata.model != AirPodsModel.UNKNOWN
-    val capabilities = if (knownModel) AirPodsSpecs.getSpec(metadata.model).baseCapabilities else emptySet()
-    fun ordinary(setting: QuickSetting, supported: Boolean): QuickSettingState {
-        val id = checkNotNull(setting.control)
-        val received = id.decodeBoolean(state.controlStates[id]?.takeIf { id in state.liveControlReports })
-        val requested = id.decodeBoolean(state.requestedControls[id])
-        return QuickSettingState(setting, (requested ?: received).takeIf { received != null }, supported,
-            supported && received != null && idle && pending.isEmpty() && canWrite(id),
-            pending = setting in ordinaryPending, requested = requested != null && requested != received)
-    }
-    val canReadProfile = profileAvailable && hearingAidSettingsWritable(state.hearingAidData) &&
-        parseTransparencySettingsResponse(state.transparencyData)?.enabled == false
-    fun hearing(setting: QuickSetting, mode: HearingMode): QuickSettingState {
-        val reported = if (mode == HearingMode.HEARING_AID) state.hearingModes.hearingAidEnabled else state.hearingModes.mediaAssistEnabled
-        val supported = BaseCapability.HEARING_AID in capabilities &&
-            (protectedSettingsSupported || reported == true || state.hearingModes.uncertain == mode)
-        val canChange = supported && idle && pending.isEmpty()
-        if (state.hearingModes.uncertain == mode) return QuickSettingState(setting, null, supported,
-            canChange && state.hearingModeRequestAllowed(false) && state.hearingModes.canChange(mode, false),
-            pending = state.hearingModes.pending == mode || setting in pending, recoveryOff = true)
-        return QuickSettingState(setting, reported, supported, canChange && reported != null && state.hearingModeRequestAllowed(!reported) &&
-            state.hearingModes.canChange(mode, !reported) && (reported || canReadProfile),
-            state.hearingModes.pending == mode || setting in pending)
-    }
-    return listOf(ordinary(QuickSetting.CONVERSATION_AWARENESS, BaseCapability.CONVERSATION_AWARENESS in capabilities),
-        ordinary(QuickSetting.EAR_DETECTION, knownModel), game,
-        ordinary(QuickSetting.PERSONALIZED_VOLUME, BaseCapability.ADAPTIVE_VOLUME in capabilities), loud,
-        ordinary(QuickSetting.EN352_PROTECTION, BaseCapability.PPE in capabilities),
-        hearing(QuickSetting.HEARING_AID, HearingMode.HEARING_AID), hearing(QuickSetting.MEDIA_ASSIST, HearingMode.MEDIA_ASSIST))
 }

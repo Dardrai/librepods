@@ -169,8 +169,7 @@ Execution stops before that body's first instruction, with no supplied return.
 **Implementation consequence:** audio-port disable is another distinct recovery
 stage. It cannot be treated as a full timing reset, restored PLL baseline or
 completed LP shutdown. This supports tracking the actual stop/restart boundaries
-when evaluating the dongle's recovery; it does not identify the user's distortion
-cause or justify an extra guessed reset command.
+when evaluating recovery. The cause of the distortion remains open.
 
 **Evidence:** [source-bound PLL service and connected graph continuation](evidence/audio-channel-credit-disable-20261212/audp-service/FINDINGS.md).
 

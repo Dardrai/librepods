@@ -53,7 +53,6 @@
     <string name="qs_click_behavior_dialog_desc">Hiển thị hộp thoại kiểm soát tiếng ồn khi chạm.</string>
     <string name="qs_click_behavior_cycle_desc">Chuyển đổi qua các chế độ khi chạm.</string>
     <string name="developer_options_header">Tùy chọn nhà phát triển</string>
-    <string name="more_settings_title">Mở cài đặt AirPods</string>
     <string name="more_settings_subtitle">Quản lý tính năng và tùy chọn AirPods</string>
     <string name="ear_detection">Tự động phát hiện đeo tai nghe</string>
     <string name="auto_play">Tự động phát</string>
@@ -186,9 +185,6 @@
     <string name="att_manager_is_null_try_reconnecting">Trình quản lý ATT là null, thử kết nối lại.</string>
     <string name="permissions_required">Các quyền sau là cần thiết để sử dụng ứng dụng. Vui lòng cấp chúng để tiếp tục.</string>
     <string name="shake_your_head_or_nod">Lắc đầu hoặc gật đầu!</string>
-    <string name="root_access_required">Yêu cầu quyền truy cập root</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Ứng dụng này cần quyền truy cập root để hook vào thư viện Bluetooth</string>
-    <string name="root_access_denied">Quyền truy cập root đã bị từ chối. Vui lòng cấp quyền root.</string>
     <string name="troubleshooting_steps">Các bước khắc phục sự cố</string>
     <string name="hearing_test_value_instruction">Vui lòng nhập giá trị mất thính lực tính bằng dbHL</string>
     <string name="about">Giới thiệu</string>
@@ -211,4 +207,5 @@
     <string name="eq_low">Thấp</string>
     <string name="eq_mid">Trung</string>
     <string name="eq_high">Cao</string>
+    <string name="charging_case_sounds">Âm thanh hộp sạc</string>
 </resources>

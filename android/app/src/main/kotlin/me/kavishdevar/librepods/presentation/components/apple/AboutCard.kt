@@ -16,8 +16,6 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-@file:OptIn(ExperimentalEncodingApi::class)
-
 package me.kavishdevar.librepods.presentation.components.apple
 
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +32,6 @@ import me.kavishdevar.librepods.presentation.icons.richText
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
-import kotlin.io.encoding.ExperimentalEncodingApi
 
 @Composable
 fun AboutCard(
@@ -44,8 +41,8 @@ fun AboutCard(
     version: String?,
     navigateToVersion: () -> Unit,
     firmwareUpdates: Boolean = false,
-    deviceName: String? = null,
-    navigateToRename: (() -> Unit)? = null,
+    deviceName: String,
+    navigateToRename: () -> Unit,
 ) {
     val serialNumbers = listOf(
         richText(serialNumbers[0]),
@@ -56,10 +53,8 @@ fun AboutCard(
     val serialNumber = remember { mutableIntStateOf(0) }
 
     StyledList(title = stringResource(R.string.about)) {
-        if (navigateToRename != null) {
-            styledListItem(contentText = stringResource(R.string.name), supportingText = deviceName,
-                onClick = navigateToRename)
-        }
+        styledListItem(contentText = stringResource(R.string.name), supportingText = deviceName,
+            onClick = navigateToRename)
 
         styledListItem(
             contentText = stringResource(R.string.model_name),
@@ -103,7 +98,9 @@ fun AboutCardPreview() {
             actualModel = "A2084",
             serialNumbers = listOf("123456789", "987654321", "567890123"),
             version = "9141234",
-            navigateToVersion = {}
+            navigateToVersion = {},
+            deviceName = "AirPods Pro",
+            navigateToRename = {},
         )
     }
 }

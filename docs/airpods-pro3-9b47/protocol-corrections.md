@@ -3,8 +3,7 @@
 This pass rechecks the supplied **AirPods Pro 3 / 9B47** firmware against the
 protocol reference at repository commit
 `23963b9edb260006433498cea80f08b8b966def6`. It corrects five interpretations
-and links their bounded source evidence. It does not change application or
-dongle behavior, send device commands, or add a new listening/capture result.
+and links their bounded source evidence. The review covers existing captures and leaves runtime behavior unchanged.
 
 The [evidence package](evidence/protocol-audit-20261211/README.md) contains
 full-image identities, selected instruction/table checks, reproducible static

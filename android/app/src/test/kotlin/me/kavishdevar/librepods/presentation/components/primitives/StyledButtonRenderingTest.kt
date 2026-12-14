@@ -46,7 +46,7 @@ class StyledButtonRenderingTest {
                     Column(Modifier.requiredSize(320.dp, 400.dp).padding(16.dp).testTag("actions"),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (label in listOf("Phone", "PC")) StyledButton(Modifier.weight(1f).testTag(label), onClick = { clicked++ }) {
+                            for (label in listOf("Left", "Right")) StyledButton(Modifier.weight(1f).testTag(label), onClick = { clicked++ }) {
                                 Text(label, onTextLayout = { overflow[label] = it.hasVisualOverflow })
                             }
                         }
@@ -58,7 +58,7 @@ class StyledButtonRenderingTest {
             }
         }
         compose.waitForIdle()
-        for (label in listOf("Phone", "PC", "Apply", "Applying…")) {
+        for (label in listOf("Left", "Right", "Apply", "Applying…")) {
             assertEquals("$theme $label must render its complete label at 2x text", false, overflow[label])
             val button = compose.onNodeWithTag(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$theme $label must retain a full touch target", button.height >= 48f)

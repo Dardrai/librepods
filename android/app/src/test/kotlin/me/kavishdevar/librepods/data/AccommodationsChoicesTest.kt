@@ -3,7 +3,6 @@ package me.kavishdevar.librepods.data
 import android.app.Application
 import android.content.Context
 import me.kavishdevar.librepods.core.devices.AccommodationsReport
-import me.kavishdevar.librepods.dongle.DongleProtocol
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,21 +17,18 @@ class AccommodationsChoicesTest {
         ByteArray(140).also { byteArrayOf(4, 0, 4, 0, 0x53, 0, 0x84.toByte(), 0, 2, 2,
             if (phone) 1 else 2, if (media) 1 else 2).copyInto(it) }, session, 1, false, false)!!
 
-    @Test fun nativeAndDongleAddressesShareOneCanonicalPairKeyAndRememberedChoices() {
+    @Test fun compactAndColonSeparatedAddressesShareOnePairKeyAndRememberedChoices() {
         val native = "10:2a:30:4b:50:6c"
-        val wireAddress = byteArrayOf(0x10, 0x2a, 0x30, 0x4b, 0x50, 0x6c)
-        val status = DongleProtocol.status(DongleProtocol.header(2).also { wireAddress.copyInto(it, 12) })
         val key = accommodationsPairKey(native)
         assertEquals("10:2A:30:4B:50:6C", key)
         assertEquals(key, accommodationsPairKey("102A304B506C"))
-        assertEquals(key, accommodationsPairKey(status.address))
         val context = RuntimeEnvironment.getApplication()
         val preferences = context.getSharedPreferences("accommodations-identity-test", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()
         val choices = AccommodationsChoices(preferences)
         choices.save(key, true, false)
-        assertEquals(true to false, choices.read(accommodationsPairKey(status.address), report(false, false)))
-        choices.save(accommodationsPairKey(status.address), false, true)
+        assertEquals(true to false, choices.read(accommodationsPairKey("102A304B506C"), report(false, false)))
+        choices.save(accommodationsPairKey("102A304B506C"), false, true)
         assertEquals(false to true, choices.read(accommodationsPairKey(native), report(false, false)))
         val other = accommodationsPairKey("10:2A:30:4B:50:6D")
         assertNotEquals(key, other)
@@ -50,12 +46,6 @@ class AccommodationsChoicesTest {
             "10:2A:30:4B:50", "10:2A:30:4B:50:6C:7D", "10:2A:30:4B:50:GG", " 10:2A:30:4B:50:6C", "16:42:48:75:80:108")) {
             assertNull(accommodationsPairKey(invalid))
             choices.save(invalid, false, false)
-        }
-        for (invalid in listOf<List<Int>?>(null, emptyList(), listOf(0, 0, 0, 0, 0, 0),
-            listOf(16, 42, 48, 75, 80), listOf(16, 42, 48, 75, 80, 108, 125),
-            listOf(-1, 42, 48, 75, 80, 108), listOf(256, 42, 48, 75, 80, 108))) {
-            assertNull(accommodationsPairKey(invalid))
-            choices.save(accommodationsPairKey(invalid), false, false)
         }
         assertTrue(preferences.all.isEmpty())
     }

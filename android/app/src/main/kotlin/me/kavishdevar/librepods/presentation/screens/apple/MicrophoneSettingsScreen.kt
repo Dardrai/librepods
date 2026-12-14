@@ -85,8 +85,7 @@ fun MicrophoneSettingsRoute(
 @Composable
 fun MicrophoneSettingsScreen(
     navigateBack: (() -> Unit)?,
-    selectedMode: Int?,
-    enabled: Boolean = true,
+    selectedMode: Int,
     callState: CommunicationAudioController.State? = null,
     onHighQualityCallsChanged: (Boolean) -> Unit = {},
     timing: MicrophoneTiming? = null,
@@ -111,21 +110,18 @@ fun MicrophoneSettingsScreen(
             StyledList {
                 styledListItem(
                     contentText = stringResource(R.string.microphone_automatic),
-                    enabled = enabled,
                     selected = selectedMode == 0,
                     onClick = { onMicrophoneSettingsChanged(0) }
                 )
 
                 styledListItem(
                     contentText = stringResource(R.string.microphone_always_right),
-                    enabled = enabled,
                     selected = selectedMode == 1,
                     onClick = { onMicrophoneSettingsChanged(1) }
                 )
 
                 styledListItem(
                     contentText = stringResource(R.string.microphone_always_left),
-                    enabled = enabled,
                     selected = selectedMode == 2,
                     onClick = { onMicrophoneSettingsChanged(2) }
                 )

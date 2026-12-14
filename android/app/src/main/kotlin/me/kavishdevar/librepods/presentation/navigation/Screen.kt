@@ -35,18 +35,6 @@ sealed interface Screen: NavKey {
     data object CaseSound: Screen
 
     @Serializable
-    data object DongleSettings: Screen
-
-    @Serializable
-    data class DongleAirPods(val page: String = "main", val argument: String = ""): Screen
-
-    @Serializable
-    data object DongleAccommodations: Screen
-
-    @Serializable
-    data object DongleTransparency: Screen
-
-    @Serializable
     data class HeadTracking(
         override val macAddress: MacAddress
     ): DeviceScreen

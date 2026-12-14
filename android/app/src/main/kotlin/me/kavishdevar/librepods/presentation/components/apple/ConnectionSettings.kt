@@ -16,8 +16,6 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-@file:OptIn(ExperimentalEncodingApi::class)
-
 package me.kavishdevar.librepods.presentation.components.apple
 
 import androidx.compose.runtime.Composable
@@ -26,7 +24,6 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledListSection
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
-import kotlin.io.encoding.ExperimentalEncodingApi
 
 @Composable
 fun connectionSettingsSection(
@@ -34,47 +31,36 @@ fun connectionSettingsSection(
     onAutomaticEarDetectionChanged: (Boolean) -> Unit,
     automaticConnectionEnabled: Boolean,
     onAutomaticConnectionChanged: (Boolean) -> Unit,
-    pauseWhenRemoved: Boolean? = null,
-    onPauseWhenRemovedChanged: (Boolean) -> Unit = {},
-    earDetectionEnabled: Boolean = true,
-    showAutomaticConnection: Boolean = true,
-    automaticConnectionWritable: Boolean = true,
-    earDetectionDescription: String? = null,
+    pauseWhenRemoved: Boolean,
+    onPauseWhenRemovedChanged: (Boolean) -> Unit,
     additionalControls: StyledListSection? = null,
 ): StyledListSection = styledListSection(key = "connection", title = stringResource(R.string.airpods_connection_settings)) {
     KeyedRow("ear-detection", "toggle") {
         styledToggle(
             label = stringResource(R.string.ear_detection),
             checked = automaticEarDetectionEnabled,
-            enabled = earDetectionEnabled,
-            description = earDetectionDescription,
             onCheckedChange = onAutomaticEarDetectionChanged
         )
     }
 
-    if (pauseWhenRemoved != null) {
-        KeyedRow("pause-when-removed", "toggle") {
-            styledToggle(
-                label = stringResource(R.string.pause_when_removed),
-                description = stringResource(if (automaticEarDetectionEnabled) R.string.pause_when_removed_description
-                    else R.string.pause_when_removed_ear_detection_required),
-                checked = pauseWhenRemoved,
-                enabled = automaticEarDetectionEnabled,
-                onCheckedChange = onPauseWhenRemovedChanged,
-            )
-        }
+    KeyedRow("pause-when-removed", "toggle") {
+        styledToggle(
+            label = stringResource(R.string.pause_when_removed),
+            description = stringResource(if (automaticEarDetectionEnabled) R.string.pause_when_removed_description
+                else R.string.pause_when_removed_ear_detection_required),
+            checked = pauseWhenRemoved,
+            enabled = automaticEarDetectionEnabled,
+            onCheckedChange = onPauseWhenRemovedChanged,
+        )
     }
 
-    if (showAutomaticConnection) {
-        KeyedRow("automatic-connection", "toggle") {
-            styledToggle(
-                label = stringResource(R.string.automatically_connect),
-                description = stringResource(R.string.automatically_connect_description),
-                checked = automaticConnectionEnabled,
-                enabled = automaticConnectionWritable,
-                onCheckedChange = onAutomaticConnectionChanged
-            )
-        }
+    KeyedRow("automatic-connection", "toggle") {
+        styledToggle(
+            label = stringResource(R.string.automatically_connect),
+            description = stringResource(R.string.automatically_connect_description),
+            checked = automaticConnectionEnabled,
+            onCheckedChange = onAutomaticConnectionChanged
+        )
     }
 
     additionalControls?.let { items.addAll(it.rows) }

@@ -2,7 +2,7 @@
 
 An isolated root command for testing whether the phone's existing dynamic sensor
 HAL discovers a standard Android HID head tracker. No APK, module, app integration,
-Bluetooth connection, dongle, settings change, SELinux change, mount or reboot.
+Bluetooth connection, settings change, SELinux change, mount or reboot.
 Running the build accesses no phone. Invoking the binary without the exact
 `--probe AUDIO_IDENTITY_MAC SECONDS [--synthetic-yaw]` arguments prints usage and exits.
 

@@ -73,10 +73,8 @@ class SpatialAudioBridgeTest {
             assertEquals("busy", service.setFixedSpatialEnabled(address, owner, true).getString("reason"))
             assertThrows(IllegalStateException::class.java) { service.checkVolumeSync(address, owner) }
             for (operation in listOf<() -> Unit>(
-                { service.nativeCall(address, owner, true) },
                 { service.pauseOwnedMedia(address, owner) },
                 { service.connectNativePlayback(address, owner) },
-                { service.releaseNativePlayback(address, owner) },
             )) {
                 assertEquals("Another audio operation is active",
                     assertThrows(IllegalStateException::class.java) { operation() }.message)

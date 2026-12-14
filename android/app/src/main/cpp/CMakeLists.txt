@@ -28,10 +28,6 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     add_subdirectory(spatial)
 endif()
 
-add_library(dongle_hid SHARED dongle_hid.cpp)
-target_compile_options(dongle_hid PRIVATE -O2 -fvisibility=hidden -Wall -Wextra -Werror)
-target_link_options(dongle_hid PRIVATE -Wl,--strip-all -Wl,--gc-sections -Wl,-z,max-page-size=16384)
-
 add_library(hiddenapi SHARED
         hiddenapi.cpp
 )

@@ -90,7 +90,6 @@ class ListeningModeDialogTest {
     private lateinit var dialogContext: Context
     private lateinit var app: LibrePodsApplication
     private lateinit var island: IslandWindow
-    private lateinit var dongle: DongleListeningFixture
 
     @Before fun setUp() {
         setIdentity(BluetoothIdentityState())
@@ -107,7 +106,6 @@ class ListeningModeDialogTest {
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
         shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setState(BluetoothAdapter.STATE_ON)
         service = Robolectric.buildService(LibrePodsService::class.java).get()
-        dongle = DongleListeningFixture(service)
         @Suppress("UNCHECKED_CAST")
         devices = LibrePodsService::class.java.getDeclaredField("_devices").apply { isAccessible = true }
             .get(service) as MutableStateFlow<Map<MacAddress, Device<*, *, *>>>
@@ -460,76 +458,6 @@ class ListeningModeDialogTest {
         assertEquals(0, output(other).available())
     }
 
-    @Test fun donglePickerUsesTheSharedLiveEditorsWithoutANativeBluetoothDevice() {
-        dongle.connect(modeValue = 4)
-        val popup = openDongle()
-        assertTrue(popup.isShowing)
-        assertTrue(dongle.writes.isEmpty())
-        assertTrue(popup.writeControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, 72))
-        assertTrue(popup.writeControl(ControlCommandIdentifier.LISTENING_MODE, 2))
-        idle()
-        assertEquals(listOf(0x2e to 72L, 0x0d to 2L), dongle.writes)
-        val current = requireNotNull(ReflectionHelpers.callInstanceMethod<ListeningModeSnapshot?>(popup, "getSnapshot"))
-        assertEquals(2, current.mode)
-        assertEquals(4L, dongle.state.value.settings[0x0d]?.value)
-        assertTrue(current.pending)
-        assertFalse("Adaptive strength must not use a prior mode while a new mode is requested",
-            popup.writeControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH, 20))
-    }
-
-    @Test fun dongleSessionChangesRejectWritesImmediatelyAndKeepTheOldContextInactive() {
-        val changes: List<(me.kavishdevar.librepods.dongle.DongleState) -> me.kavishdevar.librepods.dongle.DongleState> = listOf(
-            { it.copy(controlSession = it.controlSession + 1) },
-            { it.copy(status = it.status!!.copy(generation = it.status!!.generation + 1)) },
-            { it.copy(status = it.status!!.copy(address = listOf(0, 1, 2, 3, 4, 6))) },
-            { it.copy(connected = false) },
-        )
-        for (change in changes) {
-            dongle.connect()
-            val popup = openDongle()
-            dongle.state.value = change(dongle.state.value)
-            assertFalse(popup.writeControl(ControlCommandIdentifier.LISTENING_MODE, 2))
-            assertTrue(dongle.writes.isEmpty())
-            idle()
-            assertTrue(popup.isShowing)
-            assertFrozen(popup)
-            popup.dismiss(); idle()
-        }
-    }
-
-    @Test fun aDonglePickerCannotBindToAReplacementControllerWithTheSameDeviceAddress() {
-        dongle.connect()
-        val target = requireNotNull(DongleListeningTarget.capture(dongle.controller))
-        val replacement = DongleListeningFixture(service).apply { connect() }
-        val popup = ListeningModeDialog(dialogContext, target).also { dialog = it }
-        popup.show(); idle()
-        assertTrue(popup.isShowing)
-        assertFalse(popup.writeControl(ControlCommandIdentifier.LISTENING_MODE, 2))
-        assertTrue(dongle.writes.isEmpty())
-        assertTrue(replacement.writes.isEmpty())
-    }
-
-    @Test fun changingToDongleModeFreezesTheOpenNativePanelWithoutSwitchingItsTarget() {
-        val native = device()
-        devices.value = mapOf(native.macAddress to native)
-        val popup = open(native)
-        assertTrue(popup.isShowing)
-        dongle.connect(); idle()
-        assertTrue(popup.isShowing)
-        assertFrozen(popup)
-        assertFalse(popup.writeControl(ControlCommandIdentifier.LISTENING_MODE, 2))
-        assertEquals(0, output(native).available())
-    }
-
-    @Test fun donglePickerReleasesOnlyItsOwnVisibilityToken() {
-        dongle.connect()
-        val popup = openDongle()
-        popup.dismiss(); idle()
-        val calls = mockingDetails(dongle.controller).invocations.filter { it.method.name == "controlsVisible" }
-        assertEquals(listOf(true, false), calls.map { it.arguments[0] })
-        assertSame(calls.first().arguments[1], calls.last().arguments[1])
-    }
-
     @Test fun quickSettingsUseTheNativeBooleanEncodingAndOpeningDoesNotWrite() {
         val target = device()
         seedQuickReports(target)
@@ -610,30 +538,6 @@ class ListeningModeDialogTest {
         popup.dismiss()
         assertFalse(popup.writeQuickSetting(QuickSetting.EAR_DETECTION, false))
         assertFalse(popup.writeQuickSetting(QuickSetting.EN352_PROTECTION, true))
-    }
-
-    @Test fun dongleQuickSettingsUseItsExistingLiveEditorsAndFenceTheSession() {
-        dongle.connect()
-        val popup = openDongle()
-        assertTrue(dongle.writes.isEmpty())
-        assertTrue(dongle.gameWrites.isEmpty())
-        assertFalse("Native spatial controls are unavailable on this dongle", popup.writeQuickSetting(QuickSetting.SPATIAL_AUDIO, true))
-        assertFalse(popup.writeQuickSetting(QuickSetting.HEAD_TRACKING, true))
-        assertTrue(popup.writeQuickSetting(QuickSetting.EAR_DETECTION, false))
-        assertTrue(popup.writeQuickSetting(QuickSetting.CONVERSATION_AWARENESS, true))
-        assertTrue(popup.writeQuickSetting(QuickSetting.PERSONALIZED_VOLUME, true))
-        assertTrue(popup.writeQuickSetting(QuickSetting.GAME_MODE, true))
-        val protection = requireNotNull(ReflectionHelpers.callInstanceMethod<ListeningModeSnapshot?>(popup, "getSnapshot"))
-            .quickSettings.first { it.setting == QuickSetting.EN352_PROTECTION }
-        assertNull("The current dongle has no PPE live-setting report", protection.checked)
-        assertFalse(protection.enabled)
-        assertFalse(popup.writeQuickSetting(QuickSetting.EN352_PROTECTION, true))
-        assertEquals(listOf(0x0a to 1L, 0x28 to 1L, 0x26 to 1L), dongle.writes)
-        assertEquals(listOf(true), dongle.gameWrites)
-        assertFalse(popup.writeQuickSetting(QuickSetting.LOUD_SOUND_REDUCTION, true))
-        dongle.state.value = dongle.state.value.copy(controlSession = 8)
-        assertFalse(popup.writeQuickSetting(QuickSetting.EAR_DETECTION, true))
-        assertEquals(3, dongle.writes.size)
     }
 
     @Test fun nativeEarDetectionSavesItsConfiguredChoiceOnlyAfterTheCommandIsAccepted() {
@@ -798,13 +702,6 @@ class ListeningModeDialogTest {
             ControlCommandIdentifier.PPE_TOGGLE_CONFIG to byteArrayOf(2))
         state.value = state.value.copy(controlStates = state.value.controlStates + controls,
             liveControlReports = controls.keys, controlSession = 1)
-    }
-
-    private fun openDongle(): ListeningModeDialog = ListeningModeDialog(dialogContext,
-        requireNotNull(DongleListeningTarget.capture(dongle.controller))).also {
-        dialog = it
-        it.show()
-        idle()
     }
 
     private fun open(target: AppleDevice): ListeningModeDialog {

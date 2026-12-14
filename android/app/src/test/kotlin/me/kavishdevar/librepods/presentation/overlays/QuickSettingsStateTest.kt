@@ -2,8 +2,6 @@ package me.kavishdevar.librepods.presentation.overlays
 
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.*
-import me.kavishdevar.librepods.dongle.DongleProtocol
-import me.kavishdevar.librepods.dongle.DongleState
 import me.kavishdevar.librepods.utils.NativeGameModeController
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.NativeHeadTrackingState
@@ -403,27 +401,6 @@ class QuickSettingsStateTest {
         assertFalse(otherModel.supported)
         assertFalse(controls(game = null).getValue(QuickSetting.GAME_MODE).supported)
         assertFalse(controls(game = NativeGameModeController.State()).getValue(QuickSetting.GAME_MODE).supported)
-    }
-
-    @Test fun dongleProtectedSupportComesFromTheDongleAndSurvivesTemporaryUnreadyStatus() {
-        val fitting = fittedState()
-        val status = DongleProtocol.Status(1, listOf(1, 2, 3, 4, 5, 6), 3, 2,
-            listOf(80, 80, 80), 3, 8 or 32)
-        val dongle = DongleState(connected = true, status = status, metadata = metadata,
-            hearingModes = fitting.hearingModes, hearingAidData = fitting.hearingAidData,
-            transparencyData = fitting.transparencyData)
-        for (ready in listOf(true, false)) {
-            val values = dongleQuickSettings(dongle.copy(status = status.copy(flags = if (ready) 3 else 1)))
-                .associateBy { it.setting }
-            for (setting in listOf(QuickSetting.HEARING_AID, QuickSetting.MEDIA_ASSIST)) {
-                assertTrue(values.getValue(setting).supported)
-                assertEquals(ready, values.getValue(setting).enabled)
-            }
-        }
-        val unsupported = dongleQuickSettings(dongle.copy(status = status.copy(capabilities = 0))).associateBy { it.setting }
-        assertFalse(unsupported.getValue(QuickSetting.HEARING_AID).supported)
-        assertFalse(unsupported.getValue(QuickSetting.MEDIA_ASSIST).supported)
-        assertFalse(unsupported.getValue(QuickSetting.LOUD_SOUND_REDUCTION).supported)
     }
 
     private fun fittedState(on: Boolean = false): AppleState = AppleState(

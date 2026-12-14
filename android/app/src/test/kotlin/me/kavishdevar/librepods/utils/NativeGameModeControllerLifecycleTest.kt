@@ -73,15 +73,16 @@ class NativeGameModeControllerLifecycleTest {
         }
     }
 
-    @Test fun handoverOfAnUnheldRoutePreservesPreferenceAndRejectsAClosedController() = runBlocking {
+    @Test fun microphoneSuspensionPreservesTheGameModeChoiceUntilClose() = runBlocking {
         Fixture().use { f ->
             f.controller.setDesiredOn(true)
-            assertTrue(f.controller.suspendForHandover())
+            assertTrue(f.controller.suspendForMicrophone())
             assertTrue(f.controller.state.value.desiredOn)
             assertFalse(f.controller.state.value.active)
             f.controller.resumeAfterMicrophone()
             f.controller.close()
-            assertFalse(f.controller.suspendForHandover())
+            f.controller.setDesiredOn(true)
+            assertFalse(f.controller.state.value.desiredOn)
         }
     }
 
@@ -93,12 +94,8 @@ class NativeGameModeControllerLifecycleTest {
             verify(f.archive).observeSender(7L, null)
             f.controller.resumeAfterMicrophone()
             active.value = ListeningSession(8, 2, 1, 400, 350)
-            assertTrue(f.controller.suspendForHandover())
-            verify(f.archive).observeSender(8L, null)
-            f.controller.resumeAfterMicrophone()
-            active.value = ListeningSession(9, 2, 1, 600, 550)
             f.controller.close()
-            verify(f.archive).observeSender(9L, null)
+            verify(f.archive).observeSender(8L, null)
         }
     }
 }

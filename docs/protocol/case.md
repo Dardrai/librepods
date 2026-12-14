@@ -132,9 +132,9 @@ individual transfer target.
 | 5 | A3532 | A3532, A3531 | A3530 | STFW | Packaged |
 | 5 Wireless Charging Case | A3440 | A3440, A3439 | A3529 | NERF, STFW | Packaged |
 
-Pixel229 installs updates on Pro 3. The other six rows describe the
-follow-up code, tested against Apple packages offline. Only Pro 3 has
-completed a hardware update here. Confirm the peer numbers on other models during
+Pixel230 supports earbud and case transfers for all seven rows. Only Pro 3
+has completed a hardware update here. The other six variants passed
+offline tests with Apple packages. Confirm the peer numbers on other models during
 read-only discovery, especially the second AirPods 5 earbud. Apple's
 [model list](https://support.apple.com/en-us/109525) identifies the retail
 variants and compatible cases. Matching image bytes across variants do

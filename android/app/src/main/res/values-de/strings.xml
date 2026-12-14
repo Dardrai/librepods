@@ -57,7 +57,6 @@
     <string name="qs_click_behavior_dialog_desc">Beim Tippen Geräuschkontroll-Dialog anzeigen.</string>
     <string name="qs_click_behavior_cycle_desc">Beim Tippen durch die Modi wechseln.</string>
     <string name="developer_options_header">Entwickler</string>
-    <string name="more_settings_title">AirPods-Einstellungen öffnen</string>
     <string name="more_settings_subtitle">AirPods-Funktionen und Einstellungen verwalten</string>
     <string name="ear_detection">Automatische Ohrerkennung</string>
     <string name="auto_play">Automatische Wiedergabe</string>
@@ -190,9 +189,6 @@
     <string name="att_manager_is_null_try_reconnecting">ATT-Manager ist null. Bitte erneut verbinden.</string>
     <string name="permissions_required">Die folgenden Berechtigungen werden für die App benötigt. Bitte erteile sie, um fortzufahren.</string>
     <string name="shake_your_head_or_nod">Schüttle den Kopf oder nicke!</string>
-    <string name="root_access_required">Root-Zugriff erforderlich</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Diese App benötigt Root-Zugriff, um sich in die Bluetooth-Bibliothek einzuhängen</string>
-    <string name="root_access_denied">Root-Zugriff wurde verweigert. Bitte erteile Root-Berechtigungen.</string>
     <string name="troubleshooting_steps">Schritte zur Fehlerbehebung</string>
     <string name="hearing_test_value_instruction">Bitte gib die Hörverlust-Werte in dB HL ein</string>
     <string name="about">Info</string>
@@ -238,4 +234,5 @@
     <string name="eq_low">Tiefen</string>
     <string name="eq_mid">Mitten</string>
     <string name="eq_high">Höhen</string>
+    <string name="charging_case_sounds">Töne des Ladecases</string>
 </resources>

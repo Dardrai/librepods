@@ -2,7 +2,7 @@
 
 The Android device page groups supported AirPods' stem preferences under **Stem controls**.
 The same themed list components are used in both the Apple and Material designs. Existing
-native hold/call controls remain available for dongles and models without host stem control.
+hold and call settings remain available on models without custom stem actions.
 
 ## Everyday assignments
 

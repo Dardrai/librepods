@@ -1,13 +1,14 @@
 # LibrePods documentation
 
 Start with [feature availability](../README.md#feature-availability) to check
-your platform and model. For setup, choose [Android](../android/README.md),
-[Linux](../linux/README.md) or [a Pico dongle](../android/DONGLE.md).
+your platform and model. For setup, choose [Android](../android/README.md)
+or [Linux](../linux/README.md).
 
 ## Using the app
 
 | I want to… | Guide |
 | --- | --- |
+| Check my phone and AirPods | [Android versions and root requirements](../android/README.md#direct-bluetooth-compatibility) · [AirPods models](../android/README.md#supported-airpods) |
 | Update both earbuds or just the case | [Check for updates and verify the installed versions](../android/README.md#airpods-firmware-updates) |
 | Check charge cycles or request a full charge | [Battery Health](../android/README.md#battery-health) · [Temporary full charge](../android/README.md#temporary-full-charge) |
 | Change what a squeeze or swipe does in one app | [Stem controls](stem-controls.md) · [App rules](stem-controls.md#app-rules) · [Camera shutter](stem-controls.md#camera-and-diagnostics) |

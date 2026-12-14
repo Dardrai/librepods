@@ -63,17 +63,17 @@ class StemGestureSettingsScreenTest {
         assertEquals(listOf(volume to false), toggles)
     }
 
-    @Test fun disconnectionAndIndividualWriteGatesDisableNativeControls() {
+    @Test fun disconnectionDisablesPressAndSwipeControls() {
         val connected = mutableStateOf(true)
         val writes = mutableListOf<ControlCommandIdentifier>()
         compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
             StemGestureSettingsContent(ui, connected.value, null,
-                { id, _ -> writes += id }, { id, _ -> writes += id },
-                canWriteControl = { it != ControlCommandIdentifier.CLICK_HOLD_INTERVAL })
+                { id, _ -> writes += id }, { id, _ -> writes += id })
         } }
         compose.onNodeWithTag("stem-timing-DOUBLE_CLICK_INTERVAL-1").assertIsEnabled()
-        compose.onNodeWithTag("stem-timing-CLICK_HOLD_INTERVAL-1").assertIsNotEnabled()
+        compose.onNodeWithTag("stem-timing-CLICK_HOLD_INTERVAL-1").assertIsEnabled()
         compose.runOnIdle { connected.value = false }
+        compose.onNodeWithTag("stem-timing-CLICK_HOLD_INTERVAL-1").assertIsNotEnabled()
         compose.onNodeWithTag("stem-timing-DOUBLE_CLICK_INTERVAL-1").assertIsNotEnabled()
         compose.onNodeWithTag("stem-swipe-interval-1").performScrollTo().assertIsNotEnabled()
         compose.onNode(hasText(context.getString(R.string.volume_control)) and hasClickAction())
@@ -92,15 +92,13 @@ class StemGestureSettingsScreenTest {
         compose.onNodeWithText(context.getString(R.string.volume_swipe_speed)).assertDoesNotExist()
     }
 
-    @Test fun accessibilityShortcutReplacesOnlyTheMovedControlsAndDonglesKeepThemInline() {
-        val dongle = mutableStateOf(false)
+    @Test fun accessibilityShortcutReplacesOnlyTheMovedControls() {
         var navigations = 0
         val writes = mutableListOf<ControlCommandIdentifier>()
         val shown = ui.copy(state = ui.state.copy(
             controlStates = mapOf(ControlCommandIdentifier.IN_CASE_TONE_CONFIG to byteArrayOf(1))))
         compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
             AccessibilitySettingsContent(shown, null, {}, { id, _ -> writes += id }, { id, _ -> writes += id },
-                dongle = dongle.value, canWriteControl = { false },
                 navigateToStemGestureSettings = { navigations++ })
         } }
         compose.onNodeWithText(context.getString(R.string.stem_press_swipe_settings)).performClick()
@@ -110,12 +108,26 @@ class StemGestureSettingsScreenTest {
         compose.onNodeWithText(context.getString(R.string.noise_cancellation_single_airpod)).assertExists()
         compose.onNodeWithText(context.getString(R.string.headphone_accommodations)).assertExists()
         compose.onNodeWithText(context.getString(R.string.tone_volume)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.dongle_case_sounds)).assertExists()
-        compose.runOnIdle { dongle.value = true }
-        compose.onNodeWithText(context.getString(R.string.stem_press_swipe_settings)).assertDoesNotExist()
-        compose.onNodeWithTag("stem-timing-DOUBLE_CLICK_INTERVAL-0").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("stem-swipe-interval-1").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.charging_case_sounds)).assertExists()
         assertTrue(writes.isEmpty())
+    }
+
+    @Test fun chargingCaseSoundsAppearWhenKnownAndUseTheAirPodsControl() {
+        val sounds = ControlCommandIdentifier.IN_CASE_TONE_CONFIG
+        val shown = mutableStateOf(ui)
+        val writes = mutableListOf<Pair<ControlCommandIdentifier, Boolean>>()
+        compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
+            AccessibilitySettingsContent(shown.value, null, {}, { _, _ -> error("Unexpected integer write") },
+                { id, enabled -> writes += id to enabled }, navigateToStemGestureSettings = {})
+        } }
+        val label = context.getString(R.string.charging_case_sounds)
+        compose.onNodeWithText(label).assertDoesNotExist()
+        compose.runOnIdle {
+            shown.value = ui.copy(state = ui.state.copy(controlStates = mapOf(sounds to byteArrayOf(1)),
+                liveControlReports = setOf(sounds)))
+        }
+        compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
+        assertEquals(listOf(sounds to false), writes)
     }
 
     @Test fun accessibilityKeepsLegacyTimingForModelsWithoutStemConfiguration() {

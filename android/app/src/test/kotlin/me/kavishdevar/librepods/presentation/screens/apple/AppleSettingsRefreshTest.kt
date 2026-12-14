@@ -78,18 +78,18 @@ class AppleSettingsRefreshTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
-    @Test fun donglesNonStemModelsAndMissingRoutesKeepTheirExistingControlsReachable() {
-        data class DeviceCase(val model: AirPodsModel, val dongle: Boolean, val hasStemRoute: Boolean)
-        val cases = listOf(DeviceCase(AirPodsModel.AIRPODS_PRO_3, true, true),
-            DeviceCase(AirPodsModel.AIRPODS_MAX_USBC, false, true),
-            DeviceCase(AirPodsModel.AIRPODS_PRO_3, false, false))
+    @Test fun nonStemModelsAndMissingRoutesKeepTheirExistingControlsReachable() {
+        data class DeviceCase(val model: AirPodsModel, val hasStemRoute: Boolean)
+        val cases = listOf(
+            DeviceCase(AirPodsModel.AIRPODS_MAX_USBC, true),
+            DeviceCase(AirPodsModel.AIRPODS_PRO_3, false))
         val current = mutableStateOf(cases.first())
         val navigation = mutableListOf<String>()
         compose.setContent {
             val device = current.value
             key(device) {
                 LibrePodsTheme(designSystem = DesignSystem.Apple) {
-                    SettingsScreen(model = device.model, dongle = device.dongle,
+                    SettingsScreen(model = device.model,
                         navigateToStemControls = if (device.hasStemRoute) ({ navigation += "stem" }) else null,
                         navigateToLeftLongPress = { navigation += "left" },
                         navigateToCallControl = { navigation += it })
@@ -145,7 +145,7 @@ class AppleSettingsRefreshTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
-    @Test fun connectionOffersTheDevicePopupPreferenceWithoutAPcLink() {
+    @Test fun connectionSettingsCanEnableTheDevicePopup() {
         var newSettings: AppleSettings? = null
         val settings = AppleSettings(showIslandPopup = false)
         compose.setContent {
@@ -160,28 +160,23 @@ class AppleSettingsRefreshTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
-    @Test fun chargingStaysReachableWithoutBatteryHealthOnOlderModelsAndDongles() {
+    @Test fun chargingStaysReachableWithoutBatteryHealthOnOlderModels() {
         val chargeLimit = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
-        val dongle = mutableStateOf(false)
         val writes = mutableListOf<Pair<ControlCommandIdentifier, Boolean>>()
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Apple) {
                 SettingsScreen(
                     model = AirPodsModel.AIRPODS_PRO_2_USBC,
-                    dongle = dongle.value,
                     state = AppleState(controlStates = mapOf(chargeLimit to byteArrayOf(0))),
                     setBoolean = { id, enabled -> writes += id to enabled },
                 )
             }
         }
         val label = text(R.string.optimized_charging)
-        for (isDongle in listOf(false, true)) {
-            compose.runOnIdle { dongle.value = isDongle }
-            compose.onNodeWithText(text(R.string.battery_health_title)).assertDoesNotExist()
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
-            compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
-        }
-        compose.runOnIdle { assertEquals(listOf(chargeLimit to true, chargeLimit to true), writes) }
+        compose.onNodeWithText(text(R.string.battery_health_title)).assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf(chargeLimit to true), writes) }
     }
 
     @GraphicsMode(GraphicsMode.Mode.LEGACY)
@@ -382,7 +377,6 @@ class AppleSettingsRefreshTest {
         navigateToVersion: () -> Unit = {},
         updateSettings: ((AppleSettings) -> AppleSettings) -> Unit = {},
         model: AirPodsModel = AirPodsModel.AIRPODS_PRO_3,
-        dongle: Boolean = false,
         navigateToStemControls: (() -> Unit)? = null,
         navigateToLeftLongPress: () -> Unit = {},
         navigateToCallControl: (String) -> Unit = {},
@@ -414,7 +408,6 @@ class AppleSettingsRefreshTest {
             navigateToRecordingScreen = navigateToRecording,
             navigateToHeartRateScreen = {},
             navigateToDebugScreen = {},
-            dongle = dongle,
         )
     }
 }

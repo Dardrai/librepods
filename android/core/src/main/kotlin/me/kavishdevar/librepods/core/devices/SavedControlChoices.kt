@@ -11,10 +11,6 @@ val AppleState.listeningMode: Int?
 fun AppleState.effectiveControl(id: ControlCommandIdentifier, settings: AppleSettings): ByteArray? =
     requestedControls[id] ?: controlStates[id]?.takeIf { id in liveControlReports } ?: savedControlValue(id, settings) ?: controlStates[id]
 
-fun AppleState.hasSavedControlFallback(settings: AppleSettings): Boolean = ControlCommandIdentifier.entries.any {
-    savedControlKey(it) != null && it !in liveControlReports && requestedControls[it] == null && savedControlValue(it, settings) != null
-}
-
 fun savedControlKey(id: ControlCommandIdentifier): String? = when (id) {
     ControlCommandIdentifier.MIC_MODE -> "desired_microphone_side"
     ControlCommandIdentifier.EAR_DETECTION_CONFIG -> "desired_ear_detection"

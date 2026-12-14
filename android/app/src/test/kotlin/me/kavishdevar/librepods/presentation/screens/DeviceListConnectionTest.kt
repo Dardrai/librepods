@@ -51,7 +51,7 @@ class DeviceListConnectionTest {
         assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, shadowOf(context).nextStartedActivity.action)
     }
 
-    @Test fun nearbyAndDisconnectedRowsAndIconsInvokeExplicitPhoneConnectionWithoutAPc() {
+    @Test fun nearbyAndDisconnectedRowsAndIconsConnectTheSelectedAirPods() {
         fun pod(name: String, address: String, state: ConnectionState): AppleDevice {
             val bluetooth = mock(BluetoothDevice::class.java)
             `when`(bluetooth.address).thenReturn(address)
@@ -71,7 +71,6 @@ class DeviceListConnectionTest {
                 }
             }
         }
-        compose.onNodeWithText("Link PC").assertDoesNotExist()
         val context = ApplicationProvider.getApplicationContext<Application>()
         compose.onNodeWithText(context.getString(R.string.device_nearby)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.device_not_connected)).performScrollTo().assertIsDisplayed()

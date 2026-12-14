@@ -55,7 +55,6 @@
     <string name="qs_click_behavior_dialog_desc">Show noise control dialog on tap.</string>
     <string name="qs_click_behavior_cycle_desc">Cycle through modes on tap.</string>
     <string name="developer_options_header">Developer</string>
-    <string name="more_settings_title">Open AirPods Settings</string>
     <string name="more_settings_subtitle">Manage AirPods features and preferences</string>
     <string name="ear_detection">Automatic Ear Detection</string>
     <string name="auto_play">Auto Play</string>
@@ -198,9 +197,6 @@
     <string name="att_manager_is_null_try_reconnecting">ATT Manager is null, Try reconnecting.</string>
     <string name="permissions_required">The following permissions are required to use the app. Please grant them to continue.</string>
     <string name="shake_your_head_or_nod">Shake your head or nod!</string>
-    <string name="root_access_required">Root Access Required</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">This app needs root access to hook onto the Bluetooth library</string>
-    <string name="root_access_denied">Root access was denied. Please grant root permissions.</string>
     <string name="troubleshooting_steps">Troubleshooting Steps</string>
     <string name="hearing_test_value_instruction">Enter a threshold from 0 to 90 dB HL. Tapping Done or leaving a field sends that change to your AirPods.</string>
     <string name="about">About</string>
@@ -231,14 +227,9 @@
     <string name="bypass_compatiblity_check_confirmation">Are you sure your device is supported natively/you have Xposed module enabled?</string>
     <string name="not_supported">Not supported</string>
     <string name="check_the_repository_for_more_info">
-        Many devices are not supported due to limitations in the Android Bluetooth stack.
-        \nOn these devices, root access with an Xposed framework is required for full functionality.
-        \n\nThis limitation has been addressed in newer Android versions. The following device configurations can run the app natively:
-        \n• Google Pixel® running Android 16 March update and later with the lateset Play system update
-        \n• Google Pixel® running 17 Beta 3 and above
-        \n• OnePlus devices running OxygenOS 16 or later
-        \n• Oppo devices running ColorOS 16 or later
-        \n\nFor details, see the project documentation.
+        A Bluetooth bug on older Android builds can block AirPods controls even when music plays.
+        \n\nYou can use LibrePods without root on Android 17 or later. On Android 16, supported builds include OxygenOS 16, ColorOS 16, realme UI 7 and Pixels on QPR3 with the latest Google Play system update.
+        \n\nAffected builds need root and the LibrePods Xposed module enabled for Bluetooth. Shizuku and the compatibility override cannot fix the bug.
     </string>
     <string name="name_your_own_price">(Name your own price)</string>
     <string name="compatibility_play_dialog_confirmation">
@@ -549,4 +540,5 @@
     <string name="firmware_probe_abandoned">The earbuds ended the offer without requesting firmware data (0x%1$04X).</string>
     <string name="firmware_offer_withdrawn">%1$s The earbuds confirmed withdrawal.</string>
     <string name="firmware_withdrawal_unconfirmed">%1$s Withdrawal was unconfirmed.</string>
+    <string name="charging_case_sounds">Charging case sounds</string>
 </resources>

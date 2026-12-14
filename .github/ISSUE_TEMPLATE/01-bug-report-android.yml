@@ -11,7 +11,7 @@ body:
     attributes:
       label: App version
       description: Copy the full version from Android’s app info page for LibrePods.
-      placeholder: "2.0.0-alpha.1-pixel229"
+      placeholder: "2.0.0-alpha.1-pixel230"
     validations:
       required: true
   - type: dropdown

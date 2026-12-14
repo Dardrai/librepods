@@ -53,7 +53,6 @@
     <string name="qs_click_behavior_dialog_desc">Afficher le dialogue de contrôle du bruit au toucher.</string>
     <string name="qs_click_behavior_cycle_desc">Faire défiler les modes au toucher.</string>
     <string name="developer_options_header">Développeur</string>
-    <string name="more_settings_title">Ouvrir les réglages des AirPods</string>
     <string name="more_settings_subtitle">Gérer les fonctionnalités et préférences des AirPods</string>
     <string name="ear_detection">Détection automatique des oreilles</string>
     <string name="auto_play">Lecture Automatique</string>
@@ -186,9 +185,6 @@
     <string name="att_manager_is_null_try_reconnecting">ATT Manager est null, essayez de reconnecter.</string>
     <string name="permissions_required">Les permissions suivantes sont requises pour utiliser l\'application. Veuillez les accorder pour continuer.</string>
     <string name="shake_your_head_or_nod">Secouez la tête ou hochez-la !</string>
-    <string name="root_access_required">Accès root requis</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Cette application nécessite l\'accès root pour s\'injecter dans la bibliothèque Bluetooth.</string>
-    <string name="root_access_denied">Accès root refusé. Veuillez accorder les permissions root.</string>
     <string name="troubleshooting_steps">Étapes de dépannage</string>
     <string name="hearing_test_value_instruction">Veuillez entrer les valeurs de perte en dBHL</string>
     <string name="about">À propos</string>
@@ -216,4 +212,5 @@
     <string name="eq_low">Graves</string>
     <string name="eq_mid">Médiums</string>
     <string name="eq_high">Aigus</string>
+    <string name="charging_case_sounds">Sons du boîtier de charge</string>
 </resources>

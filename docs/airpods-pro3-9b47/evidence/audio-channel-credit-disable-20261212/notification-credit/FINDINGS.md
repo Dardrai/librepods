@@ -151,7 +151,7 @@ preserved. Original setter instructions and function restoration still execute.
 The observed relation is **lower completion → restored eligibility**. It does
 not establish a required host application ACK, prove host receipt, classify the
 channel as host or inter-bud transport, identify any underlying radio ACK,
-confirm physical clock correction, or provide a new command for the dongle.
+confirm physical clock correction, or establish a new host command.
 The carrier's normal event producer and final wire destination remain separate
 questions. Likewise, the `+0x44` pointer carried for the callback must not be
 confused with proof that the lower queued payload is borrowed; the companion

@@ -10,10 +10,8 @@ class SavedControlChoicesTest {
         val settings = AppleSettings(savedUnconfirmedChoices = mapOf("desired_microphone_side" to "left"))
         val cached = AppleState(controlStates = mapOf(id to byteArrayOf(1)))
         assertArrayEquals(byteArrayOf(2), cached.effectiveControl(id, settings))
-        assertTrue(cached.hasSavedControlFallback(settings))
         val reported = cached.withControlReport(id, byteArrayOf(0))
         assertArrayEquals(byteArrayOf(0), reported.effectiveControl(id, settings))
-        assertFalse(reported.hasSavedControlFallback(settings))
         assertTrue(reported.requestedControls.isEmpty())
         assertArrayEquals(byteArrayOf(0), reported.controlStates[id])
     }

@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AirPodsFirmwareTest {
-    @Test fun releaseSelectionMatchesNtpodsMetadataVectors() {
+    @Test fun releaseSelectionMatchesPublicFirmwareMetadata() {
         for ((version1, version3, expected) in listOf(
             Triple("90.3431.6807", "6619472", "6F21"),
             Triple("6F21", "6619472", "6F21"),

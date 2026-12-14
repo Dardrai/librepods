@@ -80,14 +80,14 @@ fun VersionScreen(
 }
 
 @Composable
-internal fun VersionContent(metadata: AppleMetadata, navigateBack: (() -> Unit)?,
-    testOffer: (suspend (FirmwareAsset) -> FirmwareOfferResult?)? = null,
-    endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>? = null,
-    operation: FirmwareOperation = FirmwareOperation.IDLE,
-    install: ((FirmwareAsset, Boolean, Boolean) -> Boolean)? = null, readVersions: (() -> Boolean)? = null,
-    progress: FirmwareUpdateProgress? = null, savedDiagnostics: @Composable () -> Unit = {}) {
+private fun VersionContent(metadata: AppleMetadata, navigateBack: (() -> Unit)?,
+    testOffer: (suspend (FirmwareAsset) -> FirmwareOfferResult?)?,
+    endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>,
+    operation: FirmwareOperation,
+    install: ((FirmwareAsset, Boolean, Boolean) -> Boolean)?, readVersions: (() -> Boolean)?,
+    progress: FirmwareUpdateProgress?, savedDiagnostics: @Composable () -> Unit) {
     val backdrop = rememberLayerBackdrop()
-    val endpoints = endpointReads?.collectAsState()?.value.orEmpty()
+    val endpoints = endpointReads.collectAsState().value
     val busy = operation.busy || progress?.reconnecting == true
     var pending by remember(metadata.modelNumber, metadata.serialNumber, install != null, busy) {
         mutableStateOf<FirmwareInstallRequest?>(null)

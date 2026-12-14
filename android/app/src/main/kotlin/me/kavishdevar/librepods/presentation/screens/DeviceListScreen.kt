@@ -104,7 +104,6 @@ fun DeviceListScreen(
     navigateToDevice: (MacAddress) -> Unit,
     navigateToHeartRateScreen: (MacAddress) -> Unit,
     onConnectDevice: ((AppleDevice) -> Unit)? = null,
-    navigateToDongleSettings: () -> Unit = navigateToAppSettings
 ) {
     val scrollState = rememberScrollState()
     val service = rememberLibrePodsService()
@@ -169,8 +168,6 @@ fun DeviceListScreen(
                     )
                 }
             }
-
-            me.kavishdevar.librepods.presentation.screens.settings.DongleSettingsSection(onManage = navigateToDongleSettings)
 
             devices.forEach { (macAddress, device) ->
                 val connectionState by device.connectionState.collectAsState()

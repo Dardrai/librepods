@@ -32,7 +32,7 @@ class SettingsReadMessageTest {
         var edits = 0
         compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
             Column { TransparencyControls(byteArrayOf(), 1, writable = false, canEnable = false,
-                transportAvailable = false, result = null, onEdit = { edits++ },
+                transportAvailable = false, onEdit = { edits++ },
                 readStatus = status.value, connected = connected.value) }
         } }
         compose.onNodeWithText("Waiting for settings…").assertExists()

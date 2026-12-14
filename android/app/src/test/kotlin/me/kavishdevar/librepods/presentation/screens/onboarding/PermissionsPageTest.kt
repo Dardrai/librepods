@@ -87,7 +87,7 @@ class PermissionsPageTest {
 
     @Before fun denyPermissions() {
         shadowOf(context).denyPermissions(*(bluetooth + phone + Manifest.permission.POST_NOTIFICATIONS +
-            Manifest.permission.RECORD_AUDIO + Manifest.permission.BLUETOOTH_ADVERTISE).toTypedArray())
+            Manifest.permission.RECORD_AUDIO).toTypedArray())
         ShadowSettings.setCanDrawOverlays(false)
         if (Build.VERSION.SDK_INT == 33) assertNotEquals(HealthConnectClient.SDK_AVAILABLE, HealthConnectClient.getSdkStatus(context))
     }

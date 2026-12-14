@@ -8,7 +8,7 @@ can have the same number and mean different things.
 | --- | --- |
 | Identify a packet | [AACP opcode index](../docs/opcodes.md) · [Control IDs](../docs/control_commands.md) · [Frame validation](#connection-state-and-parsing) |
 | Track the active host or earbud | [Routing](#host-list-and-audio-ownership) · [Primary bud and handover](#primary-bud-and-coordinated-handover) |
-| Send an edit and verify it | [Settings](#automatic-settings-and-live-edits) · [Boolean encodings](#boolean-control-values) · [Rename](#device-name) · [Dongle](#dongle-settings) |
+| Send an edit and verify it | [Settings](#automatic-settings-and-live-edits) · [Boolean encodings](#boolean-control-values) · [Rename](#device-name) |
 | Handle gestures, calls or speech | [Holds and calls](#press-and-hold) · [Idle controls](#stem-controls-without-media-playback) · [Conversation Awareness](#conversation-awareness) |
 | Read or restore a hearing profile | [Classic ATT](#android-att-access) · [Hearing modes](#independent-hearing-modes) · [Accommodations](#headphone-accommodations) · [Backup](#hearing-profile-backup) |
 | Inspect sensors and fit | [Clock and motion](#host-clock-and-sensors) · [Stem detection](#stem-sensor-readings) · [Ambient noise](#spl0-ambient-noise) · [Seal check](#acoustic-seal-check-on-pro-3) |
@@ -138,8 +138,7 @@ still visible during a refresh confer no permission to edit.
 An identical poll leaves a draft alone. A foreign record or owner retires it.
 Busy state defers the next full-record send. Cancelling a gesture drops the
 unsent tail. A cached match cannot turn a failed write into success.
-[UI lifecycle](UI-RENDERING.md) and [companion preferences](COMPANION-PROTOCOL.md)
-remain separate from the device transaction.
+Treat the [UI lifecycle](UI-RENDERING.md) separately from the device transaction.
 
 ### Boolean control values
 
@@ -168,15 +167,6 @@ Bind the edit to the current metadata and owner. Wait 300 ms for a matching
 [Information report](../docs/device-info.md). If missing, allow one
 control-only refresh and a 2.5 s report deadline. Keep the draft on failure.
 Two Pixel readbacks matched after 490 and 455 ms without reconnecting audio.
-
-### Dongle settings
-
-The [USB dongle](DONGLE.md) manages its own Game Mode. Hearing actions need
-report-2 capability `0x20` and one client/session-bound
-[settings lease](https://github.com/Ripthulhu/airpods-dongle/blob/main/docs/CONTROL-EXTENSIONS.md#settings-workflow-lease)
-through baseline reads, edits, verification and cleanup. An expired lease
-ends the action. Wait for failed RPC cancellation before cleanup or release.
-A completed local write still needs device readback.
 
 ## Press and Hold
 
@@ -377,8 +367,8 @@ measurement nor the internal playback indicator calibrates per-ear output.
 ## Saved hearing diagnostics and calibration estimates
 
 `A4120002` reads [saved hardware diagnostics](../docs/protocol/hearing.md#saved-diagnostics).
-Only Pro 3 on 9B47 uses local history for the calibration estimate. The
-follow-up to Pixel229 adds parsers for Pro 2 component flags and AirPods 4
+Only Pro 3 on 9B47 uses local history for the calibration estimate.
+Pixel230 adds parsers for Pro 2 component flags and AirPods 4
 ANC values. Tests used simulated ATT replies for those models. Availability
 on the devices remains unverified. Reading these records starts no
 self-check and leaves the fitting unchanged.
@@ -392,8 +382,7 @@ an external verified stimulus. Standard builds include no audio asset.
 ## Host clock and sensors
 
 After fresh hearing-capable identification, submit one `0x001B` clock per
-control connection. Use a single sample for every field. The dongle uses the
-same clock before automatic health reads.
+control connection. Use a single sample for every field.
 
 | Frame offset | Encoding |
 | --- | --- |

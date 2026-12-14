@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +23,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.data.AccommodationsChoices
-import me.kavishdevar.librepods.data.accommodationsPairKey
 import me.kavishdevar.librepods.bluetooth.DeviceSettingsRefreshResult
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
@@ -42,8 +40,6 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
-import me.kavishdevar.librepods.presentation.screens.settings.ObserveDongleControls
-import me.kavishdevar.librepods.presentation.screens.settings.rememberLibrePodsService
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import kotlin.math.roundToInt
 
@@ -79,27 +75,6 @@ fun HeadphoneAccommodationsScreen(viewModel: AppleViewModel, navigateBack: (() -
 }
 
 @Composable
-internal fun DongleAccommodationsScreen(navigateBack: (() -> Unit)?,
-    controller: me.kavishdevar.librepods.dongle.DongleController? = rememberLibrePodsService()?.dongleControls,
-    navigateToTransparency: () -> Unit) {
-    if (controller == null) return
-    val state by controller.state.collectAsState()
-    ObserveDongleControls(controller)
-    val editor = remember(controller) { controller.liveAccommodationsEditor() }
-    val live by editor.state.collectAsState()
-    AccommodationsPage(navigateBack) {
-        AccommodationsControls(state.accommodationsReport, state.accommodationsRequest,
-            received = state.hearingModes.receivedAccommodations(state.controlSession),
-            hasReceivedPme = state.controlSession > 0 && state.hearingModes.hasReceivedPme,
-            preferenceKey = accommodationsPairKey(state.status?.address),
-            presetsWritable = true, enabled = state.connected && (!state.busy || live.pending || live.requested != null) && state.status?.microphoneActive == false,
-            onEdit = { curves, change -> editor.edit(live.revision, curves, change) }, navigateToTransparency = navigateToTransparency,
-            requested = live.requested?.selection, revision = live.revision, ownPending = live.pending, onFinished = { editor.flush() },
-            onCanceled = { editor.cancel(live.revision) }, error = state.error)
-    }
-}
-
-@Composable
 private fun AccommodationsPage(navigateBack: (() -> Unit)?, content: @Composable () -> Unit) {
     StyledScaffold(title = stringResource(R.string.headphone_accommodations), navigateBack = navigateBack) { top, bottom ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -115,7 +90,7 @@ private fun AccommodationsPage(navigateBack: (() -> Unit)?, content: @Composable
 internal fun AccommodationsControls(report: AccommodationsReport?, request: AccommodationsRequestState,
     preferenceKey: String?, received: ReceivedAccommodations?, hasReceivedPme: Boolean,
     presetsWritable: Boolean, enabled: Boolean, onEdit: (Boolean, (me.kavishdevar.librepods.core.devices.AccommodationsSelection) -> me.kavishdevar.librepods.core.devices.AccommodationsSelection) -> Unit,
-    navigateToTransparency: () -> Unit, error: String? = null, audiogramAvailable: Boolean = false,
+    navigateToTransparency: () -> Unit, audiogramAvailable: Boolean = false,
     requested: me.kavishdevar.librepods.core.devices.AccommodationsSelection? = null,
     revision: Long = 0, ownPending: Boolean = false, onFinished: () -> Unit = {}, onCanceled: () -> Unit = {}) {
     val context = LocalContext.current
@@ -191,7 +166,6 @@ internal fun AccommodationsControls(report: AccommodationsReport?, request: Acco
     }
     when {
         request.result == AccommodationsResult.UNCONFIRMED -> Text(stringResource(R.string.accommodations_unconfirmed), color = MaterialTheme.colorScheme.error)
-        error != null -> Text(error, color = MaterialTheme.colorScheme.error)
         received == null -> Text(stringResource(if (hasReceivedPme) R.string.accommodations_unavailable else R.string.accommodations_waiting),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

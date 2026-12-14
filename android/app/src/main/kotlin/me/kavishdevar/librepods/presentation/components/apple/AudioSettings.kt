@@ -16,8 +16,6 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-@file:OptIn(ExperimentalEncodingApi::class)
-
 package me.kavishdevar.librepods.presentation.components.apple
 
 import androidx.compose.runtime.Composable
@@ -33,7 +31,6 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledListSec
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.utils.NativeGameModePolicy
-import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.math.roundToInt
 
 @Composable
@@ -59,8 +56,6 @@ fun audioSettingsSection(
     gameModeChecked: Boolean = false,
     gameModeDescription: String? = null,
     onGameModeChanged: (Boolean) -> Unit = {},
-    adaptiveVolumeEnabled: Boolean = true,
-    conversationAwarenessEnabled: Boolean = true,
     loudSoundReductionEnabled: Boolean = false,
     spatialAudioSection: StyledListSection? = null,
     gameModeTargetMs: Int? = null,
@@ -127,7 +122,6 @@ fun audioSettingsSection(
                     label = stringResource(R.string.personalized_volume),
                     description = stringResource(R.string.personalized_volume_description),
                     checked = adaptiveVolumeChecked,
-                    enabled = adaptiveVolumeEnabled,
                     onCheckedChange = onAdaptiveVolumeCheckedChange,
                 )
             }
@@ -160,7 +154,6 @@ fun audioSettingsSection(
                     label = stringResource(R.string.conversation_awareness),
                     description = stringResource(R.string.conversation_awareness_description),
                     checked = conversationAwarenessChecked,
-                    enabled = conversationAwarenessEnabled,
                     onCheckedChange = onConversationAwarenessCheckedChange,
                 )
             }

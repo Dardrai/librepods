@@ -5,11 +5,14 @@
 
 [Feature status](../README.md#feature-availability) · [Connect](#installation) · [Firmware](#airpods-firmware-updates) · [Controls](#airpods-controls) · [Battery Health](#battery-health) · [Game Mode](#native-aac-eld-game-mode-and-spatial-audio) · [Hearing](#hearing-settings) · [Diagnostics](#live-signals) · [Build](#development-builds)
 
-**Looking for an AirPods update?** Pair directly with Android, open your
-AirPods in LibrePods and choose **About → Firmware update**. On Pro 3 you
-can [update both earbuds or just the case](#airpods-firmware-updates)
-without borrowing an Apple device. To update the LibrePods app itself,
-use the APK above.
+**Android 13 is the minimum to install LibrePods.** For controls without
+root, use Android 17 or a [supported Android 16 build](#direct-bluetooth-compatibility).
+You can use the same APK across phone brands. Only [specific audio features](#native-aac-eld-game-mode-and-spatial-audio)
+require a Pixel.
+
+**Looking for an AirPods update?** Open **About → Firmware update** in
+your AirPods settings. You can [check your model and update options](#airpods-firmware-updates)
+before downloading a package. To update the LibrePods app itself, use the APK above.
 
 ## Installation
 
@@ -22,11 +25,6 @@ use the APK above.
    LibrePods. You can also open the case near the phone and follow the pairing
    card. For a pair connected elsewhere, tap **Connect** to switch to this phone.
 
-Using a Pico dongle? Choose **Settings → Pico dongle** instead. Bluetooth
-controls work without root or Shizuku. USB controls may need root if Android
-already owns the control interface. Choose the audio output separately.
-See [Pico setup and controls](DONGLE.md).
-
 To **update LibrePods**, install the new APK over the old one.
 Android requires the same signing certificate and an equal or higher version
 code. If signatures differ, check which build you have before uninstalling.
@@ -34,39 +32,53 @@ Uninstalling deletes settings and any local hearing backup.
 
 ### Direct Bluetooth compatibility
 
-A phone can play music through its AirPods even when its Bluetooth stack
-blocks the separate connection LibrePods uses for controls. The app
-recognizes these builds for direct control without root. This check covers
-the control connection used for settings and firmware updates. The
-[native AAC-ELD encoder](#native-aac-eld-game-mode-and-spatial-audio)
-has a separate, Pixel-only requirement.
+Android uses separate Bluetooth connections for music and AirPods controls.
+A [bug in older Android Bluetooth stacks](https://github.com/librepods-org/librepods/issues/487)
+can prevent LibrePods from opening the control channel (Classic L2CAP).
+You may still hear music even though the app cannot connect, change settings
+or install firmware. The [compatibility check](core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/RootlessSupport.kt)
+runs during setup.
 
-| Android version | Phones |
+| Android version | Direct control without root |
 | --- | --- |
-| 17 or later | All manufacturers pass the app’s compatibility check. |
-| 16 | OnePlus, Oppo and Realme, plus Google Pixels with a build ID starting with `CP1A`. |
+| 17 or later | The app accepts builds from all manufacturers. |
+| 16 | OnePlus with OxygenOS 16, Oppo with ColorOS 16, Realme with realme UI 7, and Google Pixels on Android 16 QPR3 with a `CP1A` build ID and the latest Google Play system update. |
+| 13–15 and remaining 16 builds | Affected builds need root and the LibrePods Xposed module enabled for Bluetooth. |
+| 12 or earlier | Below the app’s minimum of Android 13 (API 33). |
 
-Individual builds and AirPods firmware can still differ. Check Android and
-Google Play system updates first. Older stacks may need root and an Xposed
-framework for the Bluetooth connection workaround. Recent direct testing
-focused on Pixel 10 Pro XL and AirPods Pro 3.
+Check **Settings → About phone → Android version** for the build number
+and Google Play system update. Install available updates first. Bypassing
+the compatibility check only skips the warning. It cannot repair the
+Bluetooth stack.
+
+### What works without root
+
+Once the control channel opens, you can read batteries and ear status,
+rename the pair, use Quick Settings and the widget, change listening modes,
+adjust Conversation Awareness and configure stem actions. Firmware checks,
+notifications and supported [earbud and case updates](#airpods-firmware-updates)
+need no extra root grant. Per-app rules need Accessibility access to
+identify the foreground app.
+Some [hearing controls](#hearing-settings) require a separate protected
+Bluetooth connection and can be read-only.
 
 ### Bluetooth access with root or Shizuku
 
-If pairing or reconnection needs help, open **Settings → Bluetooth access**.
+Open **Settings → Bluetooth access** for optional pairing and reconnection
+help, automatic pause and resume, volume recovery and the [microphone recorder](#recorder-and-calls).
+Choose one of the following options.
 
 - On a rooted phone, choose root and grant LibrePods access. KernelSU users
   need **SU compatibility** and the LibrePods permission under Superuser.
 - With Shizuku, start it using wireless debugging and authorize LibrePods.
   Start Shizuku again if it stops after a reboot.
 
-This access helps confirm pairing, reconnect profiles, control playback
-and recover volume. Features that load code into Android’s Bluetooth process
-also require root and the appropriate Xposed module.
+Shizuku can run without root. It cannot fix the older Bluetooth bug, change
+the phone’s Bluetooth identity or load the Pixel encoder.
 
 ### Two-device audio switching
 
-On supported phones, **Settings → Advanced Options → Act as an Apple device**
+On a rooted phone, **Settings → Advanced Options → Act as an Apple device**
 can let the AirPods stay connected to two hosts and switch playback between
 them. The option uses the root identity module on Android 17 or later, or
 the Bluetooth-scoped Xposed module on older versions. Restart Bluetooth
@@ -74,7 +86,22 @@ after a change. Other Bluetooth accessories will briefly disconnect.
 
 This feature is experimental. If one host is a Mac or iPad, connect it
 first and then connect Android. Both hosts can stay connected while one
-plays audio. You do not need to link the phone to a PC app.
+plays audio.
+
+## Supported AirPods
+
+LibrePods selects controls from the [model’s capabilities](core/src/main/kotlin/me/kavishdevar/librepods/core/devices/AirPods.kt)
+and the reports it receives. The table shows examples. Support for controls
+and [firmware installation](#airpods-firmware-updates) is tracked separately.
+
+| Family | Available controls and readings |
+| --- | --- |
+| AirPods 1, 2 and 3 | Basic battery and wear information where reported. AirPods 3 adds head gestures. |
+| AirPods 4 | Head gestures, Personalized Volume and sleep detection. The ANC model adds listening modes, Adaptive Audio, Conversation Awareness and stem settings. |
+| AirPods 5, including Wireless Charging Case | Listening modes, Adaptive Audio, Conversation Awareness, stem settings, head gestures and sleep detection. |
+| AirPods Pro | Noise Cancellation, Transparency and Off. |
+| AirPods Pro 2 (Lightning and USB-C) and Pro 3 | Listening modes, Adaptive Audio, Conversation Awareness, stem settings, volume swipes and hearing controls. Pro 3 adds heart rate and Battery Health. |
+| AirPods Max (Lightning and USB-C) and Max 2 | Listening modes. Max 2 also supports Adaptive Audio, Personalized Volume and Conversation Awareness. |
 
 ## AirPods controls
 
@@ -85,11 +112,11 @@ opens with the Apple theme. You can switch to Material in **Settings**.
 | --- | --- |
 | Listening modes | Open the AirPods tile. Choose its toggles in **Settings → Quick Settings**. If Off is missing, check **Off Listening Mode** in the AirPods settings. |
 | Battery display | The battery page marks saved readings **Last seen**. The notification and widget show live readings only. A reported 0% means empty. |
-| Ear detection | Enable automatic pause to resume the same player after reinsertion. Changing the audio route or disabling ear detection cancels the pending resume. |
-| Stem actions | Under **Stem controls**, choose a side and a press pattern. Use **App rules** to override it in one app. |
+| Ear detection | Wear status works without a helper. Enable [Shizuku or root](#bluetooth-access-with-root-or-shizuku) to pause and resume the same player after reinsertion. Changing the audio route or disabling ear detection cancels the pending resume. |
+| Stem actions | Under **Stem controls**, choose a side and a press pattern. Grant Accessibility access to override actions per app with **App rules**. |
 | [Swipe scrolling](../docs/stem-controls.md#swipe-scrolling) | On Pro 3, set **Swipe action → Scroll screen** for a reading app and keep **Volume** as the default. Requires Accessibility access and an unlocked screen. |
-| [Camera shutter](../docs/stem-controls.md#camera-and-diagnostics) | Pick a trigger and enable LibrePods Accessibility. Camera control needs a recognized shutter in the foreground camera app. |
-| Head Gestures | Nod to answer an incoming call or shake your head to decline it. |
+| [Camera shutter](../docs/stem-controls.md#camera-and-diagnostics) | Pick a trigger and enable LibrePods Accessibility. Shutter control currently supports Pixel Camera. |
+| Head Gestures | Grant Phone access, then nod to answer or shake your head to decline. |
 
 [Custom stem controls](PROTOCOL.md#stem-controls-without-media-playback)
 work with playback paused. Calls and confirmed playback ownership by
@@ -144,10 +171,9 @@ Bluetooth module must also match a supported build. Running Android 17
 alone doesn't establish compatibility.
 
 These features need [Xposed and the codec opt-in](AAC-ELD-XPOSED.md#what-you-need).
-Pixel229 includes the encoder but leaves it disabled by default. The opt-in
+The APK includes the encoder but leaves it disabled by default. The opt-in
 tool needs a matching debug installation. Installing the public APK alone
-won't enable AAC-ELD. If you're using [a Pico dongle](DONGLE.md), the board
-encodes the audio and controls its own Game Mode.
+won't enable AAC-ELD. Ordinary Bluetooth playback uses Android’s standard codecs.
 After an update to the Bluetooth hook, restart Bluetooth and reconnect the
 AirPods. Changes to `system_server` hooks require a phone restart.
 
@@ -169,8 +195,9 @@ normal buffering. If distortion persists during active AAC-ELD playback,
 
 ### Spatial audio
 
-On supported rooted Android 17 builds with a working spatializer, enable
-**Spatial Audio** and **Head Tracking** with compatible media. On Pro 3 running 9B47,
+Fixed **Spatial Audio** needs a supported rooted Android 17 build with a
+working spatializer and compatible media. **Head Tracking** also requires
+AirPods Pro 3. Neither control requires the AAC-ELD encoder. On firmware 9B47,
 check **New timestamps** in the motion viewer to see how often the sensor
 time advances. Repeated reports can make the input rate look higher.
 The [Pixel Dolby decoder](app/src/main/cpp/spatial/README.md) is a separate
@@ -178,9 +205,10 @@ installation for that route.
 
 ### Recorder and calls
 
-On compatible direct connections, **Microphone → Recorder** captures up
-to 60 seconds of AirPods microphone audio as a WAV file. Grant microphone
-access and connect the helper when prompted.
+On AirPods 4, AirPods 5, AirPods Pro 2 or 3 and AirPods Max 2,
+**Microphone → Recorder** can capture up to 60 seconds as a WAV file.
+Grant microphone permission and connect [Shizuku or root](#bluetooth-access-with-root-or-shizuku)
+when prompted. This recorder works independently of the Pixel encoder.
 
 Calls use Android’s Bluetooth route by default. On up-to-date rooted Pixels
 with the direct AAC-ELD setup, **Microphone Mode → High-Quality Calls** can keep
@@ -194,16 +222,16 @@ Connect the AirPods directly to Android and open **AirPods settings → About �
 Firmware update → Check for firmware updates**. No additional root permission
 is needed. Manage alerts under **Settings → About → Firmware update notifications**.
 
-| Model | Pixel229 | Follow-up code |
+| Model | Firmware updates in Pixel230 | Verification |
 | --- | --- | --- |
-| AirPods Pro 3 | Earbuds and case verified on hardware | Same update flow |
-| AirPods Pro 2 (Lightning or USB-C) | Catalog check | Earbud and case transfers, including case signing |
-| AirPods 4 (standard or ANC) | Catalog check | Earbud and case transfers |
-| AirPods 5 (standard or Wireless Charging Case) | Catalog check | Earbud and case transfers |
+| AirPods Pro 3 | Earbuds and case, including case signing | Installed and checked on hardware |
+| AirPods Pro 2 (Lightning or USB-C) | Experimental earbud and case updates, including case signing | Apple packages checked offline |
+| AirPods 4 (standard or ANC) | Experimental earbud and case updates | Apple packages checked offline |
+| AirPods 5 (standard or Wireless Charging Case) | Experimental earbud and case updates | Apple packages checked offline |
+| AirPods 1–3, AirPods Pro (1st generation), Max and Max 2 | Catalog check only | No install option |
 
-The six additional variants passed offline checks using Apple packages.
-Installation, case signing where required and version readback still
-need testing on those devices. Seeing a catalog entry means LibrePods
+For the six experimental variants, installation, case signing where required
+and version readback still need testing on hardware. Seeing a catalog entry means LibrePods
 can look up a build. The install options depend on the connected model
 and the versions reported by the earbuds and case.
 Check the [model and case numbers](https://support.apple.com/en-us/109525)
@@ -227,7 +255,7 @@ the case identifiers, nonce hash and firmware measurements to Apple.
 See the [case update protocol](../docs/protocol/case.md#firmware-families)
 for the model checks and remaining hardware tests.
 
-**After Pixel229**, the experimental Pro 2 and AirPods 4 ANC code also adds
+AirPods Pro 2 and AirPods 4 with ANC also offer
 **About → Firmware update → Read saved diagnostics**. This requests
 [stored results](../docs/protocol/hearing.md#saved-diagnostics) and leaves
 hearing settings unchanged.

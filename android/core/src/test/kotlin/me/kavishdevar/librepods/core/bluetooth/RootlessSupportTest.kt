@@ -9,7 +9,11 @@ class RootlessSupportTest {
         assertTrue(isKnownRootlessBluetoothBuild(37, "unknown", ""))
         assertTrue(isKnownRootlessBluetoothBuild(36, "Google", "CP1A.123"))
         assertFalse(isKnownRootlessBluetoothBuild(36, "Google", "BP2A.123"))
-        assertTrue(isKnownRootlessBluetoothBuild(36, "OnePlus", ""))
-        assertFalse(isKnownRootlessBluetoothBuild(35, "OnePlus", ""))
+        assertFalse(isKnownRootlessBluetoothBuild(36, "other", "CP1A.123"))
+        for (vendor in listOf("OnePlus", "OPPO", "realme")) {
+            assertTrue(isKnownRootlessBluetoothBuild(36, vendor, ""))
+            assertFalse(isKnownRootlessBluetoothBuild(35, vendor, ""))
+        }
+        assertFalse(isKnownRootlessBluetoothBuild(33, "Google", "CP1A.123"))
     }
 }

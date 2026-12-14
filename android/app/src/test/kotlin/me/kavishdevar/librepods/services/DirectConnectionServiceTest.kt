@@ -31,7 +31,6 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
-import me.kavishdevar.librepods.dongle.DongleController
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import org.junit.After
@@ -51,15 +50,13 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
-class DongleNativeConnectionServiceTest {
+class DirectConnectionServiceTest {
     private lateinit var service: LibrePodsService
-    private val dongle = mock(DongleController::class.java)
     private val device = mock(AppleDevice::class.java)
     private val bluetooth = mock(BluetoothDevice::class.java)
     private val audioController = mock(ExperimentalAudioController::class.java)
     private val nativeBridge = mock(ShizukuAudioClient::class.java)
     private val connection = MutableStateFlow(ConnectionState.DISCONNECTED)
-    private val inhibited = AtomicBoolean(false)
     private val address = MacAddress("00:11:22:33:44:55")
     private var outputPresent = true
     private var outputAddress = address.value
@@ -70,8 +67,6 @@ class DongleNativeConnectionServiceTest {
         val app = LibrePodsApplication()
         ReflectionHelpers.setField(service, "mApplication", app)
         app.experimentalAudioControllers[address] = audioController
-        field("dongleControls\$delegate").set(service, lazyOf(dongle))
-        `when`(dongle.inhibitsAutomaticNative()).thenAnswer { inhibited.get() }
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
             Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         val audio = mock(AudioManager::class.java)
@@ -211,25 +206,18 @@ class DongleNativeConnectionServiceTest {
         verifyNoInteractions(nativeBridge)
     }
 
-    @Test fun automaticRouteAttachmentDoesNotOpenOrDisconnectNativeControlWhileDongleOwnsTheChoice() = runBlocking {
-        inhibited.set(true)
-        automaticConnect()
-        verify(device, never()).connect(any<() -> Boolean>() ?: { false })
-        verify(device, never()).disconnectControl(anyBoolean())
-    }
-
-    @Test fun automaticAttachmentStillWorksWithoutAnAttachedOrSelectedDongle() = runBlocking {
+    @Test fun automaticAttachmentConnectsThePairedAudioRoute() = runBlocking {
         automaticConnect()
         verify(device).connect(any<() -> Boolean>() ?: { false })
         verify(device, never()).disconnectControl(anyBoolean())
     }
 
-    @Test fun aDongleArrivingDuringAnAutomaticConnectRetiresItsSocketGuard() = runBlocking {
+    @Test fun losingAudioDuringAutomaticConnectRetiresItsSocketGuard() = runBlocking {
         var guard: (() -> Boolean)? = null
         `when`(device.connect(any<() -> Boolean>() ?: { false })).thenAnswer {
             guard = it.getArgument(0)
             assertTrue(guard!!())
-            inhibited.set(true)
+            outputPresent = false
             assertFalse(guard!!())
             false
         }
@@ -238,8 +226,7 @@ class DongleNativeConnectionServiceTest {
         verify(device, never()).disconnectControl(anyBoolean())
     }
 
-    @Test fun anExplicitNativeConnectStillOpensItsControlSocketWithADongleAttached() = runBlocking {
-        inhibited.set(true)
+    @Test fun anExplicitConnectOpensItsControlSocket() = runBlocking {
         val permitted = AtomicBoolean(false)
         `when`(device.connect(any<() -> Boolean>() ?: { false }, any<(BluetoothSocket) -> Unit>() ?: {})).thenAnswer {
             val current = it.getArgument<() -> Boolean>(0)

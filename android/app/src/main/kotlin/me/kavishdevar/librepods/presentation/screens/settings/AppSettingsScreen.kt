@@ -74,7 +74,6 @@ fun AppSettingsScreen(
     navigateToAppAppearanceScreen: () -> Unit,
     navigateToAppAccessibilityScreen: () -> Unit,
     navigateToIslandSettingsScreen: () -> Unit,
-    navigateToDongleSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -142,8 +141,6 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            StyledListItem(contentText = stringResource(R.string.dongle_title), onClick = navigateToDongleSettings)
-            Spacer(modifier = Modifier.height(16.dp))
             PrivilegedAccessSetting()
             Spacer(modifier = Modifier.height(16.dp))
 

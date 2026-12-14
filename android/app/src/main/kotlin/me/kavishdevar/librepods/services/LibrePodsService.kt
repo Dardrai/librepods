@@ -146,8 +146,6 @@ private val NOTIFICATION_LISTENING_MODE_BUTTONS = listOf(
 
 @SuppressLint("MissingPermission")
 class LibrePodsService: Service() {
-    private lateinit var dongleControlsLazy: Lazy<me.kavishdevar.librepods.dongle.DongleController>
-    internal val dongleControls by lazy { me.kavishdevar.librepods.dongle.DongleController(this) }.also { dongleControlsLazy = it }
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>?) {
         if (args?.contains("--head-tracking") == true) {
             headTrackingControllers.values.forEachIndexed { index, controller ->
@@ -163,12 +161,9 @@ class LibrePodsService: Service() {
                 writer.println("settings_route device_index=$index bridge_connected=${audioBridge.state.value.connected} " +
                     "route_matches=${MediaController.isMediaRoute(device.macAddress.value)}")
             }
-            return
         }
-        if (args?.contains("--dongle-volume") != true) return
-        if (dongleControlsLazy.isInitialized()) dongleControlsLazy.value.dumpVolume(writer)
-        else writer.println("dongle_volume initialized=false")
     }
+
     inner class LocalBinder : Binder() {
         fun getService(): LibrePodsService = this@LibrePodsService
     }
@@ -262,7 +257,6 @@ class LibrePodsService: Service() {
     }
 
     private fun retireWearMediaForOtherRoute() {
-        dongleControls.mediaRouteChanged()
         wearMedia.retireForOtherRoute()
         refreshStemContexts()
     }
@@ -331,7 +325,6 @@ class LibrePodsService: Service() {
             telephonyCallState = state
             if (state != TelephonyManager.CALL_STATE_IDLE) MediaController.retireConversationForCall()
             refreshStemContexts()
-            dongleControls.callStateChanged(state != TelephonyManager.CALL_STATE_IDLE)
             if (state != TelephonyManager.CALL_STATE_IDLE) wearMedia.retireAll()
             if (state != TelephonyManager.CALL_STATE_IDLE) nearbyConnector.retireIntent()
             if (state == TelephonyManager.CALL_STATE_RINGING) {
@@ -392,7 +385,6 @@ class LibrePodsService: Service() {
         }
         startedWithPermissions = true
         firmwareNotifications.createChannel()
-        dongleControls.restore()
         startPrivilegedAccess()
         startBackgroundAudioAccess()
         observeAppSettings()
@@ -529,7 +521,6 @@ class LibrePodsService: Service() {
         destroying = true
         unregisterCallListener()
         BatteryWidget.publish(this, emptySet())
-        dongleControls.close()
         audioBridge.close()
         if (Build.VERSION.SDK_INT >= 37) {
             runCatching { Shizuku.removeBinderReceivedListener(backgroundAudioBinderReceived) }
@@ -744,11 +735,10 @@ class LibrePodsService: Service() {
         val game = if (Build.VERSION.SDK_INT == 37)
             me.kavishdevar.librepods.utils.NativeGameModeController(device, serviceScope,
                 restartPlayback = { current, awaitSuspend ->
-                    fun directRoute() = current() && !dongleControls.inhibitsAutomaticNative()
-                    if (!directRoute()) false else {
+                    if (!current()) false else {
                         audioBridge.connect()
                         val connected = withTimeoutOrNull(1500) { audioBridge.state.first { it.connected } }
-                        connected != null && audioBridge.restartOwnedMedia(address.value, ::directRoute, awaitSuspend)
+                        connected != null && audioBridge.restartOwnedMedia(address.value, current, awaitSuspend)
                     }
                 }) {
                 destroying || audioDevices[address] !== device || callBlocksSettingsRefresh() ||
@@ -1010,13 +1000,13 @@ class LibrePodsService: Service() {
             // Register the identified pair now so the audio callback can find it later.
             if (destroying) return
             val device = createDevice(bluetoothDevice) ?: return
-            if (destroying || dongleControls.inhibitsAutomaticNative() || !hasNativeAudioOutput(bluetoothDevice)) return
+            if (destroying || !hasNativeAudioOutput(bluetoothDevice)) return
             if (device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED ||
                 device.connectionState.value in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING)) return
             if (device is AppleDevice) withContext(Dispatchers.Main.immediate) {
                 if (!destroying && devices.value[device.macAddress] === device) attachExperimentalAudio(device)
             }
-            fun current() = !destroying && !dongleControls.inhibitsAutomaticNative() &&
+            fun current() = !destroying &&
                 devices.value[device.macAddress] === device && hasNativeAudioOutput(bluetoothDevice)
             if (!current()) return
             if (device is AppleDevice) device.connect(::current) else device.connect()

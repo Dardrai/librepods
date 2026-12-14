@@ -11,7 +11,7 @@ internal fun nearbyScanSettings(mode: Int): ScanSettings =
         .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
         .setReportDelay(0)
         .apply {
-            // Passive reports arrive without waiting for a scan response, as on NTPods.
+            // Passive reports arrive without waiting for a scan response.
             if (Build.VERSION.SDK_INT >= 37) setScanType(ScanSettings.SCAN_TYPE_PASSIVE)
         }
         .build()

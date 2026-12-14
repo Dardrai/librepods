@@ -46,9 +46,7 @@ internal fun StemGestureSettingsContent(
     navigateBack: (() -> Unit)?,
     setInt: (ControlCommandIdentifier, Int) -> Unit,
     setBoolean: (ControlCommandIdentifier, Boolean) -> Unit,
-    canWriteControl: (ControlCommandIdentifier) -> Boolean = { true },
 ) {
-    val writable: (ControlCommandIdentifier) -> Boolean = { connected && canWriteControl(it) }
     StyledScaffold(title = stringResource(R.string.stem_press_swipe_settings), navigateBack = navigateBack) { top, bottom ->
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
@@ -56,18 +54,18 @@ internal fun StemGestureSettingsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!connected) Text(stringResource(R.string.stem_controls_connect),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            StemPressTimingControls(ui, setInt, writable)
-            StemVolumeSwipeControls(ui, setInt, setBoolean, writable)
+            StemPressTimingControls(ui, setInt, enabled = connected)
+            StemVolumeSwipeControls(ui, setInt, setBoolean, enabled = connected)
         }
     }
 }
 
-/** Native timing controls are shared with the dongle and legacy Accessibility routes. */
+/** Also shown inline in Accessibility when the separate stem settings page is unavailable. */
 @Composable
 internal fun StemPressTimingControls(
     ui: AppleUiState,
     setInt: (ControlCommandIdentifier, Int) -> Unit,
-    canWriteControl: (ControlCommandIdentifier) -> Boolean,
+    enabled: Boolean = true,
 ) {
     for ((id, title, description) in listOf(
         Triple(ControlCommandIdentifier.DOUBLE_CLICK_INTERVAL, R.string.press_speed, R.string.press_speed_description),
@@ -77,7 +75,7 @@ internal fun StemPressTimingControls(
             listOf(R.string.default_option, R.string.slower, R.string.slowest).forEachIndexed { index, label ->
                 styledListItem(modifier = Modifier.testTag("stem-timing-${id.name}-$index"),
                     contentText = stringResource(label), selected = selected == index,
-                    enabled = canWriteControl(id), onClick = { setInt(id, index) })
+                    enabled = enabled, onClick = { setInt(id, index) })
             }
         }
     }
@@ -90,12 +88,12 @@ internal fun StemVolumeSwipeControls(
     ui: AppleUiState,
     setInt: (ControlCommandIdentifier, Int) -> Unit,
     setBoolean: (ControlCommandIdentifier, Boolean) -> Unit,
-    canWriteControl: (ControlCommandIdentifier) -> Boolean,
+    enabled: Boolean = true,
 ) {
     if (BaseCapability.SWIPE_FOR_VOLUME !in AirPodsSpecs.getSpec(ui.metadata.model).baseCapabilities) return
     val id = ControlCommandIdentifier.VOLUME_SWIPE_MODE
     StyledToggle(label = stringResource(R.string.volume_control), description = stringResource(R.string.volume_control_description),
-        checked = ui.controlValue(id) == 1, enabled = canWriteControl(id), onCheckedChange = { setBoolean(id, it) })
+        checked = ui.controlValue(id) == 1, enabled = enabled, onCheckedChange = { setBoolean(id, it) })
     val interval = ControlCommandIdentifier.VOLUME_SWIPE_INTERVAL
     val selected = ui.controlValue(interval)
     StyledList(title = stringResource(R.string.volume_swipe_speed),
@@ -104,7 +102,7 @@ internal fun StemVolumeSwipeControls(
             val wireValue = volumeSwipeIntervalValues[index]
             styledListItem(modifier = Modifier.testTag("stem-swipe-interval-$wireValue"),
                 contentText = stringResource(label), selected = selected == wireValue,
-                enabled = canWriteControl(interval), onClick = { setInt(interval, wireValue) })
+                enabled = enabled, onClick = { setInt(interval, wireValue) })
         }
     }
 }

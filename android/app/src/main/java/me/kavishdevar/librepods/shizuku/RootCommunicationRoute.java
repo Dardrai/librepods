@@ -301,7 +301,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
             remoteType = constant(AudioDeviceInfo.class, "TYPE_REMOTE_SUBMIX");
             checkOwner();
             // Read-only HFP inspection also rejects a competing headset or unknown active owner.
-            require(new NativeCallConnection(context, peer, owner).run(false) != 0,
+            require(new NativeCallConnection(context, peer, owner).allowsCallRouting(),
                     "The selected headset is not the only call-audio owner");
             pcm = new CommunicationPcm(manager.isMicrophoneMute(), SystemClock.elapsedRealtime());
             if (allowMedia) mutate(() -> {

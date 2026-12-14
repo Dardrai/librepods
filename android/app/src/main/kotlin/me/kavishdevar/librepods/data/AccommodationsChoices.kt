@@ -10,12 +10,6 @@ internal fun accommodationsPairKey(address: String?): String? {
     return hex.takeUnless { it == "000000000000" }?.chunked(2)?.joinToString(":")
 }
 
-// Status bytes 12–17 carry the selected AirPods address in normal display order.
-internal fun accommodationsPairKey(address: List<Int>?): String? {
-    if (address == null || address.size != 6 || address.any { it !in 0..255 }) return null
-    return accommodationsPairKey(address.joinToString(":") { "%02X".format(Locale.ROOT, it) })
-}
-
 internal class AccommodationsChoices(private val preferences: SharedPreferences) {
     fun read(pair: String?, report: AccommodationsReport?): Pair<Boolean, Boolean> {
         if (report != null && (report.phoneEnabled || report.mediaEnabled)) return report.phoneEnabled to report.mediaEnabled

@@ -17,7 +17,7 @@ an LRS configuration-removal request in the next `pw1 ` stage.
 For our implementation, this supplies a concrete envelope to recognize in
 future captures, prevents a wrong service-4 opcode or ACK interpretation, and
 locates the next recovery boundary. It does not yet justify a host subscription
-command, a dongle timing adjustment or a claimed fix for the reported distortion.
+command, a sender timing adjustment or a claimed fix for the reported distortion.
 The [evidence bundle](evidence/audio-utp-carrier-completion-20261212/README.md)
 contains **10 finite fixtures** across four packages, with explicit inputs,
 controlled interfaces and unexecuted boundaries recorded separately.

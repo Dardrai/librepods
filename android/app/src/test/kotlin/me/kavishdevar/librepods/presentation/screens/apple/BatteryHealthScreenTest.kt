@@ -58,7 +58,7 @@ class BatteryHealthScreenTest {
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Apple) {
                 BatteryHealthScreen(BatteryHealth(), emptySet(), onBack = {}) {
-                    ChargingSettings(null, false, {}, chargeToFull = action.value)
+                    ChargingSettings(null, false, {}, false, {}, chargeToFull = action.value)
                 }
             }
         }
@@ -85,7 +85,7 @@ class BatteryHealthScreenTest {
         compose.setContent {
             LibrePodsTheme(darkTheme = dark.value, designSystem = DesignSystem.Apple) {
                 BatteryHealthScreen(BatteryHealth(), emptySet(), onBack = {}) {
-                    ChargingSettings(true, true, { chargeEdits += it },
+                    ChargingSettings(true, true, { chargeEdits += it }, false, {},
                         chargeToFull = action.value,
                         onChargeToFull = { requests++; action.value = action.value.copy(requesting = true) })
                 }
@@ -124,7 +124,7 @@ class BatteryHealthScreenTest {
         compose.setContent {
             LibrePodsTheme(designSystem = DesignSystem.Material) {
                 BatteryHealthScreen(BatteryHealth(), emptySet(), onBack = {}) {
-                    ChargingSettings(false, true, {}, chargeToFull = action.value, onChargeToFull = { requests++ })
+                    ChargingSettings(false, true, {}, false, {}, chargeToFull = action.value, onChargeToFull = { requests++ })
                 }
             }
         }
@@ -213,7 +213,7 @@ class BatteryHealthScreenTest {
                 BatteryHealthScreen(health = health.value, battery = battery.value, onBack = {}) {
                     ChargingSettings(chargeLimit.value, optimizedChargeEnabled = true,
                         onOptimizedChargeChanged = { chargeEdits += it; chargeLimit.value = it },
-                        cacheDisconnectedBattery = true)
+                        cacheDisconnectedBattery = true, onCacheDisconnectedBatteryChanged = {})
                 }
             }
         }

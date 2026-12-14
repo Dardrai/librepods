@@ -68,7 +68,7 @@ internal object NativeGameModePolicy {
     fun clock(reportTenths: Int, targetMs: Int): Clock? {
         if (reportTenths !in 1..65534 || (targetMs !in TARGET_RANGE_MS && targetMs != RESTORE_TARGET_MS)) return null
         val report = reportTenths / 10
-        // As on the Pico, don't undo a full normal refill by slowing the
+        // Don't undo a full normal refill by slowing the
         // sender as soon as the user-selected Game Mode target is confirmed.
         if (targetMs in TARGET_RANGE_MS && report > targetMs) return Clock(10, 0)
         var difference = kotlin.math.abs(report - targetMs)

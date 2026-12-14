@@ -18,24 +18,15 @@ import rikka.shizuku.SystemServiceHelper
 class ShizukuAudioService @JvmOverloads constructor(context: Context,
     private val exitOnDestroy: Boolean = true,
 ) : IAudioBridge.Stub(), AutoCloseable {
-    init {
-        // Both libsu and root-mode Shizuku are app-owned clients, never system_server.
-        if (Process.myUid() == 0) RootAppProcess.prepare()
-    }
     private val originalContext = context
     private val expectedUid = context.packageManager.getApplicationInfo(BuildConfig.APPLICATION_ID, 0).uid
     private val shellContext by lazy { ShellAudioContext(context).also { it.installProcessAttribution() } }
     private val lock = Any()
     private val cleanupFailed = AtomicBoolean(false)
     private var playbackRecovery: A2dpPlaybackRecovery? = null
-    private var playbackRelease: NativePlaybackRelease? = null
-    private var callConnection: NativeCallConnection? = null
     private var mediaPause: Pair<IPlaybackRecoveryOwner, OwnedMediaPause>? = null
     private var volumeChecking = false
-    private var volumeRepairing = false
     private var spatialMutating = false
-    private val usbVolume = RootUsbAbsoluteVolume(originalContext)
-    private val dongleHid by lazy { RootDongleHid(originalContext, expectedUid, ::enforceCaller) }
     private var microphoneProbe: Pair<IPlaybackRecoveryOwner, RootMicrophoneProbe>? = null
     private var communication: Pair<IPlaybackRecoveryOwner, RootCommunicationRoute>? = null
     private var spatialAudio: SpatialAudioAccess? = null
@@ -51,10 +42,6 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
     private fun volumeRepairAudio(audio: BluetoothVolumeSync.Audio) = object : BluetoothVolumeSync.Audio by audio {
         private fun beforeWrite() = synchronized(lock) {
             check(volumeChecking)
-            if (!volumeRepairing) {
-                volumeRepairing = true
-                // Retire locally before even a sub-poll-period repair; never stop for observation alone.
-            }
         }
         override fun setVolume(index: Int) { beforeWrite(); audio.setVolume(index) }
         override fun setAbsolute(route: BluetoothVolumeSync.Route) { beforeWrite(); audio.setAbsolute(route) }
@@ -87,8 +74,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
             BuildConfig.APPLICATION_ID) == PackageManager.PERMISSION_GRANTED)
         val selected = A2dpRecoveryGuard(address).address
         synchronized(lock) {
-            check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
-                playbackRelease == null && callConnection == null && probeIsQuiet())
+            check(!cleanupFailed.get() && routeIdleLocked())
             volumeChecking = true
         }
         val identity = Binder.clearCallingIdentity()
@@ -100,7 +86,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
             }
         } finally {
             Binder.restoreCallingIdentity(identity)
-            synchronized(lock) { volumeRepairing = false; volumeChecking = false }
+            synchronized(lock) { volumeChecking = false }
         }
     }
 
@@ -109,52 +95,11 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         volumeSync.forget(owner.asBinder())
     }
 
-    override fun inspectUsbAbsoluteVolume(audioDeviceId: Int, boardSerial: String): Bundle {
-        enforceCaller()
-        val identity = Binder.clearCallingIdentity()
-        return try {
-            check(!cleanupFailed.get())
-            UsbAbsoluteVolumeInspection.inspect(shellContext, audioDeviceId, boardSerial)
-        } finally { Binder.restoreCallingIdentity(identity) }
-    }
-
-    override fun inspectUsbAbsoluteVolumePolicy(policy: IUsbAbsoluteVolumePolicy, audioDeviceId: Int,
-        boardSerial: String): Bundle {
-        enforceCaller(); check(android.os.Process.myUid() == 0)
-        val identity = Binder.clearCallingIdentity()
-        return try {
-            check(!cleanupFailed.get())
-            val selected = if (audioDeviceId == 0) UsbAbsoluteVolumeInspection.resolveDeviceId(originalContext, boardSerial) ?: 0 else audioDeviceId
-            if (selected <= 0) Bundle().apply {
-                putBoolean("available", false); putString("reason", "root_identity_unavailable")
-            } else usbVolume.inspect(policy, selected, boardSerial)
-        }
-        finally { Binder.restoreCallingIdentity(identity) }
-    }
-
-    override fun openDongleHid(deviceName: String, boardSerial: String, interfaceId: Int,
-        owner: IPlaybackRecoveryOwner): IUsbHidConnection {
-        enforceCaller()
-        check(Process.myUid() == 0) { "Shared USB controls require root access" }
-        val pid = Binder.getCallingPid()
-        val identity = Binder.clearCallingIdentity()
-        return try {
-            check(!cleanupFailed.get())
-            val device = originalContext.getSystemService(android.hardware.usb.UsbManager::class.java)
-                .deviceList[deviceName] ?: error("USB dongle detached")
-            dongleHid.open(DongleHidIdentity.Target(deviceName, boardSerial, device.productId, interfaceId), pid, owner)
-        } catch (error: Exception) {
-            throw if (error is RuntimeException) error else
-                IllegalStateException("Shared USB controls could not open: ${error.message}", error)
-        } finally { Binder.restoreCallingIdentity(identity) }
-    }
-
     override fun retireOwner(owner: IPlaybackRecoveryOwner) {
         enforceCaller()
         atmosSpatial?.retire(owner)
         headTrackerProbe?.finish(owner)
         spatialAudio?.retire(owner)
-        releaseUsbAbsoluteVolume(owner)
         finishCommunication(owner, false)
         finishMicrophoneProbe(owner)
         finishOwnedMedia(owner, false)
@@ -263,7 +208,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         while (true) {
             val reserved = synchronized(lock) {
                 if (!cleanup) check(!cleanupFailed.get() && !volumeChecking && playbackRecovery == null &&
-                    playbackRelease == null && callConnection == null && probeIsQuiet()) { "busy" }
+                    probeIsQuiet()) { "busy" }
                 if (spatialMutating) false else { spatialMutating = true; true }
             }
             if (reserved) break
@@ -284,8 +229,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         return try {
             val access = synchronized(lock) {
                 if (cleanupFailed.get()) return SpatialAudioAccess.failure("helper_unavailable")
-                if (mutation && (spatialMutating || volumeChecking || playbackRecovery != null || playbackRelease != null ||
-                        callConnection != null || !probeIsQuiet())) return SpatialAudioAccess.failure("busy")
+                if (mutation && !routeIdleLocked()) return SpatialAudioAccess.failure("busy")
                 val access = spatialAudio ?: SpatialAudioAccess(shellContext).also { spatialAudio = it }
                 if (mutation) { spatialMutating = true; reserved = true }
                 access
@@ -300,49 +244,11 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         }
     }
 
-    override fun startUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, policy: IUsbAbsoluteVolumePolicy,
-        events: IUsbAbsoluteVolumeEvents, proof: Bundle): Bundle {
-        enforceCaller()
-        val identity = Binder.clearCallingIdentity()
-        return try { check(!cleanupFailed.get()); usbVolume.start(owner, policy, events, proof) }
-        finally { Binder.restoreCallingIdentity(identity) }
-    }
-    override fun renewUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, proof: Bundle): Bundle {
-        enforceCaller(); val identity = Binder.clearCallingIdentity()
-        return try { usbVolume.renew(owner, proof) } finally { Binder.restoreCallingIdentity(identity) }
-    }
-    override fun notifyUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, proof: Bundle, acknowledgedRequestSequence: Long): Bundle {
-        enforceCaller(); val identity = Binder.clearCallingIdentity()
-        return try { usbVolume.notify(owner, proof, acknowledgedRequestSequence) } finally { Binder.restoreCallingIdentity(identity) }
-    }
-    override fun releaseUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner): Bundle {
-        enforceCaller(); val identity = Binder.clearCallingIdentity()
-        return try { usbVolume.release(owner) } finally { Binder.restoreCallingIdentity(identity) }
-    }
-
-    override fun nativeCall(address: String, owner: IPlaybackRecoveryOwner, connect: Boolean): Int {
-        enforceCaller()
-        for (permission in listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.READ_PHONE_STATE))
-            check(originalContext.packageManager.checkPermission(permission, BuildConfig.APPLICATION_ID) ==
-                PackageManager.PERMISSION_GRANTED) { "LibrePods call access is unavailable" }
-        val operation = synchronized(lock) {
-            check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
-                playbackRelease == null && callConnection == null && probeIsQuiet()) { "Another audio operation is active" }
-            NativeCallConnection(shellContext, address, owner).also { callConnection = it }
-        }
-        val identity = Binder.clearCallingIdentity()
-        return try { operation.run(connect) } finally {
-            Binder.restoreCallingIdentity(identity)
-            synchronized(lock) { if (callConnection === operation) callConnection = null }
-        }
-    }
-
     override fun pauseOwnedMedia(address: String, owner: IPlaybackRecoveryOwner): Boolean {
         enforceCaller()
         val identity = Binder.clearCallingIdentity()
         return try { synchronized(lock) {
-            check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
-                playbackRelease == null && callConnection == null && probeIsQuiet()) { "Another audio operation is active" }
+            check(!cleanupFailed.get() && routeIdleLocked()) { "Another audio operation is active" }
             mediaPause?.second?.close(); mediaPause = null
             OwnedMediaPause.acquire(shellContext, address, owner)?.let { mediaPause = owner to it; true } ?: false
         } } finally { Binder.restoreCallingIdentity(identity) }
@@ -361,6 +267,8 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
     private fun enforceCaller() {
         AudioBridgeRules.requireCaller(expectedUid, Binder.getCallingUid())
     }
+
+    private fun routeIdleLocked() = !volumeChecking && !spatialMutating && playbackRecovery == null && probeIsQuiet()
 
     private fun probeIsQuiet() = microphoneProbe?.second?.isCleanupComplete != false &&
         communication?.second?.isCleanupComplete != false
@@ -396,8 +304,8 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
             check(!microphonePrivacyBlocked()) { "Microphone privacy is enabled" }
             val selected = A2dpRecoveryGuard(address).address
             operation = synchronized(lock) {
-                check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null && playbackRelease == null &&
-                    callConnection == null && mediaPause == null && microphoneProbe == null && communication == null) {
+                check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
+                    mediaPause == null && microphoneProbe == null && communication == null) {
                     "Another audio operation is active"
                 }
                 RootCommunicationRoute(shellContext, pcm, owner, selected, kind, targetPackage, recordingSession,
@@ -449,19 +357,6 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         }
     }
 
-    override fun inspectCompanionMedia(address: String): Bundle {
-        enforceCaller()
-        check(originalContext.packageManager.checkPermission(Manifest.permission.BLUETOOTH_CONNECT,
-            BuildConfig.APPLICATION_ID) == PackageManager.PERMISSION_GRANTED)
-        val identity = Binder.clearCallingIdentity()
-        return try {
-            if (cleanupFailed.get()) return CompanionMediaInspection.failure(MediaInspectionStage.HELPER_CONTEXT, MediaInspectionReason.CLEANUP_FAILED)
-            CompanionMediaInspection.read(shellContext, address)
-        } catch (error: Exception) {
-            CompanionMediaInspection.failure(MediaInspectionStage.HELPER_CONTEXT, CompanionMediaInspection.failureReason(error))
-        } finally { Binder.restoreCallingIdentity(identity) }
-    }
-
     override fun inspectCallMedia(address: String): Bundle {
         enforceCaller()
         check(originalContext.packageManager.checkPermission(Manifest.permission.BLUETOOTH_CONNECT,
@@ -499,7 +394,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
             check(!microphonePrivacyBlocked()) { "Microphone privacy is enabled" }
             operation = synchronized(lock) {
                 check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
-                    playbackRelease == null && callConnection == null && microphoneProbe == null && communication == null) {
+                    microphoneProbe == null && communication == null) {
                     "Another audio operation is active"
                 }
                 RootMicrophoneProbe(shellContext, pcm, owner).also { microphoneProbe = owner to it }
@@ -553,35 +448,12 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
     override fun connectNativePlayback(address: String, owner: IPlaybackRecoveryOwner): Boolean =
         nativePlayback(address, owner, connectOnly = true)
 
-    override fun releaseNativePlayback(address: String, owner: IPlaybackRecoveryOwner): Boolean =
-        releaseNativePlayback(address, owner, inspectOnly = false)
-
-    override fun inspectNativePlayback(address: String, owner: IPlaybackRecoveryOwner): Boolean =
-        releaseNativePlayback(address, owner, inspectOnly = true)
-
-    private fun releaseNativePlayback(address: String, owner: IPlaybackRecoveryOwner, inspectOnly: Boolean): Boolean {
-        enforceCaller()
-        check(originalContext.packageManager.checkPermission("android.permission.BLUETOOTH_CONNECT", BuildConfig.APPLICATION_ID) ==
-            PackageManager.PERMISSION_GRANTED) { "LibrePods Bluetooth permission was revoked" }
-        val release = synchronized(lock) {
-            check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null && playbackRelease == null && callConnection == null && probeIsQuiet()) {
-                "Another audio operation is active"
-            }
-            NativePlaybackRelease(shellContext, address, owner).also { playbackRelease = it }
-        }
-        val identity = Binder.clearCallingIdentity()
-        return try { release.run(inspectOnly) } finally {
-            Binder.restoreCallingIdentity(identity)
-            synchronized(lock) { if (playbackRelease === release) playbackRelease = null }
-        }
-    }
-
     private fun nativePlayback(address: String, owner: IPlaybackRecoveryOwner, connectOnly: Boolean): Boolean {
         enforceCaller()
         check(originalContext.packageManager.checkPermission("android.permission.BLUETOOTH_CONNECT", BuildConfig.APPLICATION_ID) ==
             PackageManager.PERMISSION_GRANTED) { "LibrePods Bluetooth permission was revoked" }
         val recovery = synchronized(lock) {
-            check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null && playbackRelease == null && callConnection == null && probeIsQuiet()) { "Another audio operation is active" }
+            check(!cleanupFailed.get() && routeIdleLocked()) { "Another audio operation is active" }
             A2dpPlaybackRecovery(shellContext, address, owner, connectOnly).also { playbackRecovery = it }
         }
         val identity = Binder.clearCallingIdentity()
@@ -620,14 +492,12 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         headTrackerSink?.close()
         atmosSpatial?.close()
         val routes = synchronized(lock) {
-            playbackRecovery?.cancel(); playbackRelease?.cancel(); callConnection?.binderDied()
+            playbackRecovery?.cancel()
             mediaPause?.second?.close(); mediaPause = null
             (microphoneProbe?.second to communication?.second).also { microphoneProbe = null; communication = null }
         }
         routes.first?.close()
         routes.second?.close()
         volumeSync.close()
-        usbVolume.close()
-        dongleHid.close()
     }
 }

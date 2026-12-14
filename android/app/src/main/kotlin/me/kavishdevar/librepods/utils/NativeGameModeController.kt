@@ -149,7 +149,7 @@ class NativeGameModeController(
         }
     }
 
-    // A microphone or handover may begin and end between two polls, even on the same media channel.
+    // Microphone use can start and stop between two polls, even on the same media channel.
     private fun blockAudioControl() {
         microphoneBlocked.set(true)
         audioInterruptions.incrementAndGet()
@@ -183,27 +183,6 @@ class NativeGameModeController(
     }
 
     fun resumeAfterMicrophone() { microphoneBlocked.set(false); wakeup.trySend(Unit) }
-
-    /** A profile release needs both local and remote cleanup confirmed before closing AACP. */
-    suspend fun suspendForHandover(): Boolean {
-        if (closed.get()) return false
-        blockAudioControl()
-        return try {
-            withTimeoutOrNull(3000) {
-                engineMutex.withLock { engine.shutdown(captureControl()) }
-                var quiet = false
-                while (!quiet) {
-                    quiet = engineMutex.withLock {
-                        val next = engine.tick(false, eligible(), true, captureControl())
-                        mutableState.value = next.copy(desiredOn = request.value.enabled, active = false)
-                        engine.holdSerial == 0L && !engine.remoteRestorePending
-                    }
-                    if (!quiet) delay(20)
-                }
-                true
-            } == true
-        } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
-    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

@@ -146,14 +146,11 @@ fun AppleSettingsRoute(
             else viewModel.setControlCommand(id, value)
         },
         setControlCommandBoolean = { id, value -> viewModel.setControlCommand(id, value) },
-//            setControlCommandByte = { id, value -> viewModel.setControlCommand(id, value) },
-//            setControlCommandValue = { id, value -> viewModel.setControlCommand(id, value) },
 
         writeATTCharacteristic = viewModel::writeATTCharacteristic,
 
         updateSettings = viewModel::updateSettings,
 
-//            onAutomaticConnectionChanged = viewModel::setAutomaticConnectionEnabled,
         disconnect = viewModel::disconnect,
 
         navigateBack = navigateBack,
@@ -218,15 +215,10 @@ fun AppleSettingsScreen(
 
     setControlCommandInt: (ControlCommandIdentifier, Int) -> Unit,
     setControlCommandBoolean: (ControlCommandIdentifier, Boolean) -> Unit,
-//        setControlCommandByte: (ControlCommandIdentifier, Byte) -> Unit,
-//        setControlCommandValue: (ControlCommandIdentifier, ByteArray) -> Unit,
 
     writeATTCharacteristic: (ATTHandle, ByteArray) -> Unit,
 
     updateSettings: (transform: (AppleSettings) -> AppleSettings) -> Unit,
-
-//    onAutomaticEarDetectionChanged: (Boolean) -> Unit,
-//    onAutomaticConnectionChanged: (Boolean) -> Unit,
 
     disconnect: () -> Unit,
 
@@ -246,9 +238,6 @@ fun AppleSettingsScreen(
     navigateToHeartRateScreen: () -> Unit,
     navigateToDebugScreen: () -> Unit,
     gameMode: NativeGameModeController.State = NativeGameModeController.State(),
-    dongle: Boolean = false,
-    canWriteControl: (ControlCommandIdentifier) -> Boolean = { true },
-    navigateToDongleSettings: (() -> Unit)? = null,
     spatialAudioSection: StyledListSection? = null,
     navigateToBatteryHealth: (() -> Unit)? = null,
     navigateToStemControls: (() -> Unit)? = null,
@@ -261,14 +250,14 @@ fun AppleSettingsScreen(
     val spec = AirPodsSpecs.getSpec(metadata.model)
 
     val baseCapabilities = spec.baseCapabilities
-    val openBatteryHealth = navigateToBatteryHealth.takeIf { !dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 }
+    val openBatteryHealth = navigateToBatteryHealth.takeIf { metadata.model == AirPodsModel.AIRPODS_PRO_3 }
 
     val debugMode = LocalDebugMode.current
 
     val adaptiveVolumeCapability = baseCapabilities.contains(BaseCapability.ADAPTIVE_VOLUME)
     val conversationAwarenessCapability = baseCapabilities.contains(BaseCapability.CONVERSATION_AWARENESS)
-    val loudSoundReductionCapability = !dongle && baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION)
-    val gameModeSupported = dongle || NativeGameModePolicy.supportsReceiver(metadata)
+    val loudSoundReductionCapability = baseCapabilities.contains(BaseCapability.LOUD_SOUND_REDUCTION)
+    val gameModeSupported = NativeGameModePolicy.supportsReceiver(metadata)
 
     val adaptiveVolumeChecked = state.effectiveControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG, settings)?.getOrNull(0) == 0x01.toByte()
     val conversationAwarenessChecked = state.effectiveControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG, settings)?.getOrNull(0) == 0x01.toByte()
@@ -277,7 +266,7 @@ fun AppleSettingsScreen(
         adaptiveVolumeCapability = adaptiveVolumeCapability,
         conversationAwarenessCapability = conversationAwarenessCapability,
         loudSoundReductionCapability = loudSoundReductionCapability,
-        customEqCapability = !dongle && metadata.model == AirPodsModel.AIRPODS_PRO_3 &&
+        customEqCapability = metadata.model == AirPodsModel.AIRPODS_PRO_3 &&
             ((metadata.firmwareMajor ?: 0) >= 9 || state.customEqReported),
         adaptiveVolumeChecked = adaptiveVolumeChecked,
         onAdaptiveVolumeCheckedChange = { checked ->
@@ -307,9 +296,7 @@ fun AppleSettingsScreen(
         gameModeChecked = settings.nativeGameModeEnabled,
         gameModeDescription = stringResource(nativeGameModeDescription(gameMode, settings.nativeGameModeEnabled)),
         onGameModeChanged = { enabled -> updateSettings { it.copy(nativeGameModeEnabled = enabled) } },
-        adaptiveVolumeEnabled = canWriteControl(ControlCommandIdentifier.ADAPTIVE_VOLUME_CONFIG),
-        conversationAwarenessEnabled = canWriteControl(ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG),
-        spatialAudioSection = spatialAudioSection.takeUnless { dongle },
+        spatialAudioSection = spatialAudioSection,
         gameModeTargetMs = NativeGameModePolicy.configuredTargetMs(settings.nativeGameReceiverTargetMs),
         onGameModeTargetChanged = { targetMs -> updateSettings { it.copy(nativeGameReceiverTargetMs = targetMs) } },
         gameModeAdaptiveBuffer = settings.nativeGameAdaptiveBuffer.takeIf { gameMode.adaptiveBufferAvailable },
@@ -321,32 +308,25 @@ fun AppleSettingsScreen(
         }),
         onGameModeAdaptiveBufferChanged = { enabled -> updateSettings { it.copy(nativeGameAdaptiveBuffer = enabled) } },
     )
-    val playbackSection = if (!dongle && conversationAwarenessCapability && conversationAwarenessChecked) {
+    val playbackSection = if (conversationAwarenessCapability && conversationAwarenessChecked) {
         conversationPlaybackSection(settings, updateSettings)
     } else null
 
     val connectionSection = connectionSettingsSection(
-        earDetectionEnabled = canWriteControl(ControlCommandIdentifier.EAR_DETECTION_CONFIG),
-        showAutomaticConnection = !dongle || ControlCommandIdentifier.SMART_ROUTING_MODE in state.controlStates,
-        automaticConnectionWritable = canWriteControl(ControlCommandIdentifier.SMART_ROUTING_MODE),
-        earDetectionDescription = if (dongle && state.effectiveControl(ControlCommandIdentifier.EAR_DETECTION_CONFIG, settings) == null)
-            stringResource(R.string.dongle_unknown) else null,
         automaticEarDetectionEnabled = state.effectiveEarDetection(settings),
         onAutomaticEarDetectionChanged = { enabled -> setControlCommandBoolean(ControlCommandIdentifier.EAR_DETECTION_CONFIG, enabled); updateSettings { it.copy(earDetectionEnabled = enabled) } },
         automaticConnectionEnabled = state.effectiveControl(ControlCommandIdentifier.SMART_ROUTING_MODE, settings)?.getOrNull(0) == 0x01.toByte(),
         onAutomaticConnectionChanged = { setControlCommandBoolean(ControlCommandIdentifier.SMART_ROUTING_MODE, it) },
-        pauseWhenRemoved = settings.hostAutoPause.takeUnless { dongle },
+        pauseWhenRemoved = settings.hostAutoPause,
         onPauseWhenRemovedChanged = { enabled -> updateSettings { it.copy(hostAutoPause = enabled) } },
         additionalControls = styledListSection("connection-extras") {
-            if (!dongle) {
-                KeyedRow("island-popup", "toggle") {
-                    styledToggle(
-                        label = stringResource(R.string.show_island_popup),
-                        description = stringResource(R.string.show_island_popup_description),
-                        checked = settings.showIslandPopup,
-                        onCheckedChange = { enabled -> updateSettings { it.copy(showIslandPopup = enabled) } },
-                    )
-                }
+            KeyedRow("island-popup", "toggle") {
+                styledToggle(
+                    label = stringResource(R.string.show_island_popup),
+                    description = stringResource(R.string.show_island_popup_description),
+                    checked = settings.showIslandPopup,
+                    onCheckedChange = { enabled -> updateSettings { it.copy(showIslandPopup = enabled) } },
+                )
             }
             if (BaseCapability.SLEEP_DETECTION in baseCapabilities) {
                 val id = ControlCommandIdentifier.SLEEP_DETECTION_CONFIG
@@ -354,7 +334,6 @@ fun AppleSettingsScreen(
                     styledToggle(
                         label = stringResource(R.string.sleep_detection),
                         checked = state.effectiveControl(id, settings)?.firstOrNull() == 1.toByte(),
-                        enabled = canWriteControl(id),
                         onCheckedChange = { setControlCommandBoolean(id, it) },
                     )
                 }
@@ -392,22 +371,13 @@ fun AppleSettingsScreen(
                 }
             }
 
-            navigateToDongleSettings?.let { open ->
-                item(key = "dongle_settings") {
-                    StyledListItem(contentText = stringResource(R.string.dongle_title), onClick = open)
-                }
-            }
-
             if (baseCapabilities.contains(BaseCapability.LISTENING_MODE)) {
                 item(key = "spacer_noise") {
                     Spacer(modifier = Modifier.height(16.dp))
                 }
                 item(key = "noise_control") {
-                    if (dongle && state.effectiveControl(ControlCommandIdentifier.LISTENING_MODE, settings) == null)
-                        Text(stringResource(R.string.dongle_unknown), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else NoiseControlSettings(
+                    NoiseControlSettings(
                         modifier = Modifier.heightIn(min = 108.dp),
-                        enabled = canWriteControl(ControlCommandIdentifier.LISTENING_MODE),
                         showOffListeningMode = state.offListeningModeAvailable(settings, metadata),
                         showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
                         noiseControlModeValue = state.listeningMode,
@@ -443,7 +413,7 @@ fun AppleSettingsScreen(
                                 onAdaptiveStrengthChanged = {
                                     setControlCommandInt(ControlCommandIdentifier.AUTO_ANC_STRENGTH, it)
                                 },
-                                enabled = canWriteControl(ControlCommandIdentifier.AUTO_ANC_STRENGTH)
+                                enabled = true
                             )
 
                             Spacer(modifier = Modifier.height(16.dp))
@@ -462,7 +432,6 @@ fun AppleSettingsScreen(
                         label = stringResource(R.string.off_listening_mode),
                         description = stringResource(R.string.off_listening_mode_description),
                         checked = state.effectiveAllowOff(settings, metadata.modelNumber) == true,
-                        enabled = canWriteControl(id),
                         onCheckedChange = { setControlCommandBoolean(id, it) }
                     )
                 }
@@ -478,7 +447,7 @@ fun AppleSettingsScreen(
             }
 
             val hasHearingAidCapability = baseCapabilities.contains(BaseCapability.HEARING_AID)
-            val hasPPECapability = !dongle && baseCapabilities.contains(BaseCapability.PPE)
+            val hasPPECapability = baseCapabilities.contains(BaseCapability.PPE)
 
             if (hasHearingAidCapability || hasPPECapability) {
                 item(key = "spacer_hearing_health") {
@@ -490,12 +459,12 @@ fun AppleSettingsScreen(
                         hasHearingAidCapability = hasHearingAidCapability,
                         navigateToHearingProtection = navigateToHearingProtection,
                         navigateToHearingAid = navigateToHearingAid,
-                        navigateToSeal = navigateToSeal.takeUnless { dongle }
+                        navigateToSeal = navigateToSeal
                     )
                 }
             }
 
-            if (!dongle && baseCapabilities.contains(BaseCapability.HRM)) {
+            if (baseCapabilities.contains(BaseCapability.HRM)) {
                 val showAlertDisabledMessage = state.hrmState != BuddyState.ACTIVE && settings.hrmAlertEnabled
                 item(key = "spacer_heart_rate") {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -510,7 +479,7 @@ fun AppleSettingsScreen(
                 }
             }
 
-            val useStemControlsMenu = !dongle && BaseCapability.STEM_CONFIG in baseCapabilities && navigateToStemControls != null
+            val useStemControlsMenu = BaseCapability.STEM_CONFIG in baseCapabilities && navigateToStemControls != null
             if (useStemControlsMenu) {
                 item(key = "spacer_stem_controls") {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -549,13 +518,11 @@ fun AppleSettingsScreen(
             }
 
             item(key = "spacer_microphone") { Spacer(modifier = Modifier.height(16.dp)) }
-            val recorderVisible = !dongle && (metadata.firmwareMajor?.let { it >= 8 }
-                ?: (metadata.modelNumber in ExperimentalAudioController.MICROPHONE_MODELS))
+            val recorderVisible = metadata.firmwareMajor?.let { it >= 8 }
+                ?: (metadata.modelNumber in ExperimentalAudioController.MICROPHONE_MODELS)
             item(key = "microphoneState") {
                 val id = ControlCommandIdentifier.MIC_MODE
-                val selectedModeText = when (state.effectiveControl(id, settings)?.firstOrNull()
-                    ?: if (dongle) null else 0x00.toByte()) {
-                    null -> stringResource(R.string.dongle_unknown)
+                val selectedModeText = when (state.effectiveControl(id, settings)?.firstOrNull()) {
                     0x01.toByte() -> stringResource(R.string.microphone_always_right)
                     0x02.toByte() -> stringResource(R.string.microphone_always_left)
                     else -> stringResource(R.string.microphone_automatic)
@@ -565,7 +532,6 @@ fun AppleSettingsScreen(
                         contentText = stringResource(R.string.microphone_mode),
                         supportingText = selectedModeText,
                         onClick = navigateToMicrophoneSettings,
-                        enabled = !dongle || canWriteControl(id),
                     )
                     if (recorderVisible) {
                         styledListItem(
@@ -584,7 +550,7 @@ fun AppleSettingsScreen(
             item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "accessibility") {
                 StyledList {
-                    if (!dongle && BaseCapability.HEAD_GESTURES in baseCapabilities) {
+                    if (BaseCapability.HEAD_GESTURES in baseCapabilities) {
                         styledListItem(
                             contentText = stringResource(R.string.head_gestures),
                             supportingText = stringResource(if (settings.headGesturesEnabled) R.string.on else R.string.off),
@@ -596,14 +562,14 @@ fun AppleSettingsScreen(
             }
 
             val chargeLimit = ControlCommandIdentifier.DYNAMIC_END_OF_CHARGE
-            if (openBatteryHealth == null && (!dongle || chargeLimit in state.controlStates)) {
+            if (openBatteryHealth == null) {
                 item(key = "spacer_dynamic_end_of_charge") { Spacer(modifier = Modifier.height(16.dp)) }
                 item(key = "dynamic_end_of_charge") {
                     ChargingSettings(
                         optimizedCharge = state.effectiveControl(chargeLimit, settings)?.firstOrNull() == 1.toByte(),
-                        optimizedChargeEnabled = canWriteControl(chargeLimit),
+                        optimizedChargeEnabled = true,
                         onOptimizedChargeChanged = { setControlCommandBoolean(chargeLimit, it) },
-                        cacheDisconnectedBattery = settings.cacheDisconnectedComponentBattery.takeUnless { dongle },
+                        cacheDisconnectedBattery = settings.cacheDisconnectedComponentBattery,
                         onCacheDisconnectedBatteryChanged = { enabled ->
                             updateSettings { it.copy(cacheDisconnectedComponentBattery = enabled) }
                         },
@@ -619,13 +585,12 @@ fun AppleSettingsScreen(
                     serialNumbers = listOf(metadata.serialNumber, metadata.leftSerialNumber, metadata.rightSerialNumber),
                     version = metadata.publicFirmware,
                     navigateToVersion = navigateToVersion,
-                    firmwareUpdates = !dongle && metadata.model != AirPodsModel.UNKNOWN,
+                    firmwareUpdates = metadata.model != AirPodsModel.UNKNOWN,
                     deviceName = metadata.name,
-                    navigateToRename = navigateToRename.takeUnless { dongle },
+                    navigateToRename = navigateToRename,
                 )
             }
 
-            if (!dongle) {
             item(key = "spacer_disconnect") { Spacer(modifier = Modifier.height(16.dp)) }
             item(key = "disconnect_button") {
                 StyledButton(
@@ -654,8 +619,6 @@ fun AppleSettingsScreen(
                         onClick = navigateToDebugScreen
                     )
                 }
-            }
-
             }
 
             item(key = "bottom_padding") { Spacer(modifier = Modifier.height(bottomPadding)) }

@@ -131,8 +131,6 @@ Further edits can use the owned sent record on the same socket and session
 with matching received and edit revisions. A fresh report, profile change,
 partial failure or lost owner ends that chain. No guessed `0F` getter,
 subscription replay or automatic reconnect confirms a legacy flag.
-The dongle requires the [settings lease](../../android/PROTOCOL.md#dongle-settings),
-a newer full PME report and CT verification when changed.
 
 ## Backup and restore
 
@@ -194,8 +192,8 @@ accepts exactly 71 bytes.
 | AirPods 4 with ANC (`201B`) | About → Firmware update | Three raw ANC values without a pass/fail interpretation |
 | Pro 3 (`2027`) on 9B47 | Hearing Aid | Local history and calibration estimate |
 
-The Pro 2 and AirPods 4 ANC paths were added after Pixel229 and tested with
-simulated ATT replies. Availability on physical units still needs confirmation. These
+Pixel230 adds Pro 2 and AirPods 4 ANC support. Tests used simulated ATT
+replies. Availability on physical units still needs confirmation. These
 reads leave no local history and do not grant access to hearing backups.
 Standard AirPods 4 have no verified result layout.
 
@@ -377,5 +375,5 @@ mode or write a profile. Its acoustic level relative to iOS is unverified.
 
 Apple's `aufx/hear` host audio unit and accessory PME are distinct paths.
 The apparent effect of one setting on one host cannot identify where
-another host processes music. See the [companion Note8 and Windows checks](https://github.com/Ripthulhu/ntpods/blob/main/docs/NOTE8-ATT-WRITES-2026-10-24.md)
+another host processes music. See the [Note8 and Windows captures](https://github.com/Ripthulhu/ntpods/blob/main/docs/NOTE8-ATT-WRITES-2026-10-24.md)
 and [preset comparison](https://github.com/Ripthulhu/ntpods/blob/main/docs/MACOS-ACCOMMODATIONS-CAPTURE-2026-10-24.md).

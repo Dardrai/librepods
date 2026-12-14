@@ -38,6 +38,5 @@
     <string name="island_battery_charging">Charging</string>
     <string name="island_open_controls">Open AirPods controls</string>
     <string name="island_battery_unavailable">Unavailable</string>
-    <string name="island_battery_description">%1$s, %2$s</string>
     <string name="island_nearby">Nearby</string>
 </resources>

@@ -78,7 +78,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     private var spatialRequest: PlaybackRequest? = null
     private var atmosSpatialRequest: PlaybackRequest? = null
     private var headTrackerRequest: PlaybackRequest? = null
-    private val usbHidConnections = mutableSetOf<IUsbHidConnection>()
     @Volatile private var bridge: IAudioBridge? = null
     @Volatile private var backendUid: Int? = null
     @Volatile private var rootBackend = false
@@ -252,12 +251,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     suspend fun connectNativePlayback(address: String, stillCurrent: () -> Boolean): Boolean =
         nativePlayback(address, stillCurrent, connectOnly = true)
 
-    suspend fun releaseNativePlayback(address: String, stillCurrent: () -> Boolean): Boolean =
-        nativePlayback(address, stillCurrent, connectOnly = false, releaseOnly = true)
-
-    suspend fun inspectNativePlayback(address: String, stillCurrent: () -> Boolean): Boolean =
-        nativePlayback(address, stillCurrent, connectOnly = false, inspectOnly = true)
-
     private fun mediaControlBusy() = playbackRequest != null || communicationRequest != null || settingsRefresh
 
     /** Its owner outlives the pause IPC, and is retired synchronously on a newer local choice. */
@@ -355,34 +348,8 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
         scope.launch { ipc.withLock { runCatching { request.remote.finishOwnedMedia(request.owner, false) } } }
     }
 
-    /** A read-only receipt also drains a cancelled connect on this bridge before it can report quiet. */
-    suspend fun nativeCall(address: String, connect: Boolean, stillCurrent: () -> Boolean): Int = try {
-        withTimeoutOrNull(if (connect) 22_000L else 4_000L) {
-            val callerJob = currentCoroutineContext()[Job]
-            suspendCancellableCoroutine { continuation ->
-                val request = synchronized(lock) {
-                    check(!closed && !settingsRefresh && communicationRequest == null)
-                    cancelPlaybackRecoveryLocked()
-                    PlaybackRequest(checkNotNull(bridge), A2dpRecoveryGuard(address).address, stillCurrent, callerJob, checkNotNull(backendUid))
-                        .also { playbackRequest = it }
-                }
-                continuation.invokeOnCancellation { request.active.set(false) }
-                scope.launch {
-                    val value = try { ipc.withLock {
-                        if (request.active.get()) request.remote.nativeCall(request.address, request.owner, connect) else 0
-                    } } catch (_: Exception) { 0 } finally {
-                        request.active.set(false)
-                        synchronized(lock) { if (playbackRequest === request) playbackRequest = null }
-                    }
-                    if (continuation.isActive) continuation.resume(value)
-                }
-            }
-        } ?: 0
-    } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { 0 }
-
-    private suspend fun nativePlayback(address: String, stillCurrent: () -> Boolean, connectOnly: Boolean,
-        releaseOnly: Boolean = false, inspectOnly: Boolean = false): Boolean = try {
-        withTimeoutOrNull(if (inspectOnly) 3_000L else if (releaseOnly) 9_500L else if (connectOnly) 19_000L else 6500L) {
+    private suspend fun nativePlayback(address: String, stillCurrent: () -> Boolean, connectOnly: Boolean): Boolean = try {
+        withTimeoutOrNull(if (connectOnly) 19_000L else 6500L) {
             val callerJob = currentCoroutineContext()[Job]
             suspendCancellableCoroutine { continuation ->
                 val request = synchronized(lock) {
@@ -399,8 +366,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
                     val result = try {
                         ipc.withLock {
                             if (!request.active.get()) false
-                            else if (inspectOnly) request.remote.inspectNativePlayback(request.address, request.owner)
-                            else if (releaseOnly) request.remote.releaseNativePlayback(request.address, request.owner)
                             else if (connectOnly) request.remote.connectNativePlayback(request.address, request.owner)
                             else request.remote.restoreNativePlayback(request.address, request.owner)
                         }
@@ -485,68 +450,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     fun ensureOwnBackgroundAudio(): Boolean {
         val remote = bridge ?: return false
         return runCatching { !closed && remote.ensureOwnBackgroundAudio() && bridge === remote }.getOrDefault(false)
-    }
-
-    internal suspend fun inspectUsbAbsoluteVolumePolicy(policy: IUsbAbsoluteVolumePolicy, deviceId: Int,
-        serial: String): Bundle? = usbVolumeCall { it.inspectUsbAbsoluteVolumePolicy(policy, deviceId, serial) }
-
-    internal suspend fun openDongleHid(deviceName: String, serial: String, interfaceId: Int,
-        stillCurrent: () -> Boolean): IUsbHidConnection? {
-        val job = currentCoroutineContext()[Job]
-        var opened: IUsbHidConnection? = null
-        var request: PlaybackRequest? = null
-        try { return withContext(Dispatchers.IO) { ipc.withLock {
-            val remote = bridge
-            if (closed || backendUid != 0 || remote == null) return@withLock null
-            val lease = PlaybackRequest(remote, serial, stillCurrent, job, 0).also { request = it }
-            val hid = remote.openDongleHid(deviceName, serial, interfaceId, lease.owner).also { opened = it }
-            check(!closed && bridge === remote && backendUid == 0 && job?.isActive != false && stillCurrent()) {
-                "USB dongle selection changed"
-            }
-            val guarded = object : IUsbHidConnection.Stub() {
-                private val ended = AtomicBoolean(false)
-                override fun descriptor(): ByteArray = hid.descriptor()
-                override fun exchange(operation: Int, report: Int, payload: ByteArray): ByteArray =
-                    hid.exchange(operation, report, payload)
-                override fun close() {
-                    if (!ended.compareAndSet(false, true)) return
-                    lease.active.set(false)
-                    runCatching { hid.close() }
-                    synchronized(lock) { usbHidConnections -= this }
-                }
-            }
-            opened = guarded
-            synchronized(lock) {
-                check(!closed && bridge === remote && job?.isActive != false)
-                usbHidConnections += guarded
-            }
-            check(stillCurrent()) { "USB dongle selection changed" }
-            guarded
-        } } } catch (error: Exception) {
-            // Blocking Binder can return after cancellation, before withContext delivers its result.
-            request?.active?.set(false)
-            runCatching { opened?.close() }
-            throw error
-        }
-    }
-    internal suspend fun startUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, policy: IUsbAbsoluteVolumePolicy,
-        events: IUsbAbsoluteVolumeEvents, proof: Bundle): Bundle? = usbVolumeCall {
-        it.startUsbAbsoluteVolume(owner, policy, events, proof)
-    }
-    internal suspend fun renewUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, proof: Bundle): Bundle? =
-        usbVolumeCall { it.renewUsbAbsoluteVolume(owner, proof) }
-    internal suspend fun notifyUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner, proof: Bundle,
-        acknowledgedRequestSequence: Long = 0): Bundle? =
-        usbVolumeCall { it.notifyUsbAbsoluteVolume(owner, proof, acknowledgedRequestSequence) }
-    internal suspend fun releaseUsbAbsoluteVolume(owner: IPlaybackRecoveryOwner): Bundle? =
-        usbVolumeCall { it.releaseUsbAbsoluteVolume(owner) }
-    private suspend fun usbVolumeCall(action: (IAudioBridge) -> Bundle): Bundle? = withContext(Dispatchers.IO) {
-        ipc.withLock {
-            val remote = bridge
-            if (closed || backendUid != 0 || remote == null) return@withLock null
-            try { action(remote).takeIf { !closed && bridge === remote && backendUid == 0 } }
-            catch (_: Exception) { null }
-        }
     }
 
     fun selectVolumeSyncRoute(address: String?) = synchronized(lock) {
@@ -725,24 +628,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     } finally {
         request.active.set(false)
         synchronized(lock) { if (communicationRequest === request) communicationRequest = null }
-    }
-
-    internal suspend fun inspectCompanionMedia(address: String): Bundle = withContext(Dispatchers.IO) {
-        // Read-only evidence must remain available while a profile operation awaits its receipt.
-        val remote = bridge
-        val unavailable = when {
-            closed || remote == null -> MediaInspectionReason.BRIDGE_UNAVAILABLE
-            settingsRefresh -> MediaInspectionReason.SETTINGS_BUSY
-            communicationRequest != null -> MediaInspectionReason.COMMUNICATION_BUSY
-            else -> null
-        }
-        if (unavailable != null) return@withContext CompanionMediaInspection.failure(MediaInspectionStage.CLIENT, unavailable)
-        try {
-            val value = checkNotNull(remote).inspectCompanionMedia(A2dpRecoveryGuard(address).address)
-            if (closed || bridge !== remote) CompanionMediaInspection.failure(MediaInspectionStage.CLIENT, MediaInspectionReason.BRIDGE_REPLACED)
-            else value
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { CompanionMediaInspection.failure(MediaInspectionStage.CLIENT, CompanionMediaInspection.failureReason(error)) }
     }
 
     internal suspend fun inspectCallMedia(address: String): Bundle = withContext(Dispatchers.IO) {
@@ -958,8 +843,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
             atmosSpatialRequest = null
             headTrackerRequest?.active?.set(false)
             headTrackerRequest = null
-            usbHidConnections.toList().forEach { runCatching { it.close() } }
-            usbHidConnections.clear()
             bridgeDeath?.let { death -> bridge?.asBinder()?.let { runCatching { it.unlinkToDeath(death, 0) } } }
             bridgeDeath = null
             bridge = null
@@ -993,8 +876,6 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
             atmosSpatialRequest = null
             headTrackerRequest?.also { it.active.set(false); retiring += it }
             headTrackerRequest = null
-            usbHidConnections.toList().forEach { runCatching { it.close() } }
-            usbHidConnections.clear()
             bridgeDeath?.let { death -> bridge?.asBinder()?.let { runCatching { it.unlinkToDeath(death, 0) } } }
             bridgeDeath = null
             // The tag is unique to this foreground-service instance; a late close cannot kill its replacement.

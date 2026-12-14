@@ -92,18 +92,6 @@ class LoudSoundReductionControlsTest {
         }
     }
 
-    @Test fun dongleScreensDoNotOfferAnUnimplementedTransport() {
-        val screen = mutableStateOf(Screen.MAIN)
-        val viewModel = Mockito.mock(AppleViewModel::class.java)
-        compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
-            content(screen.value, initial, viewModel, {}, dongle = true)
-        } }
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Personalized Volume"))
-        compose.onNodeWithText(label).assertDoesNotExist()
-        compose.runOnIdle { screen.value = Screen.ACCESSIBILITY }
-        compose.onNodeWithText(label).assertDoesNotExist()
-    }
-
     private fun reveal(screen: Screen) {
         if (screen == Screen.MAIN) compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
         else if (screen == Screen.ACCESSIBILITY) compose.onNodeWithText(label).performScrollTo()
@@ -113,11 +101,11 @@ class LoudSoundReductionControlsTest {
 
     @Composable
     private fun content(screen: Screen, ui: AppleUiState, viewModel: AppleViewModel,
-        onChange: (Boolean) -> Unit, dongle: Boolean = false) {
+        onChange: (Boolean) -> Unit) {
         when (screen) {
             Screen.PROTECTION -> HearingProtectionScreen(viewModel, null)
             Screen.ACCESSIBILITY -> AccessibilitySettingsContent(ui, null, {}, { _, _ -> }, { _, _ -> },
-                setLoudSoundReduction = onChange, dongle = dongle)
+                setLoudSoundReduction = onChange)
             Screen.MAIN -> AppleSettingsScreen(uiState = ui,
                 setControlCommandInt = { _, _ -> }, setControlCommandBoolean = { _, _ -> },
                 writeATTCharacteristic = { handle, value ->
@@ -127,7 +115,7 @@ class LoudSoundReductionControlsTest {
                 navigateToRightLongPress = {}, navigateToEqualizer = {}, navigateToHeadTracking = {},
                 navigateToAccessibility = {}, navigateToVersion = {}, navigateToCallControlScreen = {},
                 navigateToMicrophoneSettings = {}, navigateToRecordingScreen = {}, navigateToHeartRateScreen = {},
-                navigateToDebugScreen = {}, dongle = dongle)
+                navigateToDebugScreen = {})
         }
     }
 }

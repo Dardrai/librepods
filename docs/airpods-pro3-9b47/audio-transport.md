@@ -400,7 +400,7 @@ latency. Keep the stream and codec qualification attached to this result.
 retains the other arrays as raw words because alternate collection modes
 reuse those positions. No recovery action is triggered by these reports.
 
-The first Pixel and Pico experiment should establish **whether the audio row appears
+A playback trace should establish **whether the audio row appears
 and under what connection/stream conditions**. Correlate any received row with
 stream transitions and the decoder's reset semantics before treating multiple
 reports as deltas. A missing row does not imply zero PLC or zero gaps. The

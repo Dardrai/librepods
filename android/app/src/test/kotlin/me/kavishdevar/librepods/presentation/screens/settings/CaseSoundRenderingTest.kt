@@ -45,7 +45,7 @@ class CaseSoundRenderingTest {
         }
         for (label in listOf("Case sound experiment", "Find nearby case", "Start two-second experiment", "Pair case with Android"))
             compose.onNodeWithText(label).assertDoesNotExist()
-        compose.onNodeWithText("Pico dongle").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Advanced Options").performScrollTo().assertIsDisplayed()
         if (theme == DesignSystem.Material) {
             val output = File("build/overlay-previews/case-sound-removed-material-320.png")
             output.parentFile.mkdirs()

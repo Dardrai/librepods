@@ -54,7 +54,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledListIte
 
 @Composable
 internal fun FirmwareUpdateControls(metadata: AppleMetadata, testOffer: (suspend (FirmwareAsset) -> FirmwareOfferResult?)?,
-    endpoints: Map<String, FirmwareEndpointRecord>, endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>?,
+    endpoints: Map<String, FirmwareEndpointRecord>, endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>,
     operation: FirmwareOperation, progress: FirmwareUpdateProgress?,
     readVersions: (() -> Boolean)?, startFailed: Boolean, requestInstall: ((FirmwareInstallRequest) -> Unit)?) {
     val scope = rememberCoroutineScope()
@@ -249,10 +249,9 @@ private fun FirmwareInstallActions(asset: FirmwareAsset, endpoints: Map<String, 
 
 internal suspend fun metadataForFirmwareCheck(
     metadata: AppleMetadata,
-    endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>?,
+    endpointReads: StateFlow<Map<String, FirmwareEndpointRecord>>,
     readVersions: (() -> Boolean)?,
 ): AppleMetadata {
-    if (endpointReads == null) return metadata
     val budModels = FirmwareFamily.forDevice(metadata)?.budModels ?: return metadata
     val matchingModels = if (metadata.modelNumber in budModels) listOf(metadata.modelNumber) else budModels
     fun installed(records: Map<String, FirmwareEndpointRecord>) = matchingModels.firstNotNullOfOrNull {

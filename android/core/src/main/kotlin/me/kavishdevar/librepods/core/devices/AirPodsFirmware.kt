@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 LibrePods contributors; GPL-3.0-or-later. */
 package me.kavishdevar.librepods.core.devices
 
-/** Public firmware selection follows NTPods; internal build strings are not public majors. */
+/** Select public firmware by release version. Internal build numbers use a different scale. */
 object AirPodsFirmware {
     fun publicVersion(version1: String, version3: String): String? =
         humanVersion(version3) ?: humanVersion(version1) ?: packedRelease(version3)

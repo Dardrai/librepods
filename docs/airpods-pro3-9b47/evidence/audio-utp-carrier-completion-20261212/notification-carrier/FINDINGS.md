@@ -141,7 +141,7 @@ event inputs, without claiming uninterrupted queue-to-radio execution.
 The second fixture clears the supplied module-active field before the same
 ordinary wrapper call. Original code returns **`0x79`** before allocating a
 transmit record. The original source output and these state gates should not
-be confused with a demonstrated connection available on the user's dongle.
+be confused with a demonstrated connection to the sender.
 
 ## Controls and reproduction
 

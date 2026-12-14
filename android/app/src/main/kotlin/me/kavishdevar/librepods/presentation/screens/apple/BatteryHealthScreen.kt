@@ -96,8 +96,8 @@ internal fun ChargingSettings(
     optimizedCharge: Boolean?,
     optimizedChargeEnabled: Boolean,
     onOptimizedChargeChanged: (Boolean) -> Unit,
-    cacheDisconnectedBattery: Boolean? = null,
-    onCacheDisconnectedBatteryChanged: (Boolean) -> Unit = {},
+    cacheDisconnectedBattery: Boolean,
+    onCacheDisconnectedBatteryChanged: (Boolean) -> Unit,
     chargeToFull: ChargeToFullUiState? = null,
     onChargeToFull: () -> Unit = {},
     updatingChargeLimit: Boolean = false,
@@ -123,14 +123,12 @@ internal fun ChargingSettings(
         if (chargeToFull != null) {
             item { _, _ -> ChargeToFullControl(chargeToFull, onChargeToFull) }
         }
-        if (cacheDisconnectedBattery != null) {
-            styledToggle(
-                label = stringResource(R.string.keep_disconnected_battery),
-                description = stringResource(R.string.keep_disconnected_battery_description),
-                checked = cacheDisconnectedBattery,
-                onCheckedChange = onCacheDisconnectedBatteryChanged,
-            )
-        }
+        styledToggle(
+            label = stringResource(R.string.keep_disconnected_battery),
+            description = stringResource(R.string.keep_disconnected_battery_description),
+            checked = cacheDisconnectedBattery,
+            onCheckedChange = onCacheDisconnectedBatteryChanged,
+        )
     }
 }
 

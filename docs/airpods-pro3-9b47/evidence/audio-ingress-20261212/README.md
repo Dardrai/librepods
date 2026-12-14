@@ -97,4 +97,4 @@ source-clock reset and acoustic effects are not established.
 These distinctions are material. Accepted host controls, submitted internal
 commands, a controller success status, shared-stream ST5 and actual audible
 recovery are separate observations. None of these receipts is a live fault
-capture or a verified dongle stability fix.
+capture or a verified playback stability fix.

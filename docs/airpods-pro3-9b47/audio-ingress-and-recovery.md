@@ -77,8 +77,7 @@ packet with a fresh tracker/decoder initialization.
 This also leaves a distinction between protocol and user action: a music
 app's Pause button, AVRCP pause, USB silence, AVDTP SUSPEND and link closure
 are not interchangeable observations. The new result closes the named
-incoming signaling path. It does not show which signal the user's dongle or
-phone sends during a particular pause/resume sequence.
+incoming signaling path. It does not show which signal a host sends during a particular pause/resume sequence.
 
 **Evidence:** [AVDTP ingress, bindings and replay boundaries](evidence/audio-ingress-20261212/avdtp-ingress/FINDINGS.md).
 
@@ -234,8 +233,7 @@ are not validated as a recovery method by these results.
 
 ## Practical consequences and remaining questions
 
-These findings improve the protocol model without requiring a new dongle
-build. A stop-complete notification alone cannot certify that every lower
+A stop-complete notification alone cannot certify that every lower
 component stopped. A pending event alone cannot establish that its callback
 can run while disabled. And an accepted ReceiveBuffer value can have a
 controller-monitor effect without proving that the active source-clock

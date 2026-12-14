@@ -69,12 +69,10 @@ internal fun AccessibilitySettingsContent(ui: AppleUiState, navigateBack: (() ->
     setInt: (ControlCommandIdentifier, Int) -> Unit,
     setBoolean: (ControlCommandIdentifier, Boolean) -> Unit,
     setLoudSoundReduction: (Boolean) -> Unit = {},
-    canWriteControl: (ControlCommandIdentifier) -> Boolean = { true }, dongle: Boolean = false,
-    toneVolume: @Composable (() -> Unit)? = null, caseVolume: @Composable (() -> Unit)? = null,
     navigateToStemGestureSettings: (() -> Unit)? = null) {
     val state = ui.state
     val capabilities = AirPodsSpecs.getSpec(ui.metadata.model).baseCapabilities
-    val useGestureShortcut = !dongle && BaseCapability.STEM_CONFIG in capabilities && navigateToStemGestureSettings != null
+    val useGestureShortcut = BaseCapability.STEM_CONFIG in capabilities && navigateToStemGestureSettings != null
     fun value(id: ControlCommandIdentifier) = state.effectiveControl(id, ui.settings)?.firstOrNull()?.toInt()?.and(255)
     StyledScaffold(title = stringResource(R.string.accessibility), navigateBack = navigateBack) { top, bottom ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -82,32 +80,29 @@ internal fun AccessibilitySettingsContent(ui: AppleUiState, navigateBack: (() ->
             Spacer(Modifier.height(top))
             if (useGestureShortcut) StyledListItem(contentText = stringResource(R.string.stem_press_swipe_settings),
                 onClick = navigateToStemGestureSettings)
-            else StemPressTimingControls(ui, setInt, canWriteControl)
+            else StemPressTimingControls(ui, setInt)
             val oneBud = ControlCommandIdentifier.ONE_BUD_ANC_MODE
             StyledToggle(title = stringResource(R.string.noise_control),
                 label = stringResource(R.string.noise_cancellation_single_airpod),
                 description = stringResource(R.string.noise_cancellation_single_airpod_description),
-                checked = value(oneBud) == 1, enabled = canWriteControl(oneBud),
+                checked = value(oneBud) == 1,
                 onCheckedChange = { setBoolean(oneBud, it) })
-            if (!dongle && BaseCapability.LOUD_SOUND_REDUCTION in capabilities)
+            if (BaseCapability.LOUD_SOUND_REDUCTION in capabilities)
                 StyledToggle(label = stringResource(R.string.loud_sound_reduction),
                     description = stringResource(R.string.loud_sound_reduction_description),
                     checked = state.loudSoundReductionEnabled, enabled = ui.loudSoundReductionWritable,
                     onCheckedChange = setLoudSoundReduction)
             StyledListItem(contentText = stringResource(R.string.headphone_accommodations), onClick = navigateToHeadphoneAccommodations)
-            if (toneVolume != null) toneVolume() else {
-                val id = ControlCommandIdentifier.CHIME_VOLUME
-                StyledSlider(label = stringResource(R.string.tone_volume), description = stringResource(R.string.tone_volume_description),
-                    value = value(id)?.toFloat() ?: 75f, valueRange = 0f..100f, snapPoints = listOf(75f), independent = true,
-                    enabled = canWriteControl(id), startImageVector = LocalIcons.current.SpeakerMin, endImageVector = LocalIcons.current.SpeakerMax,
-                    onValueChange = { setInt(id, it.roundToInt()) })
-            }
-            if (!useGestureShortcut) StemVolumeSwipeControls(ui, setInt, setBoolean, canWriteControl)
+            val id = ControlCommandIdentifier.CHIME_VOLUME
+            StyledSlider(label = stringResource(R.string.tone_volume), description = stringResource(R.string.tone_volume_description),
+                value = value(id)?.toFloat() ?: 75f, valueRange = 0f..100f, snapPoints = listOf(75f), independent = true,
+                startImageVector = LocalIcons.current.SpeakerMin, endImageVector = LocalIcons.current.SpeakerMax,
+                onValueChange = { setInt(id, it.roundToInt()) })
+            if (!useGestureShortcut) StemVolumeSwipeControls(ui, setInt, setBoolean)
             val sounds = ControlCommandIdentifier.IN_CASE_TONE_CONFIG
-            if (state.effectiveControl(sounds, ui.settings) != null || dongle) {
-                StyledToggle(label = stringResource(R.string.dongle_case_sounds), checked = value(sounds) == 1,
-                    enabled = canWriteControl(sounds), onCheckedChange = { setBoolean(sounds, it) })
-                caseVolume?.invoke()
+            if (state.effectiveControl(sounds, ui.settings) != null) {
+                StyledToggle(label = stringResource(R.string.charging_case_sounds), checked = value(sounds) == 1,
+                    onCheckedChange = { setBoolean(sounds, it) })
             }
             Spacer(Modifier.height(bottom))
         }

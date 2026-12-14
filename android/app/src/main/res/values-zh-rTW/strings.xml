@@ -53,7 +53,6 @@
     <string name="qs_click_behavior_dialog_desc">輕觸時顯示聽覺模式對話方塊。</string>
     <string name="qs_click_behavior_cycle_desc">輕觸時循環切換模式。</string>
     <string name="developer_options_header">開發人員</string>
-    <string name="more_settings_title">開啟 AirPods 設定</string>
     <string name="more_settings_subtitle">管理 AirPods 功能與偏好設定</string>
     <string name="ear_detection">自動耳朵偵測</string>
     <string name="auto_play">自動播放</string>
@@ -188,9 +187,6 @@
     <string name="att_manager_is_null_try_reconnecting">ATT Manager 為空值，請嘗試重新連線。</string>
     <string name="permissions_required">需要以下權限才能使用此應用程式。請授權以繼續。</string>
     <string name="shake_your_head_or_nod">搖頭或點頭！</string>
-    <string name="root_access_required">需要 Root 權限</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">此應用程式需要 Root 權限才能 Hook 藍牙程式庫</string>
-    <string name="root_access_denied">Root 權限被拒絕。請授權 Root 權限。</string>
     <string name="troubleshooting_steps">疑難排解步驟</string>
     <string name="hearing_test_value_instruction">請輸入 dbHL 中的損失值</string>
     <string name="about">關於</string>
@@ -220,8 +216,13 @@
     <string name="bypass_compatibility_check">略過相容性檢查</string>
     <string name="bypass_compatiblity_check_confirmation">你確定你的裝置原生支援或已啟用 Xposed 模組嗎？</string>
     <string name="not_supported">不支援</string>
-    <string name="check_the_repository_for_more_info">請查看儲存庫以獲取更多資訊。</string>
+    <string name="check_the_repository_for_more_info">
+        舊版 Android 的藍牙錯誤可能會導致 AirPods 無法接受控制指令，即使音樂能正常播放。
+        \n\nAndroid 17 以上版本可免 Root 使用 LibrePods。Android 16 支援 OxygenOS 16、ColorOS 16、realme UI 7，以及已安裝最新 Google Play 系統更新的 QPR3 版 Pixel。
+        \n\n受影響的裝置需要 Root 權限，並在 Xposed 中為藍牙啟用 LibrePods 模組。Shizuku 和略過相容性檢查都無法修正此錯誤。
+    </string>
     <string name="eq_low">低頻</string>
     <string name="eq_mid">中頻</string>
     <string name="eq_high">高頻</string>
+    <string name="charging_case_sounds">充電盒提示音</string>
 </resources>

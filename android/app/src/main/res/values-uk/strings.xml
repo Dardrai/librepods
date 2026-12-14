@@ -53,7 +53,6 @@
     <string name="qs_click_behavior_dialog_desc">Показати діалог шумоконтролю при натисканні.</string>
     <string name="qs_click_behavior_cycle_desc">Перемикатися між режимами при натисканні.</string>
     <string name="developer_options_header">Розробник</string>
-    <string name="more_settings_title">Відкрити Налаштування AirPods</string>
     <string name="more_settings_subtitle">Керуйте функціями та налаштуваннями AirPods</string>
     <string name="ear_detection">Автоматичне Розпізнавання Вуха</string>
     <string name="auto_play">Автовідтворення</string>
@@ -186,9 +185,6 @@
     <string name="att_manager_is_null_try_reconnecting">Менеджер АТТ відсутній, спробуйте перепідключитися.</string>
     <string name="permissions_required">Для використання додатку потрібні наступні дозволи. Будь ласка, надайте їх, щоб продовжити.</string>
     <string name="shake_your_head_or_nod">Похитайте головою або кивніть!</string>
-    <string name="root_access_required">Потрібен Root-доступ</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Цей додаток потребує root-доступу, щоб підключитися до бібліотеки Bluetooth</string>
-    <string name="root_access_denied">Root-доступ було відмовлено. Будь ласка, надайте root-дозволи.</string>
     <string name="troubleshooting_steps">Кроки Усунення Несправностей</string>
     <string name="hearing_test_value_instruction">Будь ласка, введіть значення втрат у дБНС</string>
     <string name="about">Про додаток</string>
@@ -211,4 +207,5 @@
     <string name="eq_low">Низькі</string>
     <string name="eq_mid">Середні</string>
     <string name="eq_high">Високі</string>
+    <string name="charging_case_sounds">Звуки зарядного кейса</string>
 </resources>

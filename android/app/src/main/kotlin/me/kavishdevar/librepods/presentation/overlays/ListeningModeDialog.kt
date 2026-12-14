@@ -80,7 +80,6 @@ import me.kavishdevar.librepods.core.devices.BaseCapability
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.SettingsReadStatus
 import me.kavishdevar.librepods.core.devices.offListeningModeAvailable
-import me.kavishdevar.librepods.dongle.DongleController
 import me.kavishdevar.librepods.presentation.components.apple.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
@@ -89,12 +88,6 @@ import me.kavishdevar.librepods.services.LibrePodsService
 /** Uses the clicked tile's dialog token, without starting an app task or requesting overlay access. */
 class ListeningModeDialog(context: Context, private val address: MacAddress) :
     ComponentDialog(context, R.style.Theme_LibrePods_ListeningMode) {
-    internal constructor(context: Context, target: DongleListeningTarget) : this(context, target.macAddress) {
-        dongleTarget = target
-    }
-
-    private var dongleTarget: DongleListeningTarget? = null
-    private var observedDongle: DongleController? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var connection: ServiceConnection? = null
     private var bound = false
@@ -183,21 +176,6 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
                 val connected = (binder as? LibrePodsService.LocalBinder)?.getService()
                 if (connected == null) { freezePresentation(); return }
                 service = connected
-                val dongle = dongleTarget
-                if (dongle != null) {
-                    val controller = connected.dongleControls
-                    if (!dongle.isCurrent(controller)) { freezePresentation(); return }
-                    observedDongle = controller
-                    controller.controlsVisible(true, owner = pickerToken)
-                    observation = scope.launch {
-                        val edits = combine(listOf(0x0d, 0x2e, 0x0a, 0x26, 0x28).map { controller.liveSettingEditor(it).state }) { it.toList() }
-                        combine(controller.state, edits, controller.liveGameModeEditor().state) { _, _, _ -> dongle.snapshot() }
-                            .collect { current ->
-                                if (current == null) freezePresentation() else { frozen = false; snapshot = current }
-                            }
-                    }
-                    return
-                }
                 observation = scope.launch {
                     connected.devices.collectLatest { devices ->
                         val device = devices[address] as? AppleDevice
@@ -231,13 +209,13 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
                         val gameAndIdentity = combine(game, spatial, protectedAccess) { gameState, spatialState, supported ->
                             Triple(gameState, supported, spatialState)
                         }
-                        val extra = combine(gameAndIdentity, connected.dongleControls.state, quickPending, controls.changes, gameChoices.state) { gameState, dongle, pending, _, _ ->
-                            Triple(gameState, dongle.usesDongleListeningControls, pending)
+                        val extra = combine(gameAndIdentity, quickPending, controls.changes, gameChoices.state) { gameState, pending, _, _ ->
+                            gameState to pending
                         }
                         combine(device.connectionState, device.state, device.settings, device.metadata,
-                            extra) { connection, state, settings, metadata, (gameAndAccess, dongle, pending) ->
+                            extra) { connection, state, settings, metadata, (gameAndAccess, pending) ->
                             val (gameState, protectedAccess, spatialState) = gameAndAccess
-                            if (dongle || connection != ConnectionState.CONNECTED || !supportsListening(metadata)) null
+                            if (connection != ConnectionState.CONNECTED || !supportsListening(metadata)) null
                             else {
                                 controls.observe()
                                 gameChoices.observe()
@@ -281,18 +259,7 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
     internal fun writeControl(identifier: ControlCommandIdentifier, value: Int): Boolean {
         if (!isShowing || !bound || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
         if (quickPending.value.isNotEmpty()) return false
-        dongleTarget?.let { target ->
-            val controller = service?.dongleControls ?: return false
-            if (!target.isCurrent(controller)) return false
-            val current = target.snapshot() ?: return false
-            if (!validSelection(current, identifier, value)) return false
-            return reportWrite(target.write(identifier, value))
-        }
-        val device = owner ?: return false
-        val targetAddress = address
-        val current = service?.devices?.value?.get(targetAddress)
-        if (current !== device || device.connectionState.value != ConnectionState.CONNECTED ||
-            !supportsListening(device.metadata.value) || service?.dongleControls?.state?.value?.usesDongleListeningControls == true) return false
+        val device = currentNativeDevice() ?: return false
         val controls = nativeControls ?: return false
         val state = ListeningModeSnapshot(device.metadata.value, controls.displayState(device.state.value), device.settings.value)
         if (!validSelection(state, identifier, value)) return false
@@ -301,10 +268,6 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
 
     internal fun writeQuickSetting(setting: QuickSetting, enabled: Boolean): Boolean {
         if (!isShowing || !bound || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
-        dongleTarget?.let { target ->
-            val controller = service?.dongleControls ?: return false
-            return target.isCurrent(controller) && reportQuickWrite(target.write(setting, enabled))
-        }
         val device = currentNativeDevice() ?: return false
         val controls = nativeControls ?: return false
         val application = context.applicationContext as LibrePodsApplication
@@ -388,8 +351,7 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
     private fun currentNativeDevice(): AppleDevice? {
         val device = owner ?: return null
         return device.takeIf { service?.devices?.value?.get(address) === it &&
-            it.connectionState.value == ConnectionState.CONNECTED && supportsListening(it.metadata.value) &&
-            service?.dongleControls?.state?.value?.usesDongleListeningControls != true }
+            it.connectionState.value == ConnectionState.CONNECTED && supportsListening(it.metadata.value) }
     }
 
     private fun validSelection(state: ListeningModeSnapshot, identifier: ControlCommandIdentifier, value: Int) =
@@ -464,8 +426,6 @@ class ListeningModeDialog(context: Context, private val address: MacAddress) :
         connection = null
         observation?.cancel()
         observation = null
-        observedDongle?.controlsVisible(false, owner = pickerToken)
-        observedDongle = null
         service = null
         nativeControls = null
         nativeGameChoices = null

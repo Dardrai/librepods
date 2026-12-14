@@ -56,7 +56,7 @@ class TransparencyControlsTest {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     TransparencyControls(source.value, session.value, revision = revision.value,
                         writable = writable.value, canEnable = true,
-                        transportAvailable = true, result = null,
+                        transportAvailable = true,
                         onEdit = { transform ->
                             val expected = source.value.copyOf()
                             transform(expected)?.let { requested ->

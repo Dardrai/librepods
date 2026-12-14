@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -99,10 +100,19 @@ class AacpServiceDisconnectTest {
                 val available = CountDownLatch(1)
                 try {
                     synchronized(socket) {
+                        // Class loading can briefly block the thread on a different monitor.
+                        val threads = ManagementFactory.getThreadMXBean()
+                        val socketId = System.identityHashCode(socket)
+                        val ownerId = Thread.currentThread().threadId()
+                        fun waitingForSocket(): Boolean {
+                            val info = threads.getThreadInfo(swap.threadId()) ?: return false
+                            return info.threadState == Thread.State.BLOCKED && info.lockOwnerId == ownerId &&
+                                info.lockInfo?.identityHashCode == socketId
+                        }
                         swap.start()
                         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-                        while (swap.state != Thread.State.BLOCKED && swap.isAlive && System.nanoTime() < until) Thread.yield()
-                        assertEquals(Thread.State.BLOCKED, swap.state)
+                        while (swap.isAlive && !waitingForSocket() && System.nanoTime() < until) Thread.sleep(1)
+                        assertTrue("Role change must wait on the settings socket", waitingForSocket())
                         // Probe from a third thread so a regression fails with a timeout instead of deadlocking the suite.
                         thread { synchronized(manager) { available.countDown() } }
                         assertTrue("Role change held the manager while waiting for the socket", available.await(2, TimeUnit.SECONDS))

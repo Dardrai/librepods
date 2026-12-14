@@ -1,10 +1,8 @@
 # Sensor protocol contract v1
 
-NTPods and LibrePods Android share this contract for the opt-in native AACP sensor
-path. Both repositories carry identical `sensor-wire-v1.json` fixtures and this
-document; update both copies together. Each implementation tests its local copy,
-without requiring another checkout or a network connection. Audio, volume,
-handover, microphone transport and dongle HID are separate contracts.
+LibrePods reads sensor reports over the AirPods control connection (AACP).
+The [wire fixtures](core/src/test/resources/sensor-wire-v1.json) let you check
+packet decoding without connecting to a device.
 
 ## Supported transports
 
@@ -85,12 +83,8 @@ cross-model conversion is applied.
 An unknown inner time can use a valid positive RemoteHID transport time. Never
 replace a known inner time. Missing counter/time does not imply a fresh sample.
 
-Windows horizontal/vertical events and Android's historical
-`HeadTracking.acceleration` flow stay compatible: these are gyro channels 1 and 2,
-not physical linear acceleration. Android adds an accurately named
-`angularVelocity` alias and full `motion` flow; Windows adds optional `motion` to
-its existing event. Events without it remain valid. Existing gesture thresholds
-are unchanged.
+The historical Android flow named `HeadTracking.acceleration` carries gyro channels 1
+and 2. Use `angularVelocity` for that pair or `motion` for a full report.
 
 AP3-only helpers reconstruct the positive-w quaternion from the Q15 vector;
 identity is valid, squared norm above 1.01 is rejected, and small overshoot is
@@ -125,30 +119,20 @@ Android's debug interval now updates the active owned stream, persisting only
 after success. Requests are whole milliseconds from 20..1000 ms; legacy WX is
 clamped to at least 40 ms. Opening the screen does not send the initial slider
 value. Old preferences were never applied, so an explicit-choice marker preserves
-current defaults. Windows keeps the fixed intervals above. No 200 Hz default is
-introduced.
+current defaults.
 
-## MTU and dongle boundary
+## Report sizes
 
 The public AP3 MTU-672 capture contains three announcements up to 649 bytes; the
 MTU-2582 capture contains eight up to 892 bytes (motion frame 833). This does not
-establish 2582 as a minimum. Windows receive MTU 1691 already fits every supplied
-frame. The dongle declares AACP 4096, but its HCI buffers cap actual receive MTU at
-1691, also enough for these frames. Android's negotiated MTU and first-success
-Apple identity requirements have not been measured by this change. MTU, audio
-buffers and identity policy are unchanged.
-
-Current dongle HID does not expose this motion model. This patch adds no sensor
-capability bit or firmware subscription. A future bridge must explicitly own a
-stream, return generation/freshness, stop on owner loss and demonstrate audio/mic
-coexistence. Native parser support does not imply dongle motion support.
+establish 2582 as a minimum. Check the negotiated receive MTU against the
+largest descriptor in the catalog before diagnosing a missing sensor.
 
 ## Fixtures, attribution and limits
 
 Fixture v1 SHA-256:
 `6955f5f7a39b8db636e1a31b15441b2b617c6532b766a12172a74941c4cc461c`.
-Locations: NTPods `windows/daemon/tests/fixtures/sensor-wire-v1.json`; LibrePods
-`android/core/src/test/resources/sensor-wire-v1.json`.
+Location: `android/core/src/test/resources/sensor-wire-v1.json`.
 
 Public announcement evidence comes from [MousePods](https://github.com/starman-tech/mousepods/tree/79736c79ae5f86d62a137e5747b658431b8c3d9e),
 by Matteo Gaudioso (starman-tech), pinned commit

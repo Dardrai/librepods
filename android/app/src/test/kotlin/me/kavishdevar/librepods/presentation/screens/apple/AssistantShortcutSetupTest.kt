@@ -85,15 +85,12 @@ class AssistantShortcutSetupTest {
         compose.onNodeWithTag("stem-assistant-test").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun unavailableDongleAssistantDoesNotOfferPhoneAssistantSetup() {
-        var available by mutableStateOf(false)
+    @Test fun longPressAssistantOffersPhoneAssistantSetup() {
         compose.setContent { LibrePodsTheme(designSystem = DesignSystem.Apple) {
             LongPressSettings(AppleUiState(settings = AppleSettings(leftLongPressAction = StemAction.DIGITAL_ASSISTANT)),
                 "left", connected = true, writing = false, navigateBack = {}, setAction = { _, _ -> },
-                applyCycle = { _, _ -> }, assistantAvailable = available)
+                applyCycle = { _, _ -> })
         } }
-        compose.onNodeWithTag("stem-assistant-setup").assertDoesNotExist()
-        compose.runOnIdle { available = true }
         compose.onNodeWithTag("stem-assistant-test").performScrollTo().assertIsDisplayed()
     }
 

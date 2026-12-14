@@ -24,7 +24,7 @@ tracker remains in `updt` with its scheduling words cleared.
 These are source-verified firmware paths and ordered executions of original
 instructions with controlled external replies. They are not a live fault
 capture, an asynchronous race test, or evidence that this failure caused the
-reported distorted audio. No runtime application or dongle change is included.
+reported distorted audio. The findings describe receiver behavior.
 
 ## 1. The installed reporter records errors in a diagnostic ring
 
@@ -214,7 +214,7 @@ A higher-level completion alone cannot distinguish the successful-stop and
 cancellation-error paths documented here. Conversely, these controlled error
 paths do not establish that the user's audio fault involves a failed hardware
 clear. The unresolved host playback mapping and an actual device trace remain
-necessary before changing recovery behavior in LibrePods or the dongle.
+necessary before changing recovery behavior in LibrePods.
 
 The original [lifecycle evidence](evidence/audio-lifecycle-20261211/README.md)
 remains unchanged and reproducible. The

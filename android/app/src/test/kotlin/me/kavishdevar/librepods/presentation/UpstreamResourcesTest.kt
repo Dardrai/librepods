@@ -40,10 +40,6 @@ class UpstreamResourcesTest {
                 assertNotEquals(context.getString(R.string.back), resources.getString(R.string.back))
                 assertEquals(context.getString(R.string.noise_cycle_shared_description), resources.getString(R.string.noise_cycle_shared_description))
                 assertEquals(context.getString(R.string.mute_unmute_notice), resources.getString(R.string.mute_unmute_notice))
-                for (count in listOf(0, 1, 2)) {
-                    val expectedAge = if (tag == "ja") "最後に検出: ${count}秒前" else "마지막 감지: ${count}초 전"
-                    assertEquals(expectedAge, resources.getQuantityString(R.plurals.dongle_finder_last, count, count))
-                }
             }
         }
     }

@@ -2,9 +2,6 @@ package me.kavishdevar.librepods.shizuku;
 
 import me.kavishdevar.librepods.shizuku.IPlaybackRecoveryOwner;
 import me.kavishdevar.librepods.shizuku.IHfpCallControl;
-import me.kavishdevar.librepods.shizuku.IUsbAbsoluteVolumePolicy;
-import me.kavishdevar.librepods.shizuku.IUsbAbsoluteVolumeEvents;
-import me.kavishdevar.librepods.shizuku.IUsbHidConnection;
 import me.kavishdevar.librepods.shizuku.IHeadTrackerEvents;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -14,9 +11,6 @@ interface IAudioBridge {
     boolean isMicrophonePrivacyBlocked() = 4;
     boolean confirmPairing(String address, IPlaybackRecoveryOwner owner) = 5;
     boolean connectNativePlayback(String address, IPlaybackRecoveryOwner owner) = 6;
-    boolean releaseNativePlayback(String address, IPlaybackRecoveryOwner owner) = 7;
-    boolean inspectNativePlayback(String address, IPlaybackRecoveryOwner owner) = 8;
-    int nativeCall(String address, IPlaybackRecoveryOwner owner, boolean connect) = 9;
     boolean pauseOwnedMedia(String address, IPlaybackRecoveryOwner owner) = 10;
     boolean finishOwnedMedia(IPlaybackRecoveryOwner owner, boolean resume) = 11;
     boolean ensureOwnBackgroundAudio() = 12;
@@ -34,17 +28,6 @@ interface IAudioBridge {
     Bundle communicationState(IPlaybackRecoveryOwner owner) = 21;
     Bundle finishCommunication(IPlaybackRecoveryOwner owner, boolean inputQuiet) = 22;
     Bundle inspectCallMedia(String address) = 23;
-    Bundle inspectUsbAbsoluteVolume(int audioDeviceId, String boardSerial) = 24;
-    Bundle startUsbAbsoluteVolume(IPlaybackRecoveryOwner owner, IUsbAbsoluteVolumePolicy policy,
-        IUsbAbsoluteVolumeEvents events, in Bundle proof) = 25;
-    Bundle renewUsbAbsoluteVolume(IPlaybackRecoveryOwner owner, in Bundle proof) = 26;
-    Bundle notifyUsbAbsoluteVolume(IPlaybackRecoveryOwner owner, in Bundle proof, long acknowledgedRequestSequence) = 27;
-    Bundle releaseUsbAbsoluteVolume(IPlaybackRecoveryOwner owner) = 28;
-    Bundle inspectUsbAbsoluteVolumePolicy(IUsbAbsoluteVolumePolicy policy, int audioDeviceId,
-        String boardSerial) = 29;
-    IUsbHidConnection openDongleHid(String deviceName, String boardSerial, int interfaceId,
-        IPlaybackRecoveryOwner owner) = 30;
-    Bundle inspectCompanionMedia(String address) = 31;
     Bundle inspectSpatialAudio(String address, IPlaybackRecoveryOwner owner) = 32;
     Bundle setFixedSpatialEnabled(String address, IPlaybackRecoveryOwner owner, boolean enabled) = 33;
     Bundle restoreSpatialAudio(String address, IPlaybackRecoveryOwner owner) = 34;

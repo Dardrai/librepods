@@ -53,7 +53,6 @@
     <string name="qs_click_behavior_dialog_desc">点按时显示聆听模式对话框。</string>
     <string name="qs_click_behavior_cycle_desc">点按时循环切换模式。</string>
     <string name="developer_options_header">开发者</string>
-    <string name="more_settings_title">打开 AirPods 设置</string>
     <string name="more_settings_subtitle">管理 AirPods 功能与偏好</string>
     <string name="ear_detection">自动人耳检测</string>
     <string name="auto_play">自动播放</string>
@@ -188,9 +187,6 @@
     <string name="att_manager_is_null_try_reconnecting">ATT 管理器为空，请尝试重新连接。</string>
     <string name="permissions_required">使用此应用需要以下权限。请授予它们以继续。</string>
     <string name="shake_your_head_or_nod">摇摇头或点点头！</string>
-    <string name="root_access_required">需要 Root 权限</string>
-    <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">此应用需要 Root 权限才能挂钩到蓝牙库</string>
-    <string name="root_access_denied">Root 权限被拒绝。请授予 Root 权限。</string>
     <string name="troubleshooting_steps">故障排查步骤</string>
     <string name="hearing_test_value_instruction">请输入以 dbHL 为单位的听力损失值</string>
     <string name="about">关于</string>
@@ -317,4 +313,5 @@
     <string name="eq_low">低频</string>
     <string name="eq_mid">中频</string>
     <string name="eq_high">高频</string>
+    <string name="charging_case_sounds">充电盒提示音</string>
 </resources>

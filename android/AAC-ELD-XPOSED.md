@@ -2,9 +2,8 @@
 
 **Current support is limited to up-to-date, rooted Google Pixels running
 Android 17.** The phone encodes music and sends it directly to the AirPods.
-This guide covers that route. See [Game Mode](GAME-MODE.md)
-for buffering, [high-quality communication](HQ-COMMUNICATION.md) for the
-microphone and [dongle setup](DONGLE.md) for a separate Pico encoder.
+See [Game Mode](GAME-MODE.md) for buffering and [High-Quality Calls](HQ-COMMUNICATION.md)
+for microphone routing.
 
 ## What you need
 
@@ -18,7 +17,7 @@ microphone and [dongle setup](DONGLE.md) for a separate Pico encoder.
 - **Codec opt-in.** Debug and Release APKs contain the encoder. The
   Bluetooth process checks `aac_eld_hook` at startup, defaulting to off.
   This is separate from Apple identity (`vendor_id_hook`), the Shizuku
-  grant and the dongle’s codec selector. For developers, the
+  grant and Android’s codec preference. For developers, the
   [opt-in tool](tools/eld-prototype-control/README.md) targets a matching,
   same-signed debug installation. It is not a switch for the public APK.
 - A peer that advertises compatible Apple capabilities and accepts the
@@ -52,14 +51,6 @@ current sink. LibrePods leaves the peer’s rate, sample-width and channel
 masks empty until it accepts compatible Apple capabilities or configuration.
 A rejected request preserves previously accepted state. An unrelated sink
 should never acquire ELD just because the phone supports it.
-
-An unavailable codec menu can have a separate cause. In one Pixel 10 to
-Pico relay check Android negotiated LHDC v5 at 48 kHz, 24-bit stereo while
-the HD audio and codec rows stayed disabled. The Pixel advertised only
-44.1 kHz SBC and the Pico only 48 kHz SBC. A reviewed Pixel 7 framework
-requires a selectable mandatory codec before accepting preferences. That
-is a plausible explanation for the Pixel 10 UI, still unverified on that
-specific framework.
 
 ## Codec and packet reference
 

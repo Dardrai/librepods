@@ -39,18 +39,15 @@ ownership guards. EQ graph controls retain their 18 dp visible dots inside 48 dp
 touch targets, with labeled range actions and keyboard adjustment in both themes.
 
 The listening-mode control keeps its segment geometry fixed for each drag, so
-mode echoes cannot move boundaries beneath the finger. Dongle screens and the
-Quick Settings picker display the same queued editor intent while received
-reports remain separate. Each visible screen, tile and picker owns its polling
-token; closing the shade must not stop an open picker's updates. A remembered
-but unplugged dongle does not hide a connected native device from the tile.
+mode echoes cannot move boundaries beneath the finger. The Quick Settings picker shows
+the latest requested value while waiting for the AirPods to confirm it.
 
 The expanded Quick Settings panel keeps that rail above the selected supported toggle
 controls, with two columns at regular phone widths and one column for narrow
 windows or enlarged text. Its height stays inside the available window and its
 content scrolls. Conversation Awareness, Automatic Ear Detection, Game Mode,
 Personalized Volume, Loud Sound Reduction, EN 352 Protection, Hearing Aid and Media Assist reuse
-the native or dongle writers. Listening mode, Adaptive strength and ordinary
+the same writers as the device screen. Listening mode, Adaptive strength and ordinary
 toggles update their displayed intent immediately while Bluetooth and preference
 writes run on IO through one ordered writer. Each control keeps one in-flight value and one replaceable unsent choice.
 Automatic Ear Detection uses the main screen's configured-choice precedence;
@@ -88,9 +85,7 @@ has no editing controls. Its local visibility preferences do not change device
 settings; all supported controls appear by default, and hidden controls leave no
 empty grid cells. The listening rail remains when every toggle is hidden.
 Filter support by the AirPods model and the current connection's actual feature
-support, independently of temporary read or write readiness. Native protected
-settings require an observed active Apple identity hook; dongles use their own
-capabilities. Game Mode visibility requires observed native backend support,
+support, independently of temporary read or write readiness. Protected toggles require an active Apple identity hook. Game Mode visibility requires observed native backend support,
 retained through temporary route loss. Preserve guarded Off recovery for an
 existing clinical mode, without offering unsupported modes an On action.
 

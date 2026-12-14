@@ -32,9 +32,6 @@ import me.kavishdevar.librepods.presentation.screens.DeviceListScreen
 import me.kavishdevar.librepods.presentation.screens.OpenSourceLicensesScreen
 import me.kavishdevar.librepods.presentation.screens.ReleaseNotesScreen
 import me.kavishdevar.librepods.presentation.screens.apple.HeadphoneAccommodationsScreen
-import me.kavishdevar.librepods.presentation.screens.apple.DongleAppleSettings
-import me.kavishdevar.librepods.presentation.screens.apple.DongleAccommodationsScreen
-import me.kavishdevar.librepods.presentation.screens.apple.DongleTransparencyScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AppleSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.apple.AudioDiagnosticsScreen
@@ -70,7 +67,6 @@ import me.kavishdevar.librepods.presentation.screens.onboarding.OnboardingScreen
 import me.kavishdevar.librepods.presentation.screens.settings.AppAccessibilitySettingsRoute
 import me.kavishdevar.librepods.presentation.screens.settings.AppAppearanceSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.settings.AppSettingsScreen
-import me.kavishdevar.librepods.presentation.screens.settings.DongleSettingsScreen
 import me.kavishdevar.librepods.presentation.screens.settings.BLESettingsScreenRoute
 import me.kavishdevar.librepods.presentation.screens.settings.IslandSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.settings.island.IslandCompactCustomizeRoute
@@ -159,7 +155,6 @@ fun RenderScreenContent(
             DeviceListScreen(
                 devices = devices,
                 navigateToAppSettings = { navigate(Screen.AppSettings) },
-                navigateToDongleSettings = { navigate(Screen.DongleAirPods()) },
                 navigateToDevice = { macAddress ->
                     when (devices[macAddress]) {
                         is AppleDevice -> navigate(Screen.AppleScreen(macAddress))
@@ -237,7 +232,6 @@ fun RenderScreenContent(
                 navigateToAppAppearanceScreen = { navigate(Screen.AppAppearance) },
                 navigateToAppAccessibilityScreen = { navigate(Screen.AppAccessibilitySettings) },
                 navigateToIslandSettingsScreen = { navigate(Screen.IslandSettings) },
-                navigateToDongleSettings = { navigate(Screen.DongleSettings) }
             )
         }
 
@@ -246,19 +240,6 @@ fun RenderScreenContent(
                 backStack.replaceIfCurrent(screen, Screen.AppSettings)
             }
         }
-
-        is Screen.DongleAirPods -> DongleAppleSettings(screen.page, screen.argument, navigateBack,
-            navigate = { page, argument -> navigate(Screen.DongleAirPods(page, argument)) },
-            navigateToDongleSettings = {
-                if (backStack.getOrNull(backStack.lastIndex - 1) == Screen.DongleSettings) navigateBack?.invoke()
-                else navigate(Screen.DongleSettings)
-            })
-        Screen.DongleSettings -> DongleSettingsScreen(navigateBack, {
-            if (backStack.getOrNull(backStack.lastIndex - 1) == Screen.DongleAirPods()) navigateBack?.invoke()
-            else navigate(Screen.DongleAirPods())
-        })
-        Screen.DongleAccommodations -> DongleAccommodationsScreen(navigateBack) { navigate(Screen.DongleTransparency) }
-        Screen.DongleTransparency -> DongleTransparencyScreen(navigateBack)
 
         is Screen.HeadTracking -> {
             val device = devices[screen.macAddress] as? AppleDevice ?: return
