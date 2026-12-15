@@ -36,6 +36,7 @@ internal class FirmwareUpdatePeer(val id: Int) {
     var ticketId = 0
     var ticket: ByteArray? = null
     var ticketDataSent = false
+        private set
 
     fun message(type: Int, body: ByteArray): ByteArray {
         sequence = sequence % 65535 + 1
@@ -52,6 +53,11 @@ internal class FirmwareUpdatePeer(val id: Int) {
         staged == offer.version -> FirmwareUpdatePhase.APPLYING
         staged.any { it != 0L } -> FirmwareUpdatePhase.DEFERRED
         else -> FirmwareUpdatePhase.OFFERED
+    }
+
+    fun recordTicketRange(offset: Long, count: Int) {
+        // The personalized response begins with an echo of the case's own challenge.
+        if (offset + count > requireNotNull(challenge).bytes.size) ticketDataSent = true
     }
 
     fun recordRange(offer: FirmwareOffer, offset: Long, count: Int): Boolean {

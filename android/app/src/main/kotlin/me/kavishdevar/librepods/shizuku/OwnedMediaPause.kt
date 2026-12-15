@@ -99,9 +99,9 @@ internal class OwnedMediaPause private constructor(private val context: Context,
             val player = sessions.firstOrNull() ?: return null
             if (sessions.count { it.packageName == player.packageName } != 1) return null
             val playback = player.playbackState ?: return null
-            if (playback.state != PlaybackState.STATE_PLAYING ||
-                player.playbackInfo?.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL ||
-                playback.actions and PlaybackState.ACTION_PAUSE == 0L ||
+            val canPause = playback.state == PlaybackState.STATE_PLAYING &&
+                playback.actions and PlaybackState.ACTION_PAUSE != 0L
+            if (!canPause || player.playbackInfo?.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL ||
                 !selectedPlayer(context, selected, player)) return null
             val lease = OwnedMediaPause(context, selected, owner, player)
             return try { if (lease.pause()) lease else { lease.close(); null } }

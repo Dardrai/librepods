@@ -527,12 +527,12 @@ class FirmwareUpdateSession(
         }
         noteProgress(peer)
         sendRange(peer, request, 0, bytes)
-        if (!closed && isFirmware) {
+        if (closed) return
+        if (isFirmware) {
             firmwareBytesSent += count
             firmwareRangeSent(peer, offset, count)
-        } else if (!closed && ticket != null && offset + count > requireNotNull(peer.challenge).bytes.size) {
-            // The personalized response begins with an echo of the case's own challenge.
-            peer.ticketDataSent = true
+        } else {
+            peer.recordTicketRange(offset, count)
         }
     }
 
