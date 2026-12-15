@@ -27,7 +27,8 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val startedNs get() = values[26]
     val startedMs get() = startedNs / 1_000_000
     val delayReceivedMs get() = values[28] / 1_000_000
-    val observedMs get() = values[29] / 1_000_000
+    val observedNs get() = values[29]
+    val observedMs get() = observedNs / 1_000_000
     val mediaCid get() = values[30].toInt()
     val aclHandle get() = values[31].toInt()
     val peer get() = ByteArray(6) { values[36 + it].toByte() }
@@ -94,7 +95,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
 
     fun isFreshStartAfter(before: NativeGameSnapshot) = sameMediaChannel(before) &&
         supported && streaming && encoderReady && !nativeSco && sameHost(before.peer) &&
-        startedMs > before.startedMs
+        startedNs > before.startedNs
 
     // Deliberately excludes peer identifiers and raw payloads from diagnostic logs.
     fun summary() = "supported=$supported busy=$busy phase=$phase serial=$serial error=$error " +

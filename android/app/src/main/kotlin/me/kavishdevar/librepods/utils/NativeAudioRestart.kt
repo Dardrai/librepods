@@ -9,7 +9,7 @@ import me.kavishdevar.librepods.utils.NativeGameModeController.AudioRecoveryResu
 /** Verify Stop and Start on the same channel in the same Bluetooth process. */
 internal suspend fun restartVerifiedAudio(
     peer: ByteArray,
-    preflightMs: Long,
+    preflightNs: Long,
     query: suspend () -> NativeGameTransportClient.Reply,
     ownsServer: (String?) -> Boolean,
     restartPlayback: suspend (() -> Boolean, suspend () -> Unit) -> Boolean,
@@ -46,13 +46,13 @@ internal suspend fun restartVerifiedAudio(
         }
 
     val before = waitForHost(1200) {
-        it.observedMs >= preflightMs && it.supported && !it.busy && !it.clockPending && it.clockSettled &&
-            !it.nativeSco && it.sameHost(peer) && it.encoderReady && it.streaming && it.startedMs > 0
+        it.observedNs >= preflightNs && it.supported && !it.busy && !it.clockPending && it.clockSettled &&
+            !it.nativeSco && it.sameHost(peer) && it.encoderReady && it.streaming && it.startedNs > 0
     } ?: return AudioRecoveryResult.NOT_AVAILABLE
     // The host query can cross a new receiver write or Start since the engine's last poll.
     if (!preflight(before, checkNotNull(server)) || !current()) return AudioRecoveryResult.NOT_AVAILABLE
     fun observeCycle(sample: NativeGameSnapshot): Boolean {
-        if (sample.observedMs < before.observedMs) return false
+        if (sample.observedNs < before.observedNs) return false
         if (sample.nativeSco || !sample.sameMediaChannel(before)) lost.set(true)
         return !lost.get()
     }
@@ -60,12 +60,15 @@ internal suspend fun restartVerifiedAudio(
     var stopped: NativeGameSnapshot? = null
     val resumed = restartPlayback(::current) {
         // Allow Android's A2DP standby delay before resuming the exact player.
-        stopped = waitForHost(5000) { observeCycle(it) && !it.streaming && it.startedMs == 0L }
+        // Invalidating a route can clear streaming without a new host observation.
+        stopped = waitForHost(5000) {
+            observeCycle(it) && it.observedNs > before.observedNs && !it.streaming && it.startedNs == 0L
+        }
     }
     val stop = stopped ?: return AudioRecoveryResult.UNCONFIRMED
     if (!resumed) return AudioRecoveryResult.UNCONFIRMED
     val started = waitForHost(2500) {
-        observeCycle(it) && it.isFreshStartAfter(before) && it.startedMs >= stop.observedMs
+        observeCycle(it) && it.isFreshStartAfter(before) && it.startedNs > stop.observedNs
     }
     return if (started != null && current()) AudioRecoveryResult.RESTARTED else AudioRecoveryResult.UNCONFIRMED
 }

@@ -1,6 +1,7 @@
 #ifndef MEDIACONTROLLER_H
 #define MEDIACONTROLLER_H
 
+#include <QHash>
 #include <QObject>
 #include <QTimer>
 #include "pulseaudiocontroller.h"
@@ -45,7 +46,6 @@ public:
 
   void play();
   void pause();
-  MediaState getCurrentMediaState() const;
 
 Q_SIGNALS:
   void mediaStateChanged(MediaState state);
@@ -56,9 +56,8 @@ private:
   QString getPreferredA2dpProfile();
   QString getAudioDeviceName();
   QTimer m_profileRetry{this};
-  QStringList getPlayingMediaPlayers();
 
-  QStringList pausedByAppServices;
+  QHash<QString, QString> pausedByAppServices;
   QString connectedDeviceMacAddress;
   EarDetectionBehavior earDetectionBehavior = PauseWhenOneRemoved;
   QString m_deviceOutputName;

@@ -60,7 +60,7 @@ works on other supported phones.
 
 ## Feature availability
 
-These tables cover [Android Pixel230](android/release-notes/2.0.0-alpha.1-pixel230.md)
+These tables cover [Android Pixel231](android/release-notes/2.0.0-alpha.1-pixel231.md)
 and the [Linux desktop app](linux/README.md). Check the [model guide](android/README.md#supported-airpods)
 for your AirPods. Firmware and permissions also affect which controls appear.
 
@@ -77,7 +77,8 @@ shown · **—** Unavailable
 | Rename AirPods | ✅ | ✅ | Change the name stored on the pair. |
 | Quick controls | ✅ | ✅ | Use Android Quick Settings and the battery widget, or the Linux tray and [command-line shortcuts](linux/README.md#listening-mode-shortcuts). |
 | [Stem assignments](docs/stem-controls.md#everyday-assignments) | ✅ | — | Set press actions for each ear, including while music is paused. |
-| Accessibility settings | ✅ | — | Adjust press speed, hold duration and volume swipe speed. Allow noise cancellation with a single AirPod. |
+| Accessibility settings | ✅ | — | Adjust press speed, hold duration and volume swipe speed. |
+| Noise cancellation with a single AirPod | ✅ | 🧪 | Linux sends the One Bud ANC command on compatible pairs. Earbud behavior still needs a listening check. |
 | Personalized Volume and sleep detection | ✅ | — | Enable automatic volume changes or pause media when you fall asleep on supported models. |
 | [App rules](docs/stem-controls.md#app-rules), scrolling and camera shutter | 🧪 | — | Grant Accessibility access for per-app rules, scrolling (Pro 3) and the Pixel Camera shutter. |
 | Head gestures | ✅ | — | Allow Phone access, then nod to answer or shake your head to decline. |

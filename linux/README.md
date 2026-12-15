@@ -44,8 +44,8 @@ Choose **Open** or **Settings** from the tray menu.
 
 The optional phone address belongs to the older cross-device integration.
 Leave it empty for a direct connection between your AirPods and Linux.
-The **One Bud ANC Mode** switch currently changes the displayed setting
-without sending the command to the AirPods.
+On compatible AirPods, **One Bud ANC Mode** requests noise cancellation
+when wearing a single AirPod.
 
 ## Listening mode shortcuts
 
@@ -83,8 +83,9 @@ monitor.bluez.properties = {
 ## Run the tests
 
 The device state and single-instance tests use Qt. The conversation volume
-test also needs `pulseaudio` and `pactl` (`pulseaudio-utils` on Debian or Ubuntu).
-It starts a temporary server with a virtual output.
+test needs `pulseaudio`, `pactl` and `dbus-run-session` (`pulseaudio`,
+`pulseaudio-utils` and `dbus-daemon` on Debian or Ubuntu). It runs a test
+player on a private session bus and uses a temporary virtual audio output.
 
 ```sh
 cmake -S linux -B linux/build -G Ninja -DBUILD_TESTING=ON

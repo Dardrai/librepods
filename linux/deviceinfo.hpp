@@ -21,7 +21,7 @@ class DeviceInfo : public QObject
     Q_PROPERTY(int adaptiveNoiseLevel READ adaptiveNoiseLevel WRITE setAdaptiveNoiseLevel NOTIFY adaptiveNoiseLevelChanged)
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY deviceNameChanged)
     Q_PROPERTY(Battery *battery READ getBattery CONSTANT)
-    Q_PROPERTY(bool oneBudANCMode READ oneBudANCMode WRITE setOneBudANCMode NOTIFY oneBudANCModeChanged)
+    Q_PROPERTY(bool oneBudANCMode READ oneBudANCMode NOTIFY oneBudANCModeChanged)
     Q_PROPERTY(AirPodsModel model READ model WRITE setModel NOTIFY modelChanged)
     Q_PROPERTY(bool adaptiveModeActive READ adaptiveModeActive NOTIFY noiseControlModeChangedInt)
     Q_PROPERTY(QString podIcon READ podIcon NOTIFY modelChanged)
@@ -186,6 +186,9 @@ public:
         m_battery->reset();
         setBatteryStatus("");
         setNoiseControlMode(NoiseControlMode::Off);
+        setOneBudANCMode(false);
+        setConversationalAwareness(false);
+        setAdaptiveNoiseLevel(50);
         setBluetoothAddress("");
         getEarDetection()->reset();
         setHearingAidReport(std::nullopt);

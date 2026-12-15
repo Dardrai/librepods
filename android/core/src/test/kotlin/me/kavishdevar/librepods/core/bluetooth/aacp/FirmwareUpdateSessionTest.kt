@@ -644,7 +644,7 @@ class FirmwareUpdateSessionTest {
         fun identifyBud(model: String) = f.info(0, model, 34, protocol = words(0, 5), activeMajor = 8)
         fun finishBud(): Int {
             val id = f.assetId(0)
-            f.range(0, id, 0, 44)
+            f.range(0, id, 244, 20)
             f.send(0, 9, words(id, 1))
             f.send(0, 0x0b, words(0, 6))
             assertEquals(FirmwareUpdatePhase.DEFERRED, f.phase(0))
@@ -669,7 +669,7 @@ class FirmwareUpdateSessionTest {
         assertTrue(f.writes.drop(before).none { it.type == 0x0a })
         assertFalse(f.session.allEndpointsFinished)
         val caseAsset = f.assetId(1)
-        f.range(1, caseAsset, 0, 44)
+        f.range(1, caseAsset, 244, 20)
         f.send(1, 9, words(caseAsset, 1))
         f.send(1, 0x0b, words(0, 1))
         assertTrue(f.session.allEndpointsFinished)
@@ -696,6 +696,7 @@ class FirmwareUpdateSessionTest {
                 assertTrue(f.writes.drop(before).none { it.type in setOf(5, 7, 0x0a) })
                 f.range(1, id, 34, 30)
                 assertArrayEquals(image.copyOfRange(34, 64), f.writes.last().body.copyOfRange(12, 42))
+                f.range(1, id, 244, 20)
                 f.send(1, 9, words(id, 1))
                 assertEquals(listOf(1), f.writes.filter { it.type == 0x0a }.map { it.peer })
             }
@@ -1210,6 +1211,9 @@ class FirmwareUpdateSessionTest {
         f.range(27, id, 34, 30)
         assertArrayEquals(response.body, f.writes.last().body)
         f.send(27, 9, words(id, 1))
+        assertTrue(f.writes.none { it.type == 10 })
+        f.range(27, id, 244, 20)
+        f.send(27, 9, words(id, 1))
         assertEquals(FirmwareUpdatePhase.APPLYING, f.phase(27))
         f.send(27, 9, words(id, 1))
         assertEquals(1, f.writes.count { it.type == 10 })
@@ -1274,6 +1278,8 @@ class FirmwareUpdateSessionTest {
         assertFalse(f.writes.any { it.type == 10 })
         f.range(0, id, 500, 35)
         assertArrayEquals(image.copyOfRange(500, 512), f.writes.last().body.copyOfRange(12, 24))
+        f.send(0, 9, words(id, 1))
+        assertFalse(f.writes.any { it.type == 10 })
         f.send(0, 9, words(id, 0x0202))
         assertEquals(FirmwareUpdatePhase.DECLINED, f.phase(0))
         val before = f.writes.size
@@ -1296,12 +1302,12 @@ class FirmwareUpdateSessionTest {
         val f = Fixture(caseOnly = true) { received, fw, done ->
             assertArrayEquals(challenge, received)
             challengeFirmware = fw
-            done(ticket)
+            done(challenge + ticket)
         }
         f.info(0, "A3064", 34, protocol = words(0, 5), activeMajor = 8)
         f.info(1, "A3122", 41, protocol = words(0, 5), activeMajor = 8)
         val fw = f.assetId(1)
-        f.range(1, fw, 0, 44)
+        f.range(1, fw, 244, 20)
         f.send(1, 5, challengeOffer(2, challenge.size))
         fun answerRequest() {
             val req = f.writes.last { it.peer == 1 && it.type == 6 }.body
@@ -1317,7 +1323,11 @@ class FirmwareUpdateSessionTest {
         assertNotEquals(fw, id)
         if (firmwareFirst) repeat(2) { f.send(1, 9, words(fw, 1)) }
         assertFalse(f.writes.any { it.type == 10 })
-        f.range(1, id, 5, 23)
+        f.send(1, 9, words(id, 1))
+        f.range(1, id, 0, 23)
+        f.send(1, 9, words(id, 1))
+        assertTrue(f.writes.none { it.type == 10 })
+        f.range(1, id, challenge.size + 5, 23)
         assertArrayEquals(ticket.copyOfRange(5, 28), f.writes.last().body.copyOfRange(12, 35))
         f.send(1, 9, words(id, 1))
         if (!firmwareFirst) {
@@ -1380,6 +1390,7 @@ class FirmwareUpdateSessionTest {
         f.send(1, 5, challengeOffer(2, 44))
         val req = f.writes.last { it.type == 6 }.body
         f.send(1, 7, words(0) + req + words(44) + ByteArray(44))
+        f.range(1, f.assetId(1), 44, 20)
         f.send(1, 9, words(f.assetId(1), 1))
         f.send(1, 5, challengeOffer(3, 44))
         assertEquals(1, signatures)
@@ -1418,6 +1429,7 @@ class FirmwareUpdateSessionTest {
         assertNotEquals(old, resumed)
         f.range(7, resumed, 44, 44)
         assertArrayEquals(image.copyOfRange(44, 88), f.writes.last().body.copyOfRange(12, 56))
+        f.range(7, resumed, 244, 20)
         f.send(7, 9, words(resumed, 1))
         f.send(7, 0x0b, words(0, 6))
         assertEquals(FirmwareUpdatePhase.DEFERRED, f.phase(7))

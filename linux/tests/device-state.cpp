@@ -27,13 +27,33 @@ int main()
     if (info.hearingAidReported()) qFatal("Contradictory status must remain unknown");
     info.setHearingAidReport(AirPodsPackets::HearingAid::parseState(ControlCommand::createCommand(0x2c, 1, 1)));
     if (!info.hearingAidEnabled()) qFatal("Missing Hearing Aid status");
+    namespace OneBud = AirPodsPackets::OneBudANCMode;
+    if (OneBud::ENABLED != ControlCommand::createCommand(0x1b, 1) ||
+        OneBud::DISABLED != ControlCommand::createCommand(0x1b, 2) ||
+        OneBud::parseState(OneBud::ENABLED) != true || OneBud::parseState(OneBud::DISABLED) != false ||
+        OneBud::parseState(OneBud::HEADER) || OneBud::parseState(AirPodsPackets::ConversationalAwareness::ENABLED))
+        qFatal("One Bud ANC must match its own complete control report");
+    if (info.metaObject()->property(info.metaObject()->indexOfProperty("oneBudANCMode")).isWritable())
+        qFatal("The switch must use the command sender");
+    info.setOneBudANCMode(true);
+    info.setConversationalAwareness(true);
+    info.setAdaptiveNoiseLevel(70);
     info.reset();
+    if (info.oneBudANCMode() || info.conversationalAwareness() || info.adaptiveNoiseLevel() != 50)
+        qFatal("Listening settings leaked across connections");
     if (info.hearingAidReported() || !info.bluetoothAddress().isEmpty() || info.reconnectTarget() != address)
         qFatal("Disconnect must clear live data and preserve only the confirmed target");
     DeviceInfo reopened;
     reopened.loadFromSettings(settings);
     if (reopened.reconnectTarget() != address || !reopened.bluetoothAddress().isEmpty() || reopened.hearingAidReported())
         qFatal("Saved target must not become an active route or a hearing setting");
+    namespace Pairing = AirPodsPackets::MagicPairing;
+    auto packet = Pairing::MAGIC_CLOUD_KEYS_HEADER + QByteArray::fromHex("01001000") + QByteArray(16, 0)
+        + QByteArray::fromHex("04001000") + QByteArray(16, 0);
+    if (!Pairing::parseMagicCloudKeysPacket(packet) || Pairing::parseMagicCloudKeysPacket(packet.chopped(1)))
+        qFatal("Partial pairing responses must not replace saved settings");
+    packet[27] = 0;
+    if (Pairing::parseMagicCloudKeysPacket(packet)) qFatal("Invalid second record accepted as a pair");
     Battery *battery = info.getBattery();
     info.getEarDetection()->overrideEarDetectionStatus(true, false);
     int changed = 0;

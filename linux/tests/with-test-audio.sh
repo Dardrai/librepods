@@ -11,7 +11,7 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf -- "$dir"' EXIT
 for _ in {1..100}; do
     if pactl info >/dev/null 2>&1; then
-        "$1"
+        dbus-run-session -- "$1"
         exit
     fi
     sleep 0.05

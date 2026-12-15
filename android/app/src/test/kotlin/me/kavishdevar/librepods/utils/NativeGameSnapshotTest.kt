@@ -196,6 +196,7 @@ class NativeGameSnapshotTest {
         var resumed = false
         var queries = 0
         var admitRestart = true
+        var staleStop = false
 
         fun report(started: Long, observed: Long) = NativeGameTransportClient.Reply(
             NativeGameTransportRules.OK, snapshot().apply {
@@ -207,12 +208,12 @@ class NativeGameSnapshotTest {
 
         suspend fun run(change: Restart.(Int) -> Unit = {}): AudioRecoveryResult {
             val epoch = interruptions
-            return restartVerifiedAudio(peer, 110, query = {
+            return restartVerifiedAudio(peer, 110_000_000, query = {
                 change(++queries)
                 when (queries) {
                     1 -> report(100, 110)
-                    2 -> report(0, 200)
-                    3 -> report(150, 210) // Prior Start, older than the observed Stop.
+                    2 -> report(0, if (staleStop) 110 else 200)
+                    3 -> if (staleStop) report(0, 200) else report(150, 210)
                     4 -> report(220, 230)
                     else -> error("Unexpected query")
                 }
@@ -234,6 +235,13 @@ class NativeGameSnapshotTest {
         assertEquals(AudioRecoveryResult.RESTARTED, route.run())
         assertEquals(4, route.queries)
         assertTrue(route.resumed)
+    }
+
+    @Test fun clearingStreamingWithoutANewHostObservationCannotResumePlayback() = runBlocking {
+        val route = Restart().apply { staleStop = true }
+        assertEquals(AudioRecoveryResult.RESTARTED, route.run {
+            if (it == 3) assertFalse(resumed)
+        })
     }
 
     @Test fun restartRechecksTheFreshRouteBeforePausingPlayback() = runBlocking {

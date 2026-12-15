@@ -95,12 +95,13 @@ internal class OwnedMediaPause private constructor(private val context: Context,
                 PackageManager.PERMISSION_GRANTED) { "Exact-player media access is unavailable" }
             val selected = A2dpRecoveryGuard(address).address
             if (!owner.isCurrent || !selectedRoute(context, selected)) return null
-            val player = context.getSystemService(MediaSessionManager::class.java).getActiveSessions(null).firstOrNull() ?: return null
-            if (context.getSystemService(MediaSessionManager::class.java).getActiveSessions(null)
-                    .count { it.packageName == player.packageName } != 1) return null
-            if (player.playbackState?.state != PlaybackState.STATE_PLAYING ||
+            val sessions = context.getSystemService(MediaSessionManager::class.java).getActiveSessions(null)
+            val player = sessions.firstOrNull() ?: return null
+            if (sessions.count { it.packageName == player.packageName } != 1) return null
+            val playback = player.playbackState ?: return null
+            if (playback.state != PlaybackState.STATE_PLAYING ||
                 player.playbackInfo?.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL ||
-                player.playbackState!!.actions and PlaybackState.ACTION_PAUSE == 0L ||
+                playback.actions and PlaybackState.ACTION_PAUSE == 0L ||
                 !selectedPlayer(context, selected, player)) return null
             val lease = OwnedMediaPause(context, selected, owner, player)
             return try { if (lease.pause()) lease else { lease.close(); null } }

@@ -243,7 +243,7 @@ ApplicationWindow {
                         visible: airPodsTrayApp.airpodsConnected
                         text: qsTr("One Bud ANC Mode")
                         checked: airPodsTrayApp.deviceInfo.oneBudANCMode
-                        onCheckedChanged: airPodsTrayApp.deviceInfo.oneBudANCMode = checked
+                        onToggled: airPodsTrayApp.setOneBudANCMode(checked)
 
                         ToolTip {
                             visible: parent.hovered

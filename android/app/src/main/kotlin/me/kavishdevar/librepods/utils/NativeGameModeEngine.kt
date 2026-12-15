@@ -25,7 +25,8 @@ internal data class GameNativeReceipt(
         baselineKnown && currentKnown && baseline == current
     fun hasExpectedFlush(legacyKeepBaseline: Boolean) = currentKnown &&
         if (keepFlushBaseline ?: legacyKeepBaseline) baselineKnown && current == baseline else current == 96
-    val nativeIdle get() = !busy && !holding && !restorePending && !clockPending && clockSettled
+    val clockNormal get() = !clockPending && clockPhase !in 2..3 && clockInterval == 10 && clockSettled
+    val nativeIdle get() = !busy && !holding && !restorePending && clockNormal
     fun needsNormal(previous: GameNativeReceipt?, nowMs: Long, interrupted: Boolean): Boolean {
         val newStream = routeValid && host.startedMs > 0 && previous?.sameReceiverRoute(this) != true
         val settling = nowMs - host.startedMs in 0 until NativeGameModePolicy.SETTLE_MS
@@ -281,8 +282,9 @@ internal class NativeGameModeEngine(private val ports: NativeGameModePorts,
                 return state(desired)
             remoteRestorePending = false
         }
-        nativeObligation = value != null && holdSerial > 0 && sameNativeOwner(value) &&
-            (value.holding || value.busy || value.restorePending || value.clockPending || value.clockPhase in 2..3)
+        // A missed poll cannot prove that the local clock is safe for microphone use.
+        if (value != null) nativeObligation = holdSerial > 0 && sameNativeOwner(value) &&
+            (value.holding || value.busy || value.restorePending || !value.clockNormal)
         val activeHold = stage == Stage.ACTIVE || stage == Stage.RETARGET
         val stoppedActive = activeHold && desired && eligible && !blocked && value != null &&
             !value.host.streaming && !value.host.scoOrMicrophone && sameNativeOwner(value) &&

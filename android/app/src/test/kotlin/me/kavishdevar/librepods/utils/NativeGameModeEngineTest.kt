@@ -35,7 +35,7 @@ class NativeGameModeEngineTest {
         var control = GameControlOwner(peer, 4, Any())
         var now = 1000L
         var value = GameNativeReceipt(NativeGameModePolicy.Host(peer, 7, 0, 1, 900, 1500,
-            true, true, true, true, true, false), supported = true, encoderGeneration = 9, acl = 64)
+            true, true, true, true, true, false), supported = true, encoderGeneration = 9, acl = 64, clockSettled = true)
         val effects = mutableListOf<String>()
         val clocks = mutableListOf<NativeGameModePolicy.Clock>()
         val dirtyBeforeWrites = mutableListOf<Boolean>()
@@ -1595,6 +1595,25 @@ class NativeGameModeEngineTest {
         assertTrue(f.effects.contains("target:150"))
         assertTrue(f.effects.contains("restore:12"))
         assertTrue(f.clocks.isEmpty())
+    }
+
+    @Test fun missingStatusAndAStillRunningEncoderCannotReleaseTheMicrophoneGate() = runBlocking {
+        val f = Fixture()
+        f.step()
+        f.step()
+        f.report(280)
+        f.step()
+        assertTrue(f.value.clockPending)
+        f.snapshotAvailable = false
+        f.step()
+        assertTrue(f.engine.nativeObligation)
+        f.snapshotAvailable = true
+        f.value = f.value.copy(clockSettled = false)
+        f.step(blocked = true)
+        assertTrue(f.engine.nativeObligation)
+        f.value = f.value.copy(clockSettled = true)
+        f.step(blocked = true)
+        assertFalse(f.engine.nativeObligation)
     }
 
     @Test fun equalFlushBaselineDoesNotRetireAnInFlightClockCancellation() = runBlocking {

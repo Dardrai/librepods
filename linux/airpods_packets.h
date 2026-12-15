@@ -192,25 +192,25 @@ namespace AirPodsPackets
             QByteArray magicAccEncKey;    // 16 bytes
         };
 
-        inline MagicCloudKeys parseMagicCloudKeysPacket(const QByteArray &data)
+        inline std::optional<MagicCloudKeys> parseMagicCloudKeysPacket(const QByteArray &data)
         {
             MagicCloudKeys keys;
 
             if (data.size() < 47 || !data.startsWith(MAGIC_CLOUD_KEYS_HEADER))
             {
-                return keys;
+                return std::nullopt;
             }
 
             int index = MAGIC_CLOUD_KEYS_HEADER.size();
 
             // First TLV block (MagicAccIRK)
             if (static_cast<quint8>(data.at(index)) != 0x01)
-                return keys;
+                return std::nullopt;
             index += 1;
 
             quint16 len1 = (static_cast<quint8>(data.at(index)) << 8) | static_cast<quint8>(data.at(index + 1));
             if (len1 != 16)
-                return keys;
+                return std::nullopt;
             index += 3; // Skip length (2 bytes) and reserved byte (1 byte)
 
             keys.magicAccIRK = data.mid(index, 16);
@@ -218,12 +218,12 @@ namespace AirPodsPackets
 
             // Second TLV block (MagicAccEncKey)
             if (static_cast<quint8>(data.at(index)) != 0x04)
-                return keys;
+                return std::nullopt;
             index += 1;
 
             quint16 len2 = (static_cast<quint8>(data.at(index)) << 8) | static_cast<quint8>(data.at(index + 1));
             if (len2 != 16)
-                return keys;
+                return std::nullopt;
             index += 3; // Skip length (2 bytes) and reserved byte (1 byte)
 
             keys.magicAccEncKey = data.mid(index, 16);

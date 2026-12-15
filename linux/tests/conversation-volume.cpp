@@ -1,11 +1,24 @@
 #include "media/mediacontroller.h"
 #include "logger.h"
 #include <QCoreApplication>
+#include <QDBusConnection>
 #include <QProcess>
 #include <QThread>
 #include <QTimer>
 
 Q_LOGGING_CATEGORY(librepods, "librepods")
+
+class TestPlayer : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.mpris.MediaPlayer2.Player")
+    Q_PROPERTY(QString PlaybackStatus MEMBER status)
+public:
+    QString status = "Playing";
+    int plays = 0;
+public slots:
+    void Pause() { status = "Paused"; }
+    void Play() { status = "Playing"; ++plays; }
+};
 
 static QByteArray pactl(const QStringList &args)
 {
@@ -36,6 +49,39 @@ int main(int argc, char **argv)
     const auto other = volume("other");
     MediaController media;
     media.setConnectedDeviceMacAddress(mac);
+    TestPlayer player;
+    auto bus = QDBusConnection::sessionBus();
+    if (!bus.registerService("org.mpris.MediaPlayer2.LibrePodsTest") ||
+        !bus.registerObject("/org/mpris/MediaPlayer2", &player,
+                            QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSlots))
+        qFatal("Missing test media player");
+    media.pause();
+    if (player.status != "Paused") qFatal("Failed to pause the playing session");
+    media.setConnectedDeviceMacAddress({});
+    media.setConnectedDeviceMacAddress(mac);
+    media.play();
+    if (player.plays) qFatal("Disconnect retained a pause from the old pair");
+    player.status = "Playing";
+    media.pause();
+    media.setEarDetectionBehavior(MediaController::Disabled);
+    media.setEarDetectionBehavior(MediaController::PauseWhenOneRemoved);
+    media.play();
+    if (player.plays) qFatal("Disabling ear detection retained an old pause");
+    player.status = "Playing";
+    media.pause();
+    player.status = "Stopped";
+    media.play();
+    if (player.plays) qFatal("A stopped player was restarted");
+    player.status = "Playing";
+    media.pause();
+    media.pause();
+    media.play();
+    media.play();
+    if (player.plays != 1) qFatal("Duplicate ear reports lost or repeated a successful pause");
+    media.pause();
+    if (!bus.unregisterService("org.mpris.MediaPlayer2.LibrePodsTest")) qFatal("Test player did not exit");
+    media.play();
+    if (player.plays != 1) qFatal("A retired player was restarted");
     auto *audio = media.findChild<PulseAudioController *>();
     if (!audio || audio->setCardProfile("absent", "a2dp-sink"))
         qFatal("A rejected profile switch must report failure");
@@ -115,3 +161,5 @@ int main(int argc, char **argv)
     event(8); // A negative lookup result must wake the PulseAudio waiter.
     if (volume("other") != other) qFatal("Missing AirPods affected another output");
 }
+
+#include "conversation-volume.moc"

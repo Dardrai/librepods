@@ -530,6 +530,9 @@ class FirmwareUpdateSession(
         if (!closed && isFirmware) {
             firmwareBytesSent += count
             firmwareRangeSent(peer, offset, count)
+        } else if (!closed && ticket != null && offset + count > requireNotNull(peer.challenge).bytes.size) {
+            // The personalized response begins with an echo of the case's own challenge.
+            peer.ticketDataSent = true
         }
     }
 
@@ -564,10 +567,10 @@ class FirmwareUpdateSession(
 
     private fun assetProcessed(peer: FirmwareUpdatePeer, id: Int) {
         if (id == peer.firmwareId) {
-            if (!peer.firmwareRangeSent) return
+            if (!peer.firmwareDataSent) return
             peer.firmwareProcessed = true
         } else {
-            if (peer.ticket == null) return
+            if (peer.ticket == null || !peer.ticketDataSent) return
             peer.ticket = null
             peer.challenge = null
             if (!peer.firmwareProcessed) publish(peer, FirmwareUpdatePhase.TRANSFERRING)

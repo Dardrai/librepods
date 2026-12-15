@@ -185,8 +185,8 @@ public slots:
         QByteArray packet = enabled ? AirPodsPackets::ConversationalAwareness::ENABLED
                                     : AirPodsPackets::ConversationalAwareness::DISABLED;
 
-        writePacketToSocket(packet, "Conversational awareness packet written: ");
-        m_deviceInfo->setConversationalAwareness(enabled);
+        if (writePacketToSocket(packet, "Conversational awareness packet written: "))
+            m_deviceInfo->setConversationalAwareness(enabled);
     }
 
     void setOneBudANCMode(bool enabled)
@@ -207,7 +207,7 @@ public slots:
         }
         else
         {
-            LOG_ERROR("Failed to send One Bud ANC mode command: socket not open");
+            LOG_ERROR("Failed to send One Bud ANC mode command");
         }
     }
 
@@ -239,8 +239,8 @@ public slots:
         if (m_deviceInfo->adaptiveNoiseLevel() != level && m_deviceInfo->adaptiveModeActive())
         {
             QByteArray packet = AirPodsPackets::AdaptiveNoise::getPacket(level);
-            writePacketToSocket(packet, "Adaptive noise level packet written: ");
-            m_deviceInfo->setAdaptiveNoiseLevel(level);
+            if (writePacketToSocket(packet, "Adaptive noise level packet written: "))
+                m_deviceInfo->setAdaptiveNoiseLevel(level);
         }
     }
 
@@ -270,7 +270,7 @@ public slots:
         }
         else
         {
-            LOG_ERROR("Failed to send rename command: socket not open");
+            LOG_ERROR("Failed to send rename command");
         }
     }
 
@@ -344,15 +344,14 @@ public slots:
 
     bool writePacketToSocket(const QByteArray &packet, const QString &logMessage)
     {
-        if (socket && socket->isOpen())
+        if (areAirpodsConnected() && !packet.isEmpty() && socket->write(packet) == packet.size())
         {
-            socket->write(packet);
             LOG_DEBUG(logMessage << packet.toHex());
             return true;
         }
         else
         {
-            LOG_ERROR("Socket is not open, cannot write packet");
+            LOG_ERROR("Could not queue the complete AirPods command");
             return false;
         }
     }
@@ -528,7 +527,7 @@ private slots:
         m_connectionRetries = retryCount;
         m_receivedBattery = false;
         if (device.address() != m_socketAddress) {
-            m_deviceInfo->setHearingAidReport(std::nullopt);
+            if (!m_socketAddress.isNull()) m_deviceInfo->reset();
             m_profileActivation.stop();
             mediaController->setConnectedDeviceMacAddress({});
         }
@@ -596,7 +595,7 @@ private slots:
 
     void parseData(const QByteArray &data)
     {
-        LOG_DEBUG("Received: " << data.toHex());
+        LOG_DEBUG("Received AirPods packet, bytes: " << data.size());
 
         if (data.startsWith(AirPodsPackets::Parse::HANDSHAKE_ACK))
         {
@@ -616,14 +615,10 @@ private slots:
         // Magic Cloud Keys Response
         else if (data.startsWith(AirPodsPackets::MagicPairing::MAGIC_CLOUD_KEYS_HEADER))
         {
-            auto keys = AirPodsPackets::MagicPairing::parseMagicCloudKeysPacket(data);
-            LOG_INFO("Received Magic Cloud Keys:");
-            LOG_INFO("MagicAccIRK: " << keys.magicAccIRK.toHex());
-            LOG_INFO("MagicAccEncKey: " << keys.magicAccEncKey.toHex());
-
-            // Store the keys
-            m_deviceInfo->setMagicAccIRK(keys.magicAccIRK);
-            m_deviceInfo->setMagicAccEncKey(keys.magicAccEncKey);
+            const auto keys = AirPodsPackets::MagicPairing::parseMagicCloudKeysPacket(data);
+            if (!keys) return;
+            m_deviceInfo->setMagicAccIRK(keys->magicAccIRK);
+            m_deviceInfo->setMagicAccEncKey(keys->magicAccEncKey);
             m_deviceInfo->saveToSettings(*m_settings);
         }
         // Get CA state
@@ -689,7 +684,7 @@ private slots:
         }
         else
         {
-            LOG_DEBUG("Unrecognized packet format: " << data.toHex());
+            LOG_DEBUG("Unrecognized AirPods packet");
         }
     }
 

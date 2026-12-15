@@ -139,7 +139,7 @@ class NativeGameModeController(
             return AudioRecoveryResult.NOT_AVAILABLE
         val peer = owner.peer.map(Int::toByte).toByteArray()
         val client = NativeGameTransportClient.get(device.context)
-        return restartVerifiedAudio(peer, SystemClock.elapsedRealtime(), client::query, client::ownsServer,
+        return restartVerifiedAudio(peer, SystemClock.elapsedRealtimeNanos(), client::query, client::ownsServer,
             restartPlayback, preflight = { sample, server ->
                 engineMutex.withLock { engine.canRequestRestart(owner, sample.receipt(server)) }
             }) {
@@ -170,11 +170,11 @@ class NativeGameModeController(
             withTimeoutOrNull(500) {
                 effectMutex.withLock {
                     var snapshot = ports.cancelClockUnchecked(hold)
-                    while (snapshot != null && (snapshot.clockPending || snapshot.clockInterval != 10)) {
+                    while (snapshot != null && !snapshot.clockNormal) {
                         delay(20)
                         snapshot = ports.pollUnchecked(hold)
                     }
-                    snapshot != null && !snapshot.clockPending && snapshot.clockInterval == 10
+                    snapshot != null
                 }
             } == true
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }

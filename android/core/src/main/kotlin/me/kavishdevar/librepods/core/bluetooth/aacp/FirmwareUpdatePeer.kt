@@ -35,6 +35,7 @@ internal class FirmwareUpdatePeer(val id: Int) {
     var challenge: FirmwareSigningChallenge? = null
     var ticketId = 0
     var ticket: ByteArray? = null
+    var ticketDataSent = false
 
     fun message(type: Int, body: ByteArray): ByteArray {
         sequence = sequence % 65535 + 1

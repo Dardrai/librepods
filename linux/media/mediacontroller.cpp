@@ -6,7 +6,7 @@
 #include "pulseaudiocontroller.h"
 
 #include <QDebug>
-#include <QRegularExpression>
+#include <utility>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 
@@ -31,9 +31,10 @@ void MediaController::handleEarDetection(EarDetection *earDetection)
   bool primaryInEar = earDetection->isPrimaryInEar();
   bool secondaryInEar = earDetection->isSecondaryInEar();
 
+  const bool activeOutput = isActiveOutputDeviceAirPods();
   LOG_DEBUG("Ear detection status: primaryInEar="
             << primaryInEar << ", secondaryInEar=" << secondaryInEar
-            << ", isAirPodsActive=" << isActiveOutputDeviceAirPods());
+            << ", isAirPodsActive=" << activeOutput);
 
   // First handle playback pausing based on selected behavior
   bool shouldPause = false;
@@ -50,14 +51,7 @@ void MediaController::handleEarDetection(EarDetection *earDetection)
     shouldResume = primaryInEar || secondaryInEar;
   }
 
-  if (shouldPause && isActiveOutputDeviceAirPods())
-  {
-    if (getCurrentMediaState() == Playing)
-    {
-      LOG_DEBUG("Pausing playback for ear detection");
-      pause();
-    }
-  }
+  if (shouldPause && activeOutput) pause();
 
   // Then handle device profile switching
   if (primaryInEar || secondaryInEar)
@@ -80,6 +74,7 @@ void MediaController::handleEarDetection(EarDetection *earDetection)
 
 void MediaController::setEarDetectionBehavior(EarDetectionBehavior behavior)
 {
+  if (behavior == Disabled) pausedByAppServices.clear();
   earDetectionBehavior = behavior;
   LOG_INFO("Set ear detection behavior to: " << behavior);
 }
@@ -182,6 +177,7 @@ void MediaController::removeAudioOutputDevice() {
 
 void MediaController::setConnectedDeviceMacAddress(const QString &macAddress) {
   if (connectedDeviceMacAddress != macAddress) {
+    pausedByAppServices.clear();
     m_profileRetry.stop();
     endConversation();
   }
@@ -202,46 +198,6 @@ MediaController::MediaState MediaController::mediaStateFromPlayerctlOutput(
   }
 }
 
-MediaController::MediaState MediaController::getCurrentMediaState() const
-{
-  return mediaStateFromPlayerctlOutput(PlayerStatusWatcher::getCurrentPlaybackStatus(""));
-}
-
-QStringList MediaController::getPlayingMediaPlayers()
-{
-  QStringList playingServices;
-  QDBusConnection bus = QDBusConnection::sessionBus();
-
-  QStringList services = bus.interface()->registeredServiceNames().value();
-  for (const QString &service : services)
-  {
-    if (!service.startsWith("org.mpris.MediaPlayer2."))
-    {
-      continue;
-    }
-
-    QDBusInterface playerInterface(
-        service,
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        bus);
-
-    if (!playerInterface.isValid())
-    {
-      continue;
-    }
-
-    QVariant playbackStatus = playerInterface.property("PlaybackStatus");
-    if (playbackStatus.isValid() && playbackStatus.toString() == "Playing")
-    {
-      playingServices << service;
-      LOG_DEBUG("Found playing service: " << service);
-    }
-  }
-
-  return playingServices;
-}
-
 void MediaController::play()
 {
   if (pausedByAppServices.isEmpty())
@@ -251,12 +207,15 @@ void MediaController::play()
   }
 
   QDBusConnection bus = QDBusConnection::sessionBus();
+  if (!bus.interface()) return;
   int resumedCount = 0;
 
-  for (const QString &service : pausedByAppServices)
+  const auto paused = std::exchange(pausedByAppServices, {});
+  for (const auto &[service, owner] : paused.asKeyValueRange())
   {
+    if (bus.interface()->serviceOwner(service).value() != owner) continue;
     QDBusInterface playerInterface(
-        service,
+        owner,
         "/org/mpris/MediaPlayer2",
         "org.mpris.MediaPlayer2.Player",
         bus);
@@ -267,6 +226,7 @@ void MediaController::play()
       continue;
     }
 
+    if (playerInterface.property("PlaybackStatus").toString() != "Paused") continue;
     QDBusReply<void> reply = playerInterface.call("Play");
     if (reply.isValid())
     {
@@ -275,6 +235,7 @@ void MediaController::play()
     }
     else
     {
+      pausedByAppServices.insert(service, owner);
       LOG_ERROR("Failed to resume " << service << ": " << reply.error().message());
     }
   }
@@ -282,20 +243,14 @@ void MediaController::play()
   if (resumedCount > 0)
   {
     LOG_INFO("Resumed " << resumedCount << " media player(s) via DBus");
-    pausedByAppServices.clear();
-  }
-  else
-  {
-    LOG_ERROR("Failed to resume any media players via DBus");
   }
 }
 
 void MediaController::pause()
 {
   QDBusConnection bus = QDBusConnection::sessionBus();
-  QStringList services = bus.interface()->registeredServiceNames().value();
-
-  pausedByAppServices.clear();
+  if (!bus.interface()) return;
+  const auto services = bus.interface()->registeredServiceNames().value();
   int pausedCount = 0;
 
   for (const QString &service : services)
@@ -305,16 +260,11 @@ void MediaController::pause()
       continue;
     }
 
-    QDBusInterface playerInterface(
-        service,
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        bus);
-
-    if (!playerInterface.isValid())
-    {
-      continue;
-    }
+    // A restarted player can register the same service name under a new owner.
+    const auto owner = bus.interface()->serviceOwner(service).value();
+    if (owner.isEmpty()) continue;
+    QDBusInterface playerInterface(owner, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", bus);
+    if (!playerInterface.isValid()) continue;
 
     QVariant playbackStatus = playerInterface.property("PlaybackStatus");
     LOG_DEBUG("PlaybackStatus for " << service << ": " << playbackStatus.toString());
@@ -328,7 +278,7 @@ void MediaController::pause()
     if (reply.isValid())
     {
       LOG_INFO("Paused playback for: " << service);
-      pausedByAppServices << service;
+      pausedByAppServices.insert(service, owner);
       pausedCount++;
     }
     else
