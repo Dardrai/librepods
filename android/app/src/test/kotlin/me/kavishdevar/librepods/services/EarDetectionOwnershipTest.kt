@@ -8,6 +8,8 @@ import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import me.kavishdevar.librepods.shizuku.BridgeState
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.resetMain
@@ -54,16 +56,12 @@ class EarDetectionOwnershipTest {
     private val address = MacAddress("00:11:22:33:44:55")
     private val mediaAudio = MediaController::class.java.getDeclaredField("audioManager").apply { isAccessible = true }
     private val previousAudio = mediaAudio.get(null)
-    private val previousPaused = MediaController.iPausedTheMedia
-    private val previousPlayed = MediaController.userPlayedTheMedia
     private val full = setOf(DeviceComponentState(DeviceComponent.LEFT, ComponentStatus.IN_EAR),
         DeviceComponentState(DeviceComponent.RIGHT, ComponentStatus.IN_EAR))
 
     init {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         mediaAudio.set(null, audio)
-        MediaController.iPausedTheMedia = false
-        MediaController.userPlayedTheMedia = false
         `when`(device.macAddress).thenReturn(address)
         val bluetooth = mock(BluetoothDevice::class.java)
         `when`(bluetooth.address).thenReturn(address.value)
@@ -97,8 +95,6 @@ class EarDetectionOwnershipTest {
         (field("serviceScope").get(service) as CoroutineScope).cancel()
         Dispatchers.resetMain()
         mediaAudio.set(null, previousAudio)
-        MediaController.iPausedTheMedia = previousPaused
-        MediaController.userPlayedTheMedia = previousPlayed
     }
 
     @Test fun controlOnlyRemoteWearReportsCannotConnectOrControlPhonePlayback() {
@@ -108,7 +104,6 @@ class EarDetectionOwnershipTest {
         change(full, emptySet())
         verify(audio, never()).dispatchMediaKeyEvent(any(KeyEvent::class.java))
         noProfileChanges()
-        assertFalse(MediaController.iPausedTheMedia)
     }
 
     @Test fun localEarRemovalAndReinsertionUseOnlyTheAuthorizedExactPlayerLease() = runBlocking<Unit> {
@@ -202,6 +197,46 @@ class EarDetectionOwnershipTest {
         change(emptySet(), full)
         verify(audio, never()).dispatchMediaKeyEvent(any(KeyEvent::class.java))
         noProfileChanges()
+    }
+
+    @Test fun anotherHostOnTheSameSocketCannotPausePhoneMusic() = runBlocking<Unit> {
+        route(address.value)
+        state.value = state.value.copy(owns = false,
+            liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+        change(full, emptySet())
+        verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
+        noProfileChanges()
+    }
+
+    @Test fun losingOwnershipCancelsThePauseEvenIfAudioReturnsOnTheSameSocket() = runBlocking<Unit> {
+        route(address.value)
+        change(full, emptySet())
+        val wear = field("wearMedia").get(service) as WearMediaController
+        state.value = state.value.copy(owns = false, stemOwnerGeneration = 1,
+            liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+        wear.retireIfIneligible(address)
+        state.value = state.value.copy(owns = true)
+        change(emptySet(), full)
+        verify(bridge).cancelWearPause(any<() -> Boolean>() ?: { false })
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+    }
+
+    @Test fun aQuickHandoffWhileWaitingForTheBridgeInvalidatesTheQueuedPause() = runBlocking<Unit> {
+        route(address.value)
+        bridgeState.value = BridgeState(connected = false)
+        change(full, emptySet())
+        state.value = state.value.copy(stemOwnerGeneration = 1)
+        bridgeState.value = BridgeState(connected = true)
+        verify(bridge, never()).pauseOwnedMedia(anyString(), any<() -> Boolean>() ?: { false })
+    }
+
+    @Test fun aPrimaryOnlyChangeKeepsTheLocalPauseWithoutOwnershipReports() = runBlocking<Unit> {
+        route(address.value)
+        change(full, emptySet())
+        state.value = state.value.copy(stemPrimaryGeneration = 1)
+        (field("wearMedia").get(service) as WearMediaController).retireIfIneligible(address)
+        change(emptySet(), full)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 
     @Test fun eitherBudCanStayInUseWhileTheOtherIsInItsCase() = runBlocking<Unit> {
@@ -309,6 +344,125 @@ class EarDetectionOwnershipTest {
         }
     }
 
+    @Test fun aBouncingWearSensorKeepsTheOriginalPendingPauseUntilTheFinalInsertion() = runBlocking<Unit> {
+        route(address.value)
+        val pauses = mutableListOf<Continuation<Boolean>>()
+        doAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            pauses += invocation.rawArguments.last() as Continuation<Boolean>
+            COROUTINE_SUSPENDED
+        }.`when`(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+        val removed = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        change(full, removed)
+        change(removed, full)
+        change(full, removed)
+        // The player acknowledges the first pause and ignores a redundant one.
+        pauses.forEachIndexed { index, reply -> reply.resume(index == 0) }
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        change(removed, full)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        assertEquals(1, pauses.size)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun removalBeforeQueuedPlayRunsKeepsTheAcknowledgedPause() = runTest {
+        route(address.value)
+        val devices = MutableStateFlow<Map<MacAddress, Device<*, *, *>>>(mapOf(address to device))
+        val controller = WearMediaController(this, { false }, devices, { bridge }, { false }, { true }, { false }, {}, {})
+        state.value = state.value.copy(componentState = full)
+        fun report(parts: Set<DeviceComponentState>) {
+            val previous = state.value
+            state.value = previous.copy(componentState = parts)
+            controller.onComponentStateChange(device, previous, state.value, transport)
+        }
+        val partial = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        for (removed in listOf(partial, emptySet())) {
+            clearInvocations(bridge)
+            report(removed)
+            runCurrent()
+            // Both reports reach the IO observer before Main can dispatch Play.
+            report(full)
+            report(removed)
+            runCurrent()
+            verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+            verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+            report(full)
+            runCurrent()
+            verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        }
+    }
+
+    @Test fun repeatedInsertionsWaitingForOnePauseDoNotRevokeAnInFlightPlay() = runBlocking<Unit> {
+        route(address.value)
+        val pauses = mutableListOf<Continuation<Boolean>>()
+        val plays = mutableListOf<Continuation<Boolean>>()
+        lateinit var current: () -> Boolean
+        doAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            pauses += invocation.rawArguments.last() as Continuation<Boolean>
+            COROUTINE_SUSPENDED
+        }.`when`(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+        doAnswer { invocation ->
+            current = invocation.getArgument(1)
+            @Suppress("UNCHECKED_CAST")
+            plays += invocation.rawArguments.last() as Continuation<Boolean>
+            COROUTINE_SUSPENDED
+        }.`when`(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        val removed = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        repeat(2) {
+            change(full, removed)
+            change(removed, full)
+        }
+        pauses.single().resume(true)
+        assertTrue(current())
+        plays.single().resume(true)
+        assertFalse(current())
+    }
+
+    @Test fun bothBudsAreAlreadyWornWhenTheSoloReadyReportIsProcessed() = runBlocking<Unit> {
+        route(address.value)
+        val solo = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE)
+        change(full, emptySet())
+        state.value = state.value.copy(componentState = full)
+        dispatchChange(emptySet(), solo, transport)
+        dispatchChange(solo, full, transport)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+    }
+
+    @Test fun insertingTheSecondBudWhilePauseIsPendingKeepsTheSoloResume() = runBlocking<Unit> {
+        route(address.value)
+        var result: Continuation<Boolean>? = null
+        doAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            val continuation = invocation.rawArguments.last() as Continuation<Boolean>
+            result = continuation
+            COROUTINE_SUSPENDED
+        }.`when`(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+        val solo = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE)
+        change(full, emptySet())
+        change(emptySet(), solo)
+        change(solo, full)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        checkNotNull(result).resume(true)
+        verify(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+    }
+
+    @Test fun removingTheLastBudWhileTheBridgeIsResumingRevokesPlay() = runBlocking<Unit> {
+        route(address.value)
+        val partial = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        var permitted: Boolean? = null
+        doAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            val current = invocation.arguments[1] as () -> Boolean
+            assertTrue(current())
+            change(partial, emptySet())
+            current().also { permitted = it }
+        }.`when`(bridge).finishOwnedMedia(eq(true), any<() -> Boolean>())
+        change(full, emptySet())
+        change(emptySet(), partial)
+        assertEquals(false, permitted)
+    }
+
     @Test fun aReplacementConnectionCannotResumeThePreviousConnectionsPause() = runBlocking<Unit> {
         route(address.value)
         change(full, emptySet())
@@ -328,6 +482,21 @@ class EarDetectionOwnershipTest {
         val solo = wear(DeviceComponent.LEFT, ComponentStatus.IN_CASE)
         state.value = state.value.copy(componentState = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR))
         dispatchChange(emptySet(), solo, transport)
+        verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
+    }
+
+    @Test fun voipWithoutTelephonyCallbackCannotReactivateAnOldPause() = runBlocking<Unit> {
+        route(address.value)
+        val one = wear(DeviceComponent.LEFT, ComponentStatus.OUT_OF_EAR)
+        change(full, one)
+        verify(bridge).pauseOwnedMedia(eq(address.value) ?: address.value, any<() -> Boolean>() ?: { false })
+        val mode = field("audioModeListener").get(service) as AudioManager.OnModeChangedListener
+        `when`(audio.mode).thenReturn(AudioManager.MODE_IN_COMMUNICATION)
+        mode.onModeChanged(AudioManager.MODE_IN_COMMUNICATION)
+        verify(bridge).cancelOwnedMedia()
+        `when`(audio.mode).thenReturn(AudioManager.MODE_NORMAL)
+        mode.onModeChanged(AudioManager.MODE_NORMAL)
+        change(one, full)
         verify(bridge, never()).finishOwnedMedia(eq(true), any<() -> Boolean>())
     }
 

@@ -14,8 +14,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
-import android.os.SystemClock
 import java.io.Closeable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Retains one exact player and only the pause caused by this app. */
@@ -39,26 +40,27 @@ internal class OwnedMediaPause private constructor(private val context: Context,
     private fun pause(): Boolean {
         owner.asBinder().linkToDeath(this, 0)
         player.registerCallback(listener, Handler(callbacks.looper))
-        if (!current() || player.playbackState?.state != PlaybackState.STATE_PLAYING) return false
-        player.transportControls.pause()
-        val deadline = SystemClock.elapsedRealtime() + 1200
-        while (current() && SystemClock.elapsedRealtime() < deadline) {
-            if (player.playbackState?.state == PlaybackState.STATE_PAUSED) return true
-            Thread.sleep(20)
-        }
-        return false
+        return claim.request(
+            mayPause = { player.playbackState?.state == PlaybackState.STATE_PLAYING && current() },
+            send = { player.transportControls.pause() },
+        ) && !closed.get() && selectedRoute(context, address) &&
+            player.playbackState?.state == PlaybackState.STATE_PAUSED
     }
 
     fun resume(): Boolean = try {
         val sessions = context.getSystemService(MediaSessionManager::class.java).getActiveSessions(null)
-        if (!current() || !claim.mayResume() || sessions.firstOrNull()?.sessionToken != player.sessionToken ||
-            player.playbackState?.state != PlaybackState.STATE_PAUSED) false
-        else { player.transportControls.play(); true }
+        val samePlayerPaused = sessions.firstOrNull()?.sessionToken == player.sessionToken &&
+            player.playbackState?.state == PlaybackState.STATE_PAUSED
+        if (samePlayerPaused && current() && claim.mayResume()) {
+            player.transportControls.play()
+            true
+        } else false
     } finally { close() }
 
     override fun binderDied() = close()
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        claim.observe(false)
         runCatching { player.unregisterCallback(listener) }
         runCatching { owner.asBinder().unlinkToDeath(this, 0) }
         callbacks.quitSafely()
@@ -112,8 +114,20 @@ internal class OwnedMediaPause private constructor(private val context: Context,
 
 internal class PauseClaim {
     private var changes = 0
+    private val firstChange = CountDownLatch(1)
+
+    fun request(mayPause: () -> Boolean, send: () -> Unit): Boolean {
+        if (!mayPause() || firstChange.count == 0L) return false
+        send()
+        // Reinsertion revokes permission to send another Pause. It must not
+        // discard the player's reply to the one already sent. Play rechecks
+        // the owner and route separately, after the caller records the pause.
+        return firstChange.await(1200, TimeUnit.MILLISECONDS) && mayResume()
+    }
+
     @Synchronized fun observe(paused: Boolean) {
         changes = if (paused && changes == 0) 1 else 2
+        firstChange.countDown()
     }
     @Synchronized fun mayResume(): Boolean = changes == 1
 }

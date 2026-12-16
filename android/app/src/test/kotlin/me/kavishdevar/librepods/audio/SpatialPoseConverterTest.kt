@@ -144,6 +144,17 @@ class SpatialPoseConverterTest {
         }
     }
 
+    @Test fun interruptedStartupCannotAnchorTheNewClockToASingleRetainedAttitude() {
+        val converter = SpatialPoseConverter(checkNotNull(calibrate()), 17, fenceStartupZeros = true)
+        val retained = neutral * axis(0.0, 0.0, 1.0, 40.0)
+        assertNull(converter.accept(report(retained * mount.inverse(), 1_000_000_000)))
+        converter.reprimeClock()
+        assertNull(converter.accept(report(neutral * mount.inverse(), tick)))
+        val first = checkNotNull(converter.accept(report(neutral * mount.inverse(), tick * 2)))
+        vector(listOf(0.0, 0.0, 0.0), first.rotationVector.map(Float::toDouble), 0.0001)
+        vector(listOf(0.0, 0.0, 0.0), first.angularVelocity.map(Float::toDouble), 0.0001)
+    }
+
     @Test fun newMotionClockReprimesVelocityWithoutRecenteringTheReference() {
         val converter = SpatialPoseConverter(checkNotNull(calibrate()), 17)
         val turned = neutral * axis(0.0, 0.0, 1.0, 10.0)

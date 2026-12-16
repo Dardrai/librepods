@@ -334,6 +334,9 @@ void sco_without_media_stop() {
     peer_sco=false;assert(pixel17_game_host_refresh_on_event_thread());
     auto resumed=pixel17_game_host_snapshot();
     assert(!resumed.native_sco && resumed.streaming && resumed.started_ns==before.started_ns);
+    assert(resumed.sco_resumes==before.sco_resumes+1);
+    assert(pixel17_game_host_refresh_on_event_thread());
+    assert(pixel17_game_host_snapshot().sco_resumes==resumed.sco_resumes);
     assert(resumed.media_generation==before.media_generation && resumed.delay_serial==before.delay_serial);
     assert(pixel17_game_host_rtp_owner(resumed,encoder_generation) && forwards[6]==5 && invalidations.size()==1);
 }

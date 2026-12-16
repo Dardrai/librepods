@@ -2,6 +2,7 @@
 package me.kavishdevar.librepods.utils
 
 import android.app.Application
+import android.bluetooth.BluetoothSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -13,9 +14,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.ListeningSession
 import me.kavishdevar.librepods.core.bluetooth.aacp.MticDiagnosticsArchive
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,7 +38,7 @@ class NativeGameModeControllerLifecycleTest {
         val archive = mock(MticDiagnosticsArchive::class.java).apply {
             `when`(listening).thenReturn(MutableStateFlow(null))
         }
-        private val device = mock(AppleDevice::class.java).apply {
+        val device = mock(AppleDevice::class.java).apply {
             `when`(connectionState).thenReturn(MutableStateFlow(ConnectionState.DISCONNECTED))
             `when`(audioDiagnostics).thenReturn(archive)
         }
@@ -70,6 +75,35 @@ class NativeGameModeControllerLifecycleTest {
             assertTrue(f.failure.get() == null || f.failure.get() is CancellationException)
             assertFalse(f.controller.state.value.desiredOn)
             assertFalse(f.controller.state.value.active)
+        }
+    }
+
+    @Test fun queuedWritesRequireUninterruptedLocalControlEvenWithoutRemoteMedia() {
+        Fixture().use { f ->
+            val socket = mock(BluetoothSocket::class.java)
+            val aacp = mock(AACPManager::class.java)
+            val states = MutableStateFlow(AppleState(controlSession = 22, owns = false))
+            `when`(f.device.macAddress).thenReturn(MacAddress("00:11:22:33:44:55"))
+            `when`(f.device.state).thenReturn(states)
+            `when`(f.device.aacp).thenReturn(aacp)
+            `when`(aacp.captureAudioSocket()).thenReturn(socket)
+            `when`(aacp.ownsAudioSocket(socket)).thenReturn(true)
+            `when`(f.device.connectionState).thenReturn(MutableStateFlow(ConnectionState.CONNECTED))
+            val ports = ReflectionHelpers.getField<NativeGameModePorts>(f.controller, "ports")
+            fun capture() = ReflectionHelpers.callInstanceMethod<GameControlOwner?>(f.controller, "captureControl")
+            val original = checkNotNull(capture()) // No explicit ownership report yet.
+            states.value = states.value.copy(stemPrimaryGeneration = 1)
+            assertTrue(ports.owns(original))
+            states.value = states.value.copy(liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION),
+                stemOwnerGeneration = 1)
+            assertNull(capture())
+            assertFalse(ports.owns(original))
+            states.value = states.value.copy(owns = true)
+            assertFalse(ports.owns(original))
+            val fresh = checkNotNull(capture())
+            assertTrue(ports.owns(fresh))
+            states.value = states.value.copy(remoteMediaGeneration = 1)
+            assertFalse(ports.owns(fresh))
         }
     }
 

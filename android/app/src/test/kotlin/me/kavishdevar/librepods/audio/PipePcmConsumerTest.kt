@@ -17,6 +17,28 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
 class PipePcmConsumerTest {
+    @Test fun interruptedSystemWriteRetriesOnlyTheUnwrittenSuffix() {
+        val written = ByteArrayOutputStream()
+        var calls = 0
+        val consumer = PipePcmConsumer({ bytes, offset, count ->
+            val accepted = when (calls++) {
+                0 -> 3
+                1 -> throw ErrnoException("write", OsConstants.EINTR)
+                else -> count
+            }
+            written.write(bytes, offset, accepted)
+            accepted
+        }, {}, { fail("An interrupted syscall is not backpressure") })
+        val pcm = ByteArray(960) { it.toByte() }
+        consumer.onFormat(BoundedPcmDelivery.FORMAT)
+        consumer.onPcm(pcm, 0)
+        assertArrayEquals(pcm, written.toByteArray())
+        assertEquals(960L, consumer.writtenBytes)
+        assertEquals(0L, consumer.zeroWrites)
+        assertNull(consumer.lastFailure)
+        consumer.close()
+    }
+
     @Test fun preservesPcmExactlyAndClosesOnce() {
         var written: ByteArray? = null
         var closes = 0

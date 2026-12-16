@@ -47,6 +47,7 @@ struct Pixel17GameHostState {
     uint64_t transport_generation = 0; // RTP numbering lasts until the physical media channel closes.
     uint64_t encoder_generation = 0;
     uint64_t started_ns = 0; // CLOCK_BOOTTIME; only an accepted Start observation sets this.
+    uint64_t sco_resumes = 0; // Timing boundary even if no media packets arrived during the call.
     uint64_t delay_serial = 0;
     uint64_t delay_received_ns = 0;
     uint64_t observed_ns = 0;

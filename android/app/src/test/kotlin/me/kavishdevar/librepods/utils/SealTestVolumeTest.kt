@@ -5,8 +5,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.utils.SealTestVolume.State.*
 import org.junit.Assert.*
@@ -85,6 +87,42 @@ class SealTestVolumeTest {
         level = 16
         assertEquals(CHANGED, test.prepare(60))
         assertTrue(test.restore())
+        assertEquals(listOf(12), writes)
+    }
+
+    @Test fun cancellationDuringSetupWaitsForTheOutstandingWriteAndThenRestores() = runTest {
+        for (lag in listOf(0L, 20L, 51L, 150L, 490L)) {
+            level = 2
+            writes.clear()
+            val test = SealTestVolume(2, 25, { level }) { value ->
+                writes += value
+                if (value == 12) launch { delay(lag); level = value } else level = value
+            }
+            assertEquals(WAIT, test.prepare(0))
+            assertTrue(test.restore(0))
+            assertEquals(listOf(12, 2), writes)
+            assertEquals(2, level)
+        }
+    }
+
+    @Test fun pendingSetupCannotWriteAcrossMuteUserChangeOrRouteLoss() = runTest {
+        for (change in listOf(0, 3, null)) {
+            level = 2
+            val test = volume(2, apply = false)
+            assertEquals(WAIT, test.prepare(0))
+            launch { delay(10); level = change }
+            assertEquals(change != null, test.restore(0))
+            assertEquals(change, level)
+        }
+        assertEquals(listOf(12, 12, 12), writes)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun cleanupUsesOnlyTheRemainingSetupTimeAndReportsUncertainty() = runTest {
+        val test = volume(apply = false)
+        assertEquals(WAIT, test.prepare(10))
+        assertFalse(test.restore(460))
+        assertEquals(50L, testScheduler.currentTime)
         assertEquals(listOf(12), writes)
     }
 

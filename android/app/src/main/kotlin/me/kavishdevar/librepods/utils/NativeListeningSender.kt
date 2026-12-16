@@ -4,7 +4,7 @@ package me.kavishdevar.librepods.utils
 import me.kavishdevar.librepods.core.bluetooth.aacp.ListeningSenderSample
 import me.kavishdevar.librepods.core.bluetooth.aacp.ListeningSession
 
-// Equality only, never persisted. A new Start on a retained media channel needs its own baseline.
+// A new Start or a completed call can retire timing without changing the channel.
 private data class SenderStream(
     val server: String,
     val media: Long,
@@ -13,6 +13,7 @@ private data class SenderStream(
     val acl: Int,
     val cid: Int,
     val remoteGeneration: Long,
+    val scoResumes: Long,
 )
 
 internal fun GameNativeReceipt.listeningSample(
@@ -25,7 +26,7 @@ internal fun GameNativeReceipt.listeningSample(
     if (before.session != session.connectionGeneration || host.peer != before.peer) return null
     if (!liveSender() || observedMs < session.startedElapsedMs || elapsedMs - observedMs !in 0..250L) return null
     val stream = SenderStream(server ?: return null, host.mediaGeneration, encoderGeneration,
-        startedNs, acl, mediaCid, before.remoteMediaGeneration)
+        startedNs, acl, mediaCid, before.remoteMediaGeneration, scoResumes)
     return ListeningSenderSample(stream, elapsedMs, senderGapEndUs, senderGapUs, expiredSourceUnits)
 }
 

@@ -268,7 +268,7 @@ internal object EarTipFitPlayer {
             runCatching { track.release() }
             withContext(NonCancellable) {
                 try {
-                    signals.restoreFailed = !runCatching { level.restore() }.getOrDefault(false)
+                    signals.restoreFailed = !runCatching { level.restore(SystemClock.elapsedRealtime()) }.getOrDefault(false)
                     if (signals.restoreFailed) Log.w(TAG, "Previous volume could not be confirmed")
                 } finally {
                     runCatching { manager.abandonAudioFocusRequest(focus) }

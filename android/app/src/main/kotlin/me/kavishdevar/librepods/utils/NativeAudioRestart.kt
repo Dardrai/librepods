@@ -53,7 +53,7 @@ internal suspend fun restartVerifiedAudio(
     if (!preflight(before, checkNotNull(server)) || !current()) return AudioRecoveryResult.NOT_AVAILABLE
     fun observeCycle(sample: NativeGameSnapshot): Boolean {
         if (sample.observedNs < before.observedNs) return false
-        if (sample.nativeSco || !sample.sameMediaChannel(before)) lost.set(true)
+        if (sample.nativeSco || sample.scoResumes != before.scoResumes || !sample.sameMediaChannel(before)) lost.set(true)
         return !lost.get()
     }
 

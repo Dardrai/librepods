@@ -54,7 +54,12 @@ function(eld_add_private_owned_fdk)
             message(FATAL_ERROR "The pinned FDK S16 PCM definition changed; refusing a mixed-width build")
         endif()
         string(REPLACE "${PCM_S16}" "${PCM_Q31}" PCM_SOURCE "${PCM_SOURCE}")
-        set(PCM_NOTICE "Third-Party Modified Version of the Fraunhofer FDK AAC Codec Library for Android. LibrePods private experiment, 2026-10-26: enabled existing 32-bit PCM paths. 2026-12-13: optional per-encoder quantization floor for test tones. 2026-12-14: preserve quiet stereo bands in sparse 256 kb/s AAC-ELD frames.")
+        string(CONCAT PCM_NOTICE
+            "Third-Party Modified Version of the Fraunhofer FDK AAC Codec Library for Android. "
+            "LibrePods private experiment, 2026-10-26: enabled existing 32-bit PCM paths. "
+            "2026-12-13: optional per-encoder quantization floor for test tones. "
+            "2026-12-14: preserve quiet stereo bands in sparse 256 kb/s AAC-ELD frames. "
+            "On 2026-12-15 LibrePods extended the stereo adjustment to weak tones beside broadband sound.")
         file(WRITE "${PCM_HEADER}" "/* ${PCM_NOTICE} */\n${PCM_SOURCE}")
         # Only the private translation unit knows FDK's opaque handle layout.
         # Always read the unmodified file, including on repeated configuration.

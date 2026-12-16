@@ -93,6 +93,7 @@ class LiveMicrophoneAdmissionTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try { Fixture().use { f ->
             f.app.nativeGameModeControllers[f.address] = f.game
+            `when`(f.game.state).thenReturn(MutableStateFlow(NativeGameModeController.State()))
             `when`(f.game.suspendForMicrophone()).thenReturn(true)
             val handle = checkNotNull(f.service.startLiveMicrophone(f.device, f.sink))
             handle.close()
@@ -100,8 +101,52 @@ class LiveMicrophoneAdmissionTest {
             runCurrent()
             verify(f.controller, never()).startLive(f.sink)
             verify(f.game, never()).suspendForMicrophone()
+            verify(f.game, never()).resumeAfterMicrophone()
             assertEquals(1, f.sink.closes.get())
         } } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun failedRecordingWithAnIdleOrUnsupportedControllerReleasesTheMicrophoneBlock() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            for (supported in listOf(false, true)) Fixture().use { f ->
+                f.app.nativeGameModeControllers[f.address] = f.game
+                `when`(f.game.state).thenReturn(MutableStateFlow(NativeGameModeController.State(available = supported)))
+                `when`(f.game.suspendForMicrophone()).thenReturn(true)
+                `when`(f.controller.startRecording(null)).thenReturn(false)
+                val request = LibrePodsService::class.java.declaredMethods.single { it.name == "requestMicrophoneStart" }
+                request.isAccessible = true
+                val queued = request.invoke(f.service, f.device, f.controller,
+                    { f.controller.startRecording(null) }, {}, { _: kotlinx.coroutines.Job -> }, null)
+                assertEquals(true, queued)
+                runCurrent()
+                verify(f.game).suspendForMicrophone()
+                verify(f.controller).startRecording(null)
+                verify(f.game).resumeAfterMicrophone()
+            }
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun offWithoutReceiverDebtStillRequiresTheLocalClockCheck() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            for (ready in listOf(false, true)) Fixture().use { f ->
+                f.app.nativeGameModeControllers[f.address] = f.game
+                `when`(f.game.state).thenReturn(MutableStateFlow(NativeGameModeController.State(
+                    issue = if (ready) NativeGameModeController.Issue.NONE
+                            else NativeGameModeController.Issue.RESTORE_UNCONFIRMED)))
+                `when`(f.game.suspendForMicrophone()).thenReturn(ready)
+                val handle = checkNotNull(f.service.startLiveMicrophone(f.device, f.sink))
+                runCurrent()
+                verify(f.game).suspendForMicrophone()
+                verify(f.controller, times(if (ready) 1 else 0)).startLive(f.sink)
+                if (!ready) {
+                    verify(f.game).resumeAfterMicrophone()
+                    assertEquals(1, f.sink.closes.get())
+                }
+                handle.close()
+            }
+        } finally { Dispatchers.resetMain() }
     }
 
     @Test fun successfulNormalizationStartsOnceAndOwnedHandleStopsOnlyThatConsumer() = runTest {

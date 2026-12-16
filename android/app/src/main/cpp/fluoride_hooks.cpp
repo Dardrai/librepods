@@ -212,28 +212,22 @@ Java_me_kavishdevar_librepods_utils_NativeBridge_setSdpHook(JNIEnv *, jobject,
     LOGI("sdp hook enabled: %d", enable);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_me_kavishdevar_librepods_utils_NativeBridge_isEldEncoderFailed(JNIEnv*, jobject) {
-    return eld::encoder_status().failed ? JNI_TRUE : JNI_FALSE;
-}
-extern "C" JNIEXPORT jlong JNICALL
-Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderGeneration(JNIEnv*, jobject) {
-    return static_cast<jlong>(eld::encoder_status().generation);
-}
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderPeer(JNIEnv* env, jobject) {
-    const auto snapshot = eld::encoder_status();
-    bool known = false;
-    for (const auto byte : snapshot.peer) known = known || byte != 0;
-    const jsize count = known && (snapshot.active || snapshot.failed) ? 6 : 0;
-    auto out = env->NewByteArray(count);
-    if (out && count) env->SetByteArrayRegion(out, 0, count,
-        reinterpret_cast<const jbyte*>(snapshot.peer));
+// One publication, independent of the sender lock held during PCM reads.
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_me_kavishdevar_librepods_utils_NativeBridge_getEldEncoderHealth(JNIEnv* env, jobject) {
+    const auto health = eld::encoder_health();
+    if (health.resetting || (!health.active && !health.failed)) return nullptr;
+    const auto& p = health.peer;
+    const jlong values[] = {static_cast<jlong>(health.generation), health.failed,
+                            p[0], p[1], p[2], p[3], p[4], p[5]};
+    constexpr jsize count = sizeof(values) / sizeof(values[0]);
+    auto out = env->NewLongArray(count);
+    if (out) env->SetLongArrayRegion(out, 0, count, values);
     return out;
 }
 
 namespace {
-// Version 6 appends expired 10 ms source slots for the current encoder, or -1.
+// Version 7 appends the number of completed SCO interruptions on this channel.
 jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
     const auto s = eld::pixel17_game_status();
     const auto& h = s.host;
@@ -270,13 +264,13 @@ jlongArray game_snapshot(JNIEnv* env, uint64_t submitted = 0) {
         s.packets.ready,static_cast<jlong>(s.packets.error),
         s.keep_flush_baseline,eld::pixel17_short_motion_published(),
         static_cast<jlong>(gap.end_us), static_cast<jlong>(gap.duration_us), eld::pixel17_media_timing_available(),
-        static_cast<jlong>(shortage.expired_aus)
+        static_cast<jlong>(shortage.expired_aus), static_cast<jlong>(h.sco_resumes)
     };
     for (size_t i = 0; i < 6; ++i) {
         values[18+i] = s.owner.peer[i]; values[36+i] = h.peer[i]; values[65+i] = s.clock.peer[i];
     }
     constexpr jsize count = sizeof(values)/sizeof(*values);
-    static_assert(count == 92);
+    static_assert(count == 93);
     auto out = env->NewLongArray(count);
     if (out) env->SetLongArrayRegion(out, 0, count, values);
     return out;

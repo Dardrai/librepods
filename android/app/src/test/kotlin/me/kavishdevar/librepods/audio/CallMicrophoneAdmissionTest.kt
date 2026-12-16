@@ -88,6 +88,18 @@ class CallMicrophoneAdmissionTest {
         }
     }
 
+    @Test fun permissionAndForegroundLossSkipTheRecordersGracefulStop() {
+        for (foregroundLoss in listOf(false, true)) {
+            Fixture { active -> if (active && foregroundLoss) error("foreground service unavailable") }.use { f ->
+                f.microphoneState.value = MicrophoneState(MicrophonePhase.CAPTURING, generation = 1)
+                if (!foregroundLoss) f.controller.onPermissionRevoked()
+                verify(f.microphone).onPermissionRevoked()
+                verify(f.microphone, never()).stop()
+                verify(f.bridge).cancelPlaybackRecovery()
+            }
+        }
+    }
+
     @Test fun preparedCallMayStartMutedAndIsRecheckedAfterForegroundAdmission() {
         Fixture().use { fixture ->
             var checks = 0

@@ -112,7 +112,7 @@ int main(int argc,char** argv) {
         return pixel17_game_submit(op,42,expected(),(clock_us+5000000)*1000);
     };
     assert(pixel17_game_status().supported);
-    assert(pixel17_game_status().version == 6);
+    assert(pixel17_game_status().version == 7);
     assert(pixel17_game_refresh()); loop.run(); assert(refreshes==1);
     if(priority) {
         const auto serial=submit(Pixel17GameOperation::Prepare); assert(serial); loop.run();

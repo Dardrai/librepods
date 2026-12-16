@@ -1,11 +1,32 @@
 package me.kavishdevar.librepods.audio
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MicrophonePlaybackRecoveryTest {
+    @Test fun stuckJoinLeavesRoomForFullRecoveryWithinTheMicrophoneDeadline() = runTest {
+        var joinCancelled = false
+        val restored = recoverMicrophonePlayback({ true }, { true },
+            { try { delay(19_000); false } finally { joinCancelled = true } },
+            { check(joinCancelled); delay(6_500); true })
+        assertTrue(restored)
+        assertTrue(testScheduler.currentTime < 8_000L)
+    }
+
+    @Test fun ownerLostDuringStalledJoinDoesNotCycleTheNextConnection() = runTest {
+        var current = true
+        assertFalse(recoverMicrophonePlayback({ current }, { true },
+            { try { delay(19_000); false } finally { current = false } },
+            { error("must not recover replacement") }))
+        assertTrue(testScheduler.currentTime < 8_000L)
+    }
+
     @Test fun quietLiveStopJoinsVerifiedConnectedProfileWithoutCycling() = runBlocking {
         val calls = mutableListOf<String>()
         assertTrue(recoverMicrophonePlayback({ true }, { true },
@@ -56,7 +77,8 @@ class MicrophonePlaybackRecoveryTest {
                 { throw cancellation }, { error("must not recover on cancellation") })
             fail("Expected cancellation")
         } catch (caught: CancellationException) {
-            assertSame(cancellation, caught)
+            // Coroutine stack-trace recovery may wrap the original at the timeout boundary.
+            assertTrue(caught === cancellation || caught.cause === cancellation)
         }
     }
 

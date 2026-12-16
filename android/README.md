@@ -134,7 +134,10 @@ or set separate levels for the start of speech and the rest of the conversation.
 
 **Relative volume** uses your volume when you begin speaking. With it off,
 both levels are limits based on Android’s maximum volume. Zero means silence.
-If you adjust the volume yourself, LibrePods keeps your change.
+LibrePods checks that each volume step took effect and retries a missed
+step once. If you adjust the volume yourself or switch outputs, the fade
+stops. Speech that begins while LibrePods is repairing Bluetooth volume
+or running an ear tip fit test will not pause your music afterward.
 
 ### Battery Health
 
@@ -222,7 +225,7 @@ Connect the AirPods directly to Android and open **AirPods settings → About �
 Firmware update → Check for firmware updates**. No additional root permission
 is needed. Manage alerts under **Settings → About → Firmware update notifications**.
 
-| Model | Firmware updates in Pixel231 | Verification |
+| Model | Firmware updates in Pixel232 | Verification |
 | --- | --- | --- |
 | AirPods Pro 3 | Earbuds and case, including case signing | Installed and checked on hardware |
 | AirPods Pro 2 (Lightning or USB-C) | Experimental earbud and case updates, including case signing | Apple packages checked offline |

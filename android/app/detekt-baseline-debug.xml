@@ -16,8 +16,6 @@
     <ID>ComplexCondition:EarTipFitPlayer.kt:EarTipFitPlayer$routeLost.get() || manager.mode != AudioManager.MODE_NORMAL || manager.isVolumeFixed || manager.getStreamMaxVolume(music) != maximum || manager.isStreamMute(music)</ID>
     <ID>ComplexCondition:EldCodecOverrideGuard.kt:EldCodecOverrideGuard.Companion$Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() || it == '\u2028' || it == '\u2029'</ID>
     <ID>ComplexCondition:EldCodecOverrideGuard.kt:EldCodecOverrideGuard.Companion$context == null || attribution == null || device == null || codec == null</ID>
-    <ID>ComplexCondition:EldFailurePolicy.kt:EldFailurePolicy$selected != null &amp;&amp; selected.first in connected &amp;&amp; codecs[selected.first] == EldCodecIdentity.MODULE_CODEC_ID &amp;&amp; health != null &amp;&amp; health.peer == selected.first &amp;&amp; validPeer(health.peer) &amp;&amp; health.generation &gt; lastAttemptedGeneration</ID>
-    <ID>ComplexCondition:EldFailureWatchdog.kt:EldFailureWatchdog.&lt;no name provided&gt;$policy.candidate() == owner &amp;&amp; (tick.keepPolling &amp;&amp; streaming.contains(owner.peer) || SystemClock.elapsedRealtime() &lt; pendingDeadline)</ID>
     <ID>ComplexCondition:ExactVolumeCheck.kt:ExactVolumeCheck$!owns() || level &lt;= 0 || audio.isVolumeFixed || audio.isStreamMute(media) || audio.getStreamVolume(media) != level || audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive || audio.activePlaybackConfigurations.isNotEmpty() || audio.activeRecordingConfigurations.isNotEmpty()</ID>
     <ID>ComplexCondition:ExactVolumeCheck.kt:ExactVolumeCheck$before !in 2L..127L || temporary !in 1L until before || temporary != (requested?.toLong() ?: (before - 1)) || restored != before || (state == 5L &amp;&amp; set != temporary)</ID>
     <ID>ComplexCondition:ExactVolumeRoundTrip.kt:ExactVolumeRoundTrip$p.generation != base.generation || p.serial !in expected-1..expected || (p.serial == expected &amp;&amp; (p.request != wanted || p.label !in 0..15))</ID>
@@ -59,9 +57,6 @@
     <ID>ComplexCondition:LiveRecordEditor.kt:LiveRecordEditor$expectedRevision != revision || source.owner == null || !source.writable &amp;&amp; inFlight == null &amp;&amp; desired == null || !valid(confirmed)</ID>
     <ID>ComplexCondition:LiveRecordEditor.kt:LiveRecordEditor$previous.revision == revision &amp;&amp; previous.pending == (inFlight != null) &amp;&amp; previous.data.contentEquals(source.data) &amp;&amp; previous.requested.contentEquals(desired)</ID>
     <ID>ComplexCondition:LiveValueEditor.kt:LiveValueEditor$expectedRevision != revision || source.owner == null || !source.writable &amp;&amp; inFlight == null &amp;&amp; desired == null</ID>
-    <ID>ComplexCondition:MediaController.kt:MediaController$first &amp;&amp; conversationVolume.pauseOnly &amp;&amp; conversationPause == ConversationPause.NONE &amp;&amp; sendPause(force = true)</ID>
-    <ID>ComplexCondition:MediaController.kt:MediaController$fitVolumeActive || microphoneCaptureActive || !settings.validConversationLevels() || audioManager.mode != AudioManager.MODE_NORMAL</ID>
-    <ID>ComplexCondition:MediaController.kt:MediaController$fitVolumeActive || microphoneCaptureActive || conversationVolume.speaking || volumeTransition != null</ID>
     <ID>ComplexCondition:MediaController.kt:MediaController$stage !in 1..3 || (stage != 1 &amp;&amp; (!conversationVolume.owns(owner) || !conversationVolume.speaking))</ID>
     <ID>ComplexCondition:MeterPlan.kt:MeterVolume$!pending || p.generation != original.generation || p.serial != confirmed.serial + 1 || p.pending || p.request != absolute(index) || p.level != p.request || p.accepted != p.request || p.label !in 0..15 || p.confirmedMs !in changedAt..now</ID>
     <ID>ComplexCondition:MeterPlayer.kt:MeterPlayer$blindHalf != null &amp;&amp; (!volume.matches(prior) || lost.get() || feed.drain() == null || audio.isMusicActive || audio.activeRecordingConfigurations.isNotEmpty() || audio.activePlaybackConfigurations.isNotEmpty())</ID>
@@ -83,8 +78,6 @@
     <ID>ComplexCondition:NearbyPairingController.kt:NearbyPairingController.&lt;no name provided&gt;$nativeState == BluetoothDevice.BOND_BONDING &amp;&amp; (hints.size &lt; 16 || address in hints) &amp;&amp; (bondingSeen.size &lt; 16 || address in bondingSeen)</ID>
     <ID>ComplexCondition:NoiseControlSettings.kt:enabled &amp;&amp; mode in 1..4 &amp;&amp; (mode != 4 || showAdaptiveMode) &amp;&amp; (mode != 1 || showOffListeningMode)</ID>
     <ID>ComplexCondition:NoisePanel.kt:instant != null &amp;&amp; steady != null &amp;&amp; live.spectrumDb.size == 16 &amp;&amp; live.primaryRole != null &amp;&amp; (!running || check.phase == NoisePhase.MEASURING)</ID>
-    <ID>ComplexCondition:OwnedMediaPause.kt:OwnedMediaPause$!current() || !claim.mayResume() || sessions.firstOrNull()?.sessionToken != player.sessionToken || player.playbackState?.state != PlaybackState.STATE_PAUSED</ID>
-    <ID>ComplexCondition:OwnedMediaPause.kt:OwnedMediaPause.Companion$player.playbackState?.state != PlaybackState.STATE_PLAYING || player.playbackInfo?.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL || player.playbackState!!.actions and PlaybackState.ACTION_PAUSE == 0L || !selectedPlayer(context, selected, player)</ID>
     <ID>ComplexCondition:PairedBatteryTracker.kt:PairedBatteryTracker$destroying() || captureBlocked() || devices.value[device.macAddress] !== device || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED || device.aacp.captureAudioSocket() !== socket || device.state.value.magicKeys[MagicKeyType.IRK]?.contentEquals(irk) != true || device.state.value.magicKeys[MagicKeyType.ENC_KEY]?.contentEquals(encryption) != true</ID>
     <ID>ComplexCondition:PairedBatteryTracker.kt:PairedBatteryTracker$destroying() || captureBlocked() || devices.value[device.macAddress] !== device || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED || device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3 || device.state.value.magicKeys[MagicKeyType.ENC_KEY]?.contentEquals(key) != true</ID>
     <ID>ComplexCondition:PairedBatteryTracker.kt:PairedBatteryTracker$devices.value[device.macAddress] !== device || device.bluetoothDevice.bondState != BluetoothDevice.BOND_BONDED || device.metadata.value.model != AirPodsModel.AIRPODS_PRO_3 || device.state.value.magicKeys[MagicKeyType.ENC_KEY]?.contentEquals(previous.key) != true</ID>
@@ -109,7 +102,6 @@
     <ID>CyclomaticComplexMethod:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$@SuppressLint("MissingPermission") internal fun connectProfile: Boolean</ID>
     <ID>CyclomaticComplexMethod:A2dpPlaybackRecovery.kt:A2dpPlaybackRecovery$@SuppressLint("MissingPermission", "SoonBlockedPrivateApi") fun run: Boolean</ID>
     <ID>CyclomaticComplexMethod:AirPodsMicrophone.kt:AirPodsMicrophone$private fun capture</ID>
-    <ID>CyclomaticComplexMethod:AirPodsMicrophone.kt:AirPodsMicrophone$private fun finishUplink</ID>
     <ID>CyclomaticComplexMethod:AirPodsMicrophone.kt:AirPodsMicrophone$private fun receive</ID>
     <ID>CyclomaticComplexMethod:AppleViewModel.kt:AppleViewModel$internal fun liveATTEditor: LiveRecordEditor</ID>
     <ID>CyclomaticComplexMethod:AppleViewModel.kt:AppleViewModel$internal fun liveAccommodationsEditor: LiveAccommodationsEditor</ID>
@@ -224,7 +216,6 @@
     <ID>LongMethod:LibrePodsService.kt:LibrePodsService.&lt;no name provided&gt;$@SuppressLint("MissingPermission") override fun onReceive</ID>
     <ID>LongMethod:ListeningModeDialog.kt:ListeningModeDialog$internal fun writeQuickSetting: Boolean</ID>
     <ID>LongMethod:ListeningModeDialog.kt:ListeningModeDialog.&lt;no name provided&gt;$override fun onServiceConnected</ID>
-    <ID>LongMethod:MediaController.kt:MediaController.&lt;no name provided&gt;$override fun onPlaybackConfigChanged</ID>
     <ID>LongMethod:MeterPlayer.kt:MeterPlayer$private suspend fun compare</ID>
     <ID>LongMethod:MeterPlayer.kt:MeterPlayer$suspend fun playTrack: Long</ID>
     <ID>LongMethod:MicrophoneRouteProbeReceiver.kt:MicrophoneRouteProbeReceiver$private suspend fun runProbe</ID>
@@ -530,7 +521,6 @@
     <ID>UnsafeCallOnNullableType:NativeGameModeEngine.kt:NativeGameModeEngine$value!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameProbeReceiver.kt:NativeGameProbeReceiver$expected!!</ID>
     <ID>UnsafeCallOnNullableType:NativeGameTransportServer.kt:NativeGameTransportServer$request.peer!!</ID>
-    <ID>UnsafeCallOnNullableType:OwnedMediaPause.kt:OwnedMediaPause.Companion$player.playbackState!!</ID>
     <ID>UnsafeCallOnNullableType:PopupWindow.kt:PopupWindow$context.getDrawable(R.drawable.ic_power)!!</ID>
     <ID>UnsafeCallOnNullableType:PopupWindow.kt:PopupWindow$context.getDrawable(R.drawable.island_battery_progress)!!</ID>
     <ID>UnsafeCallOnNullableType:SpatialAudioAccess.kt:SpatialAudioAccess.Framework$Boolean::class.javaPrimitiveType!!</ID>

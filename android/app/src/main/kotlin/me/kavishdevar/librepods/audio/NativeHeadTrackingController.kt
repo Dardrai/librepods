@@ -75,7 +75,11 @@ class NativeHeadTrackingController internal constructor(
 
     private fun motionGameMode() = gameMode?.takeIf { device.metadata.value.supportsDirectedMotionFirmware }
 
-    private data class Choice(val epoch: Long, val enabled: Boolean, val started: Long, val spatial: Boolean = false)
+    private data class Choice(val epoch: Long, val enabled: Boolean, val started: Long, val spatial: Boolean = false,
+        val retryNativeStart: Boolean = false)
+    private data class MotionSource(val socket: BluetoothSocket, val key: SpatialPoseProfileKey,
+        val controlSession: Long, val ownerGeneration: Long)
+    private data class RestoreRetry(val source: MotionSource, val profile: SpatialPoseProfile)
     private val preferences = device.context.getSharedPreferences("spatial-controls", android.content.Context.MODE_PRIVATE)
     private val preferencePrefix = device.macAddress.value + ":"
     @Volatile private var desiredSpatial: Boolean? = preferences.getBoolean(preferencePrefix + "spatial", false)
@@ -89,7 +93,8 @@ class NativeHeadTrackingController internal constructor(
     private val hostCheckedAt = AtomicLong(Long.MIN_VALUE)
     private val choiceEpoch = AtomicLong(preferences.getLong(preferencePrefix + "epoch", 0).coerceAtLeast(0))
     private val acceptedAtmosEpoch = AtomicLong(-1)
-    private val acceptedNativeEpoch = AtomicLong(-1)
+    // A late Atmos acknowledgement can unblock native setup once. Only the retry policy may repeat it.
+    private var nativeAttemptEpoch = -1L
     @Volatile private var atmosControls: Bundle? = null
     @Volatile private var inspectedSpatial: Bundle? = null
     private val choiceLock = Any()
@@ -99,8 +104,7 @@ class NativeHeadTrackingController internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var session: Job? = null
     @Volatile private var sessionLive: AtomicBoolean? = null
-    private var sessionSocket: BluetoothSocket? = null
-    private var sessionKey: SpatialPoseProfileKey? = null
+    private var sessionSource: MotionSource? = null
     @Volatile private var currentBasis: SpatialPoseProfile? = null
     private var sessionBasis: SpatialPoseProfile? = null
     @Volatile private var failedSocket: BluetoothSocket? = null
@@ -176,6 +180,7 @@ class NativeHeadTrackingController internal constructor(
                 if (!atmosApplied) failTrackingRequest(choice)
                 return // The existing native runner owns preparation and the head-tracker lease.
             }
+            withChoice(choice.epoch) { nativeAttemptEpoch = choice.epoch }
             val result = writeNativeChoice(choice, owns)
             withChoice(choice.epoch) {
                 if (pending.compareAndSet(choice, null)) publishNativeChoiceResult(choice, result, atmosApplied)
@@ -212,7 +217,6 @@ class NativeHeadTrackingController internal constructor(
     /** Runs under [choiceLock] after this writer retired [choice] from [pending]. */
     private fun publishNativeChoiceResult(choice: Choice, result: Bundle, atmosApplied: Boolean) {
         val nativeApplied = nativeChoiceApplied(choice, result)
-        if (nativeApplied) acceptedNativeEpoch.set(choice.epoch)
         val applied = atmosApplied && nativeApplied
         nativeOn = if (choice.spatial) result.flag("head_tracker_enabled") else if (applied) false else null
         if (choice.spatial) publishSpatial(result)
@@ -250,9 +254,10 @@ class NativeHeadTrackingController internal constructor(
     }
 
     private fun saveChoice(spatial: Boolean, tracking: Boolean, epoch: Long) {
+        restoreRetry = null
         desiredSpatial = spatial; desiredTracking = tracking
         savedRearmed = true
-        mutableState.update { it.copy(desiredSpatialEnabled = spatial, desiredTrackingEnabled = tracking) }
+        mutableState.update { it.withoutRenderedOutput().copy(desiredSpatialEnabled = spatial, desiredTrackingEnabled = tracking) }
         preferences.edit().putBoolean(preferencePrefix + "spatial", spatial)
             .putBoolean(preferencePrefix + "tracking", tracking).putLong(preferencePrefix + "epoch", epoch).apply()
     }
@@ -341,7 +346,7 @@ class NativeHeadTrackingController internal constructor(
                 actualAudio = actual, renderedSpatial = if (actual) backend.flag("actual_spatial") else null,
                 renderedTracking = if (actual) backend.flag("actual_tracking") else null,
                 externalMotionConnected = externalMotion.get(),
-                appliedGeneration = backend?.getLong("applied_generation", 0) ?: 0,
+                appliedGeneration = if (actual) backend.getLong("applied_generation", 0) else 0,
                 desiredSpatialEnabled = desiredSpatial, desiredTrackingEnabled = desiredTracking)
         }
     }
@@ -354,10 +359,24 @@ class NativeHeadTrackingController internal constructor(
 
     /** The backend reports committed output whose applied generation is the accepted, current choice. */
     private fun backendRendersActualAudio(backend: Bundle): Boolean {
+        if (!atmosRouteReady(backend) || !backend.knownSnapshot()) return false
         if (backend.flag("actual_audio") != true || backend.flag("output_committed") != true) return false
         if (backend.getLong("applied_generation", 0) <= 0) return false
         if (backend.getLong("applied_generation") != backend.getLong("accepted_generation", -1)) return false
-        return desiredSpatial == null || backend.getLong("accepted_generation") == choiceEpoch.get()
+        val spatial = desiredSpatial ?: return true
+        return acceptedAtmosSpatial(backend, spatial, desiredTracking == true, choiceEpoch.get())
+    }
+
+    private fun NativeHeadTrackingState.withoutRenderedOutput() = copy(
+        actualAudio = false, renderedSpatial = null, renderedTracking = null, appliedGeneration = 0)
+
+    private fun inspectionUnavailable(writingOff: Boolean = false) {
+        forceInspect.set(true)
+        if (!writingOff) {
+            atmosControls = null
+            inspectedSpatial = null
+        }
+        mutableState.update { it.withoutRenderedOutput().copy(available = false, spatialAvailable = false) }
     }
 
     private suspend fun migrateNativeChoice(snapshot: Bundle, eligible: Boolean): Boolean {
@@ -370,7 +389,7 @@ class NativeHeadTrackingController internal constructor(
             if (hasSavedOrPendingChoice() || !current()) return false
             val epoch = choiceEpoch.incrementAndGet()
             saveChoice(spatial, spatial && head, epoch)
-            acceptedNativeEpoch.set(epoch) // The migration carries an observed preference; it never writes Android.
+            nativeAttemptEpoch = epoch // The migration carries an observed preference; it never writes Android.
             savedRearmed = true
             Choice(epoch, spatial && head, SystemClock.elapsedRealtime())
         }
@@ -388,6 +407,33 @@ class NativeHeadTrackingController internal constructor(
 
     private var savedRearmed = false
     private var lastRearmMs = -1L
+    private var restoreRetry: RestoreRetry? = null
+
+    // Preparation and discovery share one retry while Android still has tracking off.
+    private fun failedNativeStart(choice: Choice, source: MotionSource, profile: SpatialPoseProfile) {
+        nativeAttemptEpoch = choice.epoch
+        if (choice.retryNativeStart && nativeOn == false && sourceCurrent(source)) {
+            retryAfter.set(SystemClock.elapsedRealtime() + SENSOR_RETRY_DELAY_MILLISECONDS)
+            restoreRetry = RestoreRetry(source, profile)
+        }
+    }
+
+    private fun retrySavedTracking(source: MotionSource?, profile: SpatialPoseProfile?) =
+        synchronized(choiceLock) {
+            val retry = restoreRetry ?: return@synchronized
+            if (retry.source != source || retry.profile.headFromRaw != profile?.headFromRaw) {
+                restoreRetry = null
+                return@synchronized
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (now < retryAfter.get()) return@synchronized
+            if (!readyToRearm() || !sourceCurrent(source)) return@synchronized
+            restoreRetry = null
+            if (nativeOn != false || pending.get() != null) return@synchronized
+            if (!atmosPolicyCurrent() || poseFaultRecordedFor(source.socket, source.key)) return@synchronized
+            queueSavedChoice(now, tracking = true, retryNativeStart = false)
+        }
+
     private fun rearmSavedChoice(eligible: Boolean) = synchronized(choiceLock) {
         if (!readyToRearm()) return@synchronized
         if (desiredSpatial == null || desiredTracking == null || pending.get() != null) return@synchronized
@@ -395,11 +441,15 @@ class NativeHeadTrackingController internal constructor(
         if (savedRearmed && atmosPolicyCurrent()) return@synchronized
         val now = SystemClock.elapsedRealtime()
         if (rearmedRecently(now)) return@synchronized
+        val tracking = desiredTracking == true
+        queueSavedChoice(now, tracking, tracking && !savedRearmed)
+    }
+
+    private fun queueSavedChoice(now: Long, tracking: Boolean, retryNativeStart: Boolean) {
         lastRearmMs = now
         savedRearmed = true
-        val tracking = desiredTracking == true
         val choice = Choice(choiceEpoch.get(), if (tracking) true else desiredSpatial == true,
-            now, spatial = !tracking)
+            now, spatial = !tracking, retryNativeStart = retryNativeStart)
         pending.set(choice)
         mutableState.update { it.copy(enabled = tracking, busy = tracking, spatialBusy = !tracking) }
         sessionLive?.set(false)
@@ -417,7 +467,7 @@ class NativeHeadTrackingController internal constructor(
         val epoch = choiceEpoch.get()
         if (!current() || !acceptedAtmosSpatial(backend, spatial, tracking, epoch)) return@synchronized
         acceptedAtmosEpoch.set(epoch)
-        if (acceptedNativeEpoch.get() == epoch || pending.get() != null) return@synchronized
+        if (nativeAttemptEpoch == epoch || pending.get() != null) return@synchronized
         if (!savedRearmed || tracking && !eligible) return@synchronized
         val choice = Choice(epoch, if (tracking) true else spatial, SystemClock.elapsedRealtime(), spatial = !tracking)
         pending.set(choice)
@@ -428,17 +478,19 @@ class NativeHeadTrackingController internal constructor(
     private fun key() = spatialPoseProfileKey(device)
 
     internal fun offersSpatialMotion(): Boolean =
-        nativeSpatialVersion && current() && desiredSpatial == true && desiredTracking == true && atmosPolicyCurrent()
+        nativeSpatialVersion && current() && device.state.value.localControlPermitted &&
+            desiredSpatial == true && desiredTracking == true && atmosPolicyCurrent()
 
     internal fun openSpatialMotion(scope: CoroutineScope, owner: android.os.IBinder, uid: Int): ISpatialMotionLease? {
         if (!offersSpatialMotion()) return null
         val key = key() ?: return null
-        val profile = profiles.load(key) ?: return null
         val socket = device.aacp.captureAudioSocket() ?: return null
+        val source = motionSource(socket, key) ?: return null
+        val profile = profiles.load(key) ?: return null
         val choice = choiceEpoch.get()
         val epoch = SystemClock.elapsedRealtimeNanos()
         val reset = (epoch and DISCONTINUITY_COUNTER_MASK.toLong()).toInt()
-        val allowed = { ownsSpatialMotion(choice, profile, socket, key) }
+        val allowed = { ownsSpatialMotion(choice, profile, source) }
         if (!allowed() || !externalMotion.compareAndSet(false, true)) return null
         externalTiming = null
         return try {
@@ -473,12 +525,21 @@ class NativeHeadTrackingController internal constructor(
         }
     }
 
-    private fun ownsSpatialMotion(choice: Long, profile: SpatialPoseProfile,
-        socket: BluetoothSocket, key: SpatialPoseProfileKey): Boolean =
+    private fun ownsSpatialMotion(choice: Long, profile: SpatialPoseProfile, source: MotionSource): Boolean =
         offersSpatialMotion() && choiceEpoch.get() == choice &&
-            currentBasis?.headFromRaw == profile.headFromRaw && sourceCurrent(socket, key)
+            currentBasis?.headFromRaw == profile.headFromRaw && sourceCurrent(source)
 
-    private fun sourceCurrent(socket: BluetoothSocket, key: SpatialPoseProfileKey) = sourceRejection(socket, key) == null
+    private fun motionSource(socket: BluetoothSocket?, key: SpatialPoseProfileKey?): MotionSource? {
+        val live = device.state.value
+        if (socket == null || key == null || !live.localControlPermitted) return null
+        return MotionSource(socket, key, live.controlSession, live.stemOwnerGeneration)
+    }
+
+    private fun sourceCurrent(source: MotionSource): Boolean {
+        val live = device.state.value
+        return live.localControlPermitted && live.controlSession == source.controlSession &&
+            live.stemOwnerGeneration == source.ownerGeneration && sourceRejection(source.socket, source.key) == null
+    }
 
     private fun sourceRejection(reason: String, checkedAt: Long = hostCheckedAt.get(),
         now: Long = SystemClock.elapsedRealtime(), idle: Boolean = hostIdle.get()) =
@@ -504,15 +565,14 @@ class NativeHeadTrackingController internal constructor(
     private suspend fun stopSession() {
         sessionLive?.set(false)
         session?.cancelAndJoin()
-        session = null; sessionLive = null; sessionSocket = null; sessionKey = null; sessionBasis = null
+        session = null; sessionLive = null; sessionSource = null; sessionBasis = null
         mutableState.update { it.copy(active = false) }
     }
 
     /** The running session no longer matches the requested choice, source, calibration basis or its own liveness. */
-    private fun sessionStale(eligible: Boolean, socket: BluetoothSocket?, key: SpatialPoseProfileKey?,
-        profile: SpatialPoseProfile?): Boolean {
+    private fun sessionStale(eligible: Boolean, source: MotionSource?, profile: SpatialPoseProfile?): Boolean {
         if (!eligible || !headTrackingRequested()) return true
-        if (sessionSocket !== socket || sessionKey != key || sessionBasis?.headFromRaw != profile?.headFromRaw) return true
+        if (sessionSource != source || sessionBasis?.headFromRaw != profile?.headFromRaw) return true
         return sessionLive?.get() != true || session?.isActive != true
     }
 
@@ -546,10 +606,10 @@ class NativeHeadTrackingController internal constructor(
                     val profile = key?.let(profiles::load)
                     currentBasis = profile
                     val socket = device.aacp.captureAudioSocket()
-                    val eligible = nativeSpatialVersion && profile != null && socket != null &&
-                        sourceCurrent(socket, checkNotNull(key))
+                    val source = motionSource(socket, key)
+                    val eligible = nativeSpatialVersion && profile != null && source != null && sourceCurrent(source)
                     mutableState.update { it.copy(calibrated = profile != null) }
-                    if (session != null && sessionStale(eligible, socket, key, profile)) stopSession()
+                    if (session != null && sessionStale(eligible, source, profile)) stopSession()
                     if (!poseFaultRecordedFor(socket, key)) clearPoseFault()
                     val epoch = choiceEpoch.get()
                     val choice = pending.get()
@@ -605,6 +665,7 @@ class NativeHeadTrackingController internal constructor(
                                 if (migrateNativeChoice(snapshot, eligible)) forceInspect.set(true)
                             }
                             if (choiceEpoch.get() != epoch) { delay(POLL_INTERVAL_MILLISECONDS); continue }
+                            retrySavedTracking(source, profile)
                             rearmSavedChoice(eligible)
                             reconcileAtmosChoice(eligible)
                             val poseFault = failedSocket != null && poseFaultRecordedFor(socket, key)
@@ -615,16 +676,22 @@ class NativeHeadTrackingController internal constructor(
                             if (explicitOn && eligible && fixedSpatialNeedsPreparation) {
                                 val ownsPreparation = {
                                     current() && pending.get() === choice && choiceEpoch.get() == epoch &&
-                                        sourceCurrent(checkNotNull(socket), checkNotNull(key))
+                                        sourceCurrent(checkNotNull(source))
                                 }
-                                val result = access.setFixedSpatialEnabled(device.macAddress.value, true, ownsPreparation)
+                                val result = try {
+                                    access.setFixedSpatialEnabled(device.macAddress.value, true, ownsPreparation)
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { null }
                                 if (!ownsPreparation()) { forceInspect.set(true); delay(POLL_INTERVAL_MILLISECONDS); continue }
-                                spatialEligible = fixedSpatialPrepared(result)
+                                spatialEligible = result != null && fixedSpatialPrepared(result)
                                 withChoice(epoch) {
-                                    publishSpatial(result)
-                                    if (spatialEligible) nativeOn = result.flag("head_tracker_enabled")
-                                    else if (pending.compareAndSet(choice, null)) mutableState.update {
-                                        it.copy(enabled = nativeOn, busy = false, available = false, reason = "request_failed")
+                                    result?.let(::publishSpatial)
+                                    if (spatialEligible) nativeOn = false
+                                    else if (pending.compareAndSet(choice, null)) {
+                                        failedNativeStart(checkNotNull(choice), checkNotNull(source), checkNotNull(profile))
+                                        mutableState.update {
+                                            it.copy(enabled = nativeOn, busy = false, available = false, reason = "request_failed")
+                                        }
                                     }
                                 }
                                 if (!spatialEligible) { forceInspect.set(true); delay(POLL_INTERVAL_MILLISECONDS); continue }
@@ -635,11 +702,10 @@ class NativeHeadTrackingController internal constructor(
                             if (sessionCanStart && (explicitOn || automaticRestartAllowed(socket, key))) {
                                 if (explicitOn) clearPoseFault()
                                 val live = AtomicBoolean(true)
-                                val recovery = gapRecoveries.forSource(checkNotNull(socket), checkNotNull(key),
-                                    checkNotNull(profile), epoch)
-                                sessionLive = live; sessionSocket = socket; sessionKey = key; sessionBasis = profile
-                                session = launch { runSensor(checkNotNull(socket), checkNotNull(key),
-                                    checkNotNull(profile), live, choice.takeIf { explicitOn }, epoch, recovery) }
+                                checkNotNull(source)
+                                val recovery = gapRecoveries.forSource(source.socket, source.key, checkNotNull(profile), epoch)
+                                sessionLive = live; sessionSource = source; sessionBasis = profile
+                                session = launch { runSensor(source, profile, live, choice.takeIf { explicitOn }, epoch, recovery) }
                             } else if (explicitOn && (!eligible || !mutableState.value.available)) {
                                 withChoice(epoch) {
                                     if (pending.compareAndSet(choice, null)) mutableState.update {
@@ -647,30 +713,35 @@ class NativeHeadTrackingController internal constructor(
                                     }
                                 }
                             }
-                        } else { forceInspect.set(true); mutableState.update { it.copy(available = false, spatialAvailable = false) } }
-                    } else { forceInspect.set(true); mutableState.update { it.copy(available = false, spatialAvailable = false) } }
+                        } else inspectionUnavailable()
+                    } else inspectionUnavailable(writingOff = choice?.enabled == false)
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { mutableState.update { it.copy(available = false, spatialAvailable = false, active = false, reason = "unavailable") } }
+                catch (_: Exception) {
+                    inspectionUnavailable()
+                    mutableState.update { it.copy(active = false, reason = "unavailable") }
+                }
                 delay(POLL_INTERVAL_MILLISECONDS)
             }
         } finally {
             hostIdle.set(false); guard.cancel()
             withContext(NonCancellable) { stopSession(); access.close() }
-            mutableState.update { it.copy(active = false, available = false, busy = false, spatialAvailable = false, spatialBusy = false) }
+            mutableState.update { it.withoutRenderedOutput().copy(active = false, available = false,
+                busy = false, spatialAvailable = false, spatialBusy = false) }
             scope.cancel()
         }
     }
     private val parentCompletion = parentScope.coroutineContext[Job]?.invokeOnCompletion { close() }
 
-    private suspend fun runSensor(socket: BluetoothSocket, key: SpatialPoseProfileKey, profile: SpatialPoseProfile,
+    private suspend fun runSensor(source: MotionSource, profile: SpatialPoseProfile,
         live: AtomicBoolean, choice: Choice?, epoch: Long, recovery: HeadMotionGapRecovery) {
+        val (socket, key) = source
         var pipe: Array<ParcelFileDescriptor>? = null
         var lease: ShizukuAudioClient.HeadTrackerLease? = null
         val reporting = MutableStateFlow(false)
         val stopped = kotlinx.coroutines.CompletableDeferred<String>()
         val sessionTiming = replaceSessionTiming()
         fun owns() = live.get() && choiceEpoch.get() == epoch &&
-            (choice != null || pending.get() == null) && sourceCurrent(socket, key)
+            (choice != null || pending.get() == null) && sourceCurrent(source)
         try {
             val descriptors = ParcelFileDescriptor.createPipe().also { pipe = it }
             val output = descriptors[1].fileDescriptor
@@ -680,9 +751,10 @@ class NativeHeadTrackingController internal constructor(
             lease = access.openHeadTracking(device.macAddress.value, descriptors[0], choice != null, ::owns,
                 { enabled, _ -> reporting.value = enabled }, { stopped.complete(it) })
             activeLease = lease
+            if (!owns()) return
             withChoice(epoch) {
                 nativeOn = true
-                acceptedNativeEpoch.set(epoch)
+                nativeAttemptEpoch = epoch
                 if (choice == null || pending.compareAndSet(choice, null))
                     mutableState.update { it.copy(enabled = pending.get()?.enabled ?: true, busy = pending.get() != null) }
             }
@@ -729,7 +801,10 @@ class NativeHeadTrackingController internal constructor(
                     else { failedSocket = socket; failedKey = key; poseFaultReason = error.message }
                 }
                 else retryAfter.set(SystemClock.elapsedRealtime() + SENSOR_RETRY_DELAY_MILLISECONDS)
-                if (choice != null) pending.compareAndSet(choice, null)
+                val failedChoice = choice?.takeIf { pending.compareAndSet(it, null) }
+                if (failedChoice != null && lease == null && owns()) {
+                    failedNativeStart(failedChoice, source, profile)
+                }
                 mutableState.update { it.copy(enabled = pending.get()?.enabled ?: nativeOn,
                     active = false, busy = pending.get() != null, available = false,
                     reason = if (poseFaultRecordedFor(socket, key)) "motion_changed" else "sensor_unavailable") }

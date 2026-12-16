@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 import java.io.File
@@ -61,7 +62,7 @@ class ExperimentalAudioController(
                         onMicrophoneActive(active)
                     }.onFailure {
                         mutableMessage.value = "Microphone foreground access failed: ${it.message.orEmpty()}"
-                        stopLocked()
+                        if (active) revokeMicrophoneLocked()
                     }
                 }
             }
@@ -194,10 +195,16 @@ class ExperimentalAudioController(
     fun onPermissionRevoked() {
         synchronized(lock) {
             if (closed) return
-            callStopRecovery = null
-            stopLocked()
-            microphone.onPermissionRevoked()
+            revokeMicrophoneLocked()
         }
+    }
+
+    // Permission loss must never pass through the recorder's graceful Stop and drain.
+    private fun revokeMicrophoneLocked() {
+        callStopRecovery = null
+        generation.invalidate()
+        microphone.onPermissionRevoked()
+        bridge.cancelPlaybackRecovery()
     }
 
     override fun close() {
@@ -252,7 +259,9 @@ internal suspend fun recoverMicrophonePlayback(
 ): Boolean {
     if (!current()) return false
     if (canKeepPlayback()) {
-        val connected = connectOnly()
+        // The general-purpose join may wait 19 s. This worker has 8 s total and
+        // must still fit the 6.5 s native recovery if the selected route stalls.
+        val connected = withTimeoutOrNull(1_000) { connectOnly() } == true
         if (!current()) return false
         if (connected && canKeepPlayback()) return true
     }

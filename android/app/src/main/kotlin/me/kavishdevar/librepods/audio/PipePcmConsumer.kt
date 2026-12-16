@@ -56,6 +56,8 @@ internal class PipePcmConsumer(
                     if (closed || !sending) return
                     val remaining = bytes.size - offset
                     val count = try { write(bytes, offset, remaining) } catch (error: ErrnoException) {
+                        // EINTR accepted no bytes. Recheck cancellation and the original deadline.
+                        if (error.errno == OsConstants.EINTR) return@synchronized null
                         if (error.errno != OsConstants.EAGAIN) throw error
                         wouldBlocks.incrementAndGet()
                         0
@@ -65,7 +67,7 @@ internal class PipePcmConsumer(
                     else if (count < remaining) partials.incrementAndGet()
                     this.bytes.addAndGet(count.toLong())
                     count
-                }
+                } ?: continue
                 offset += accepted
                 if (accepted == 0) {
                     val remainingNs = MAX_WRITE_NS - (nowNs() - started)

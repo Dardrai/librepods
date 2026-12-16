@@ -24,6 +24,11 @@ struct Pixel17MediaPacket {
 class Pixel17MediaTiming {
 public:
     void observe(const Pixel17GameHostState& route, Pixel17MediaPacket packet, uint64_t now_us) {
+        if (route.native_sco && same(route)) {
+            last_us_ = 0;
+            peaks_ = {};
+            return;
+        }
         if (!live(route) || !packet.cid || packet.acl != route.acl_handle || now_us <= route.started_ns/1000) return;
         if (!same(route)) {
             owner_ = route;
@@ -59,7 +64,7 @@ private:
     bool same(const Pixel17GameHostState& route) const {
         return route.media_generation == owner_.media_generation && route.encoder_generation == owner_.encoder_generation &&
             route.started_ns == owner_.started_ns && route.acl_handle == owner_.acl_handle &&
-            route.media_cid == owner_.media_cid;
+            route.media_cid == owner_.media_cid && route.sco_resumes == owner_.sco_resumes;
     }
     Pixel17GameHostState owner_{};
     uint16_t cid_ = 0;

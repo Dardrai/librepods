@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -26,6 +25,7 @@ private const val ATTITUDE_STALL_NANOS = 150_000_000L
 private const val RATE_RETRY_STABLE_NANOS = 5_000_000_000L
 private const val PUSH_INTERVAL_US = 10_000L
 private const val POLL_INTERVAL_US = 20_000L
+private enum class FastRateRetry { AVAILABLE, WAITING, SPENT }
 
 internal class CalibratedHeadMotionFault(reason: String, val verifiedSensorGap: Boolean = false) : IllegalStateException(reason)
 
@@ -81,10 +81,11 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                 fun changeInterval(next: Long): Boolean {
                     if (interval == next) return true
                     val previousBoundary = changedAt.get()
-                    if (gameMode != null) changedAt.set(Long.MAX_VALUE)
+                    // A watchdog fallback can replace the sensor clock even without Game Mode.
+                    changedAt.set(Long.MAX_VALUE)
                     val at = now()
                     val written = request(next)
-                    if (gameMode != null) changedAt.set(if (written) maxOf(at, 1) else previousBoundary)
+                    changedAt.set(if (written) maxOf(at, 1) else previousBoundary)
                     if (written) interval = next
                     return written
                 }
@@ -104,6 +105,27 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                     normalInterval = POLL_INTERVAL_US
                     timing.requested(POLL_INTERVAL_US, fallback = true)
                     return at
+                }
+
+                // collectLatest cancels a steady wait on Game Mode changes. Keep the one
+                // retry with the stream and restart the wait only after leaving Game Mode.
+                var retry = FastRateRetry.AVAILABLE
+                suspend fun retryAfterSteadyPolling(since: Long) {
+                    while (current()) {
+                        delay(250)
+                        val at = now()
+                        val steadySince = maxOf(steadyAttitudeSince.get(), since)
+                        if (at - steadySince >= RATE_RETRY_STABLE_NANOS &&
+                            at - lastAttitudeAt.get() < ATTITUDE_STALL_NANOS / 2) break
+                    }
+                    if (!current() || gameMode?.value?.active == true) return
+                    retry = FastRateRetry.SPENT
+                    if (!changeInterval(PUSH_INTERVAL_US)) return
+                    normalInterval = PUSH_INTERVAL_US
+                    timing.requested(PUSH_INTERVAL_US)
+                    onFastRetry()
+                    waitForStall()
+                    if (current()) slowDown("attitude_stall")
                 }
 
                 var firstPolicy = true
@@ -144,35 +166,38 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                             return@collectLatest
                         }
                     }
+                    val normalSince = now()
                     timing.requested(normalInterval, fallback = normalInterval != PUSH_INTERVAL_US)
-                    if (normalInterval != PUSH_INTERVAL_US) return@collectLatest
+                    if (normalInterval != PUSH_INTERVAL_US) {
+                        if (retry == FastRateRetry.WAITING) retryAfterSteadyPolling(normalSince)
+                        return@collectLatest
+                    }
                     // Cold audio startup can take ~1.8 s; leave 2 s for fallback within the sink's 5 s startup budget.
                     // A retained nonzero tail is not ready: startup zeros can still follow it.
                     val received = withTimeoutOrNull(3_000) { firstPose.await(); true } == true
                     if (received) waitForStall()
                     if (!current()) return@collectLatest
                     val slowedAt = slowDown(if (received) "attitude_stall" else "attitude_startup_timeout")
-                    if (!received) return@collectLatest
-
-                    // Retry only once, after a running stream has delivered steady attitude at the safe rate.
-                    while (current()) {
-                        delay(250)
-                        val at = now()
-                        val steadySince = maxOf(steadyAttitudeSince.get(), slowedAt)
-                        if (at - steadySince >= RATE_RETRY_STABLE_NANOS &&
-                            at - lastAttitudeAt.get() < ATTITUDE_STALL_NANOS / 2) break
+                    if (received && retry == FastRateRetry.AVAILABLE) {
+                        retry = FastRateRetry.WAITING
+                        retryAfterSteadyPolling(slowedAt)
                     }
-                    if (!changeInterval(PUSH_INTERVAL_US)) return@collectLatest
-                    normalInterval = PUSH_INTERVAL_US
-                    timing.requested(PUSH_INTERVAL_US)
-                    onFastRetry()
-                    waitForStall()
-                    if (current()) slowDown("attitude_stall")
                 }
             }
             var appliedBoundary = if (initialPoll) startedAt else 0
+            var receivedSample = false
+            var sensorReset = false
             try {
-                motion.filterNotNull().collect { sample ->
+                motion.collect { sample ->
+                    // RTBuddy publishes null on WAITING/INACTIVE. A same-bud restart can reset
+                    // both counters without replacing the socket. Ignore an initial null replay.
+                    if (sample == null) {
+                        if (receivedSample) {
+                            sensorReset = true
+                            recovery?.withheld()
+                        }
+                        return@collect
+                    }
                     val callbackStartedAt = now()
                     try {
                         check(current()) { "owner_changed" }
@@ -184,15 +209,18 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                         }
                         val boundary = changedAt.get()
                         if (sample.arrivalNs < boundary) return@collect
-                        if (appliedBoundary != boundary) {
+                        if (sensorReset || appliedBoundary != boundary) {
+                            val epoch = if (sensorReset) sample.arrivalNs else boundary
+                            sensorReset = false
                             appliedBoundary = boundary
                             converter.reprimeClock()
                             previousCounter = null
-                            lastAttitudeAt.set(boundary)
-                            steadyAttitudeSince.set(boundary)
-                            timing.begin(boundary)
+                            lastAttitudeAt.set(epoch)
+                            steadyAttitudeSince.set(epoch)
+                            timing.begin(epoch)
                             rebasePoseTime = lastSubmittedTime > 0
                         }
+                        receivedSample = true
                         var latest: SpatialPose? = null
                         for (index in 0..sample.earlierInRead.size) {
                             val item = sample.earlierInRead.getOrNull(index) ?: sample
@@ -204,19 +232,16 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                             val clockSwitchGrace = boundary > 0 &&
                                 item.arrivalNs - boundary < HeadTrackerUhidProtocol.FRESH_NANOS
                             val pose = converter.accept(report, clockSwitchGrace)
-                            val savedReference = profile.referenceTimestampNs != null &&
-                                report.timestampNs == profile.referenceTimestampNs && report.counter == profile.referenceCounter
-                            if (!converter.invalidated && !savedReference && report.attitudeQ15.any { it != 0 })
-                                timing.validAttitude(collectedAt)
                             if (converter.invalidated) throw CalibratedHeadMotionFault(converter.invalidReason ?: "motion_changed",
                                 converter.verifiedSensorGap)
-                            if (pose != null || report.attitudeQ15.any { it != 0 }) {
+                            if (converter.acceptedAttitude) {
+                                timing.validAttitude(collectedAt)
                                 val previous = lastAttitudeAt.getAndSet(sample.arrivalNs)
                                 if (previous == 0L || sample.arrivalNs - previous >= ATTITUDE_STALL_NANOS)
                                     steadyAttitudeSince.set(sample.arrivalNs)
-                                if (pose != null) firstPose.complete(Unit)
                             }
-                            if (pose != null) latest = pose
+                            // A clock reset at the end of a read also retires its queued old pose.
+                            latest = pose
                         }
                         val pose = latest
                         // Both sinks require increasing timestamps, even when one read contains multiple reports.
@@ -241,6 +266,7 @@ internal suspend fun streamCalibratedHeadMotion(device: AppleDevice, motion: Flo
                             lastSubmittedReceipt = sample.arrivalNs
                             lastSubmittedTime = nextTime
                             lastPoseAt.set(sample.arrivalNs)
+                            firstPose.complete(Unit)
                             val submittedAt = now()
                             timing.poseSubmitted(submittedAt)
                             recovery?.let { budget ->

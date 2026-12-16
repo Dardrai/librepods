@@ -1,6 +1,12 @@
 package me.kavishdevar.librepods.audio
 
 import android.bluetooth.BluetoothSocket
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,8 +45,12 @@ class AirPodsMicrophoneLiveTest {
         val time = AtomicLong(1_000_000_000)
         private val startedNs = System.nanoTime()
         private val advancingClock = AtomicBoolean(realTime)
-        val callback = AtomicReference<((BluetoothSocket, ByteArray) -> Unit)?>()
+        val callback = AtomicReference<((BluetoothSocket, ByteArray, Long) -> Unit)?>()
         val starts = CountDownLatch(1)
+        val startCount = AtomicInteger()
+        var synchronousReply = false
+        var startSucceeds = true
+        val finishes = AtomicInteger()
         val stops = AtomicInteger()
         val stopStarted = CountDownLatch(1)
         val keepPlayback = CopyOnWriteArrayList<Boolean>()
@@ -49,6 +59,7 @@ class AirPodsMicrophoneLiveTest {
         val decoderSetupEntered = CountDownLatch(1)
         @Volatile var decoderSetupGate: CountDownLatch? = null
         @Volatile var decoderSetupFails = false
+        var framesAtFinish = 0L
         val decoderEntered = CountDownLatch(1)
         @Volatile var decoderGate: CountDownLatch? = null
         val samples = ByteArray(960) { (it * 17).toByte() }
@@ -60,7 +71,13 @@ class AirPodsMicrophoneLiveTest {
             `when`(socket.isConnected).thenReturn(true)
             `when`(aacp.captureAudioSocket()).thenReturn(socket)
             `when`(aacp.ownsAudioSocket(socket)).thenAnswer { current.get() }
-            `when`(aacp.requestMicrophoneStream(socket)).thenAnswer { starts.countDown(); true }
+            `when`(aacp.requestMicrophoneStream(eq(socket), any())).thenAnswer {
+                it.getArgument<() -> Unit>(1).invoke()
+                if (synchronousReply) packet()
+                startCount.incrementAndGet()
+                starts.countDown()
+                startSucceeds
+            }
             `when`(aacp.endMicrophoneStream(socket)).thenAnswer {
                 stops.incrementAndGet(); stopStarted.countDown(); true
             }
@@ -84,6 +101,10 @@ class AirPodsMicrophoneLiveTest {
                     onPcm(samples.copyOf(), timestamp)
                 }
                 override fun drain() = Unit
+                override fun finish(shouldStop: () -> Boolean) {
+                    finishes.incrementAndGet()
+                    decodedFrames += framesAtFinish
+                }
                 override fun close() { decoderCloses.incrementAndGet() }
             } }, { time.get() + if (advancingClock.get()) System.nanoTime() - startedNs else 0L })
             microphoneRecovery.set { generation ->
@@ -92,7 +113,8 @@ class AirPodsMicrophoneLiveTest {
                 microphone.completeRecovery(generation, true)
             }
         }
-        fun packet(secondsLater: Long = 0, source: BluetoothSocket = socket, accessUnits: Int = 1) {
+        fun packet(secondsLater: Long = 0, source: BluetoothSocket = socket, accessUnits: Int = 1,
+                   readAtNanos: Long? = null) {
             time.addAndGet(secondsLater * 1_000_000_000)
             val bytes = ByteArray(22 + accessUnits * 6)
             byteArrayOf(4, 0, 4, 0, 0x58, 0, 1, 0).copyInto(bytes)
@@ -100,7 +122,7 @@ class AirPodsMicrophoneLiveTest {
                 bytes[26 + it * 6] = 1
                 bytes[27 + it * 6] = 42
             }
-            callback.get()!!.invoke(source, bytes)
+            callback.get()!!.invoke(source, bytes, readAtNanos ?: time.get())
         }
         fun awaitFinished() = await { microphone.state.value.phase in listOf(MicrophonePhase.IDLE, MicrophonePhase.ERROR) &&
             microphone.transportFor(microphone.state.value.generation) == null }
@@ -112,6 +134,28 @@ class AirPodsMicrophoneLiveTest {
             time.addAndGet(10_000_000_000)
             awaitFinished()
             directory.deleteRecursively()
+        }
+    }
+
+    @Test fun terminalStateAllowsImmediateReceiptAndRestartEvenFromAnInlineCollector() = runBlocking {
+        Fixture().use { f ->
+            val first = Sink()
+            val next = Sink()
+            assertTrue(f.microphone.startLive(first))
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            val restart = async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                f.microphone.state.first { it.phase == MicrophonePhase.IDLE }
+                val receipt = f.microphone.takeQuietLiveStop(first)
+                receipt to f.microphone.startLive(next)
+            }
+            f.microphone.stop()
+            assertEquals(true to true, withTimeout(3_000) { restart.await() })
+            await { f.startCount.get() == 2 }
+            f.packet()
+            await { next.samples.size == 1 }
+            f.microphone.stop()
+            f.awaitFinished()
+            assertEquals(2L, f.microphone.state.value.generation)
         }
     }
 
@@ -159,6 +203,10 @@ class AirPodsMicrophoneLiveTest {
             }
             assertEquals(MicrophonePhase.CAPTURING, fixture.microphone.state.value.phase)
             fixture.time.addAndGet(1_000_000_000)
+            assertTrue(fixture.stopStarted.await(1, TimeUnit.SECONDS))
+            await { fixture.decoderCloses.get() == 1 }
+            assertEquals(MicrophonePhase.STOPPING, fixture.microphone.state.value.phase)
+            fixture.time.addAndGet(500_000_000)
             fixture.awaitFinished()
             assertEquals(MicrophonePhase.IDLE, fixture.microphone.state.value.phase)
             assertEquals(60_000L, fixture.microphone.state.value.wallDurationMs)
@@ -171,6 +219,128 @@ class AirPodsMicrophoneLiveTest {
             assertArrayEquals(fixture.samples, bytes.copyOfRange(44, 44 + 960))
             assertEquals(1, fixture.stops.get())
             assertEquals(listOf(false), fixture.keepPlayback.toList())
+        }
+    }
+
+    @Test fun delayedRecorderDrainsOnlyTheSevenPacketsAcceptedBeforeStop() {
+        Fixture().use { f ->
+            f.decoderGate = CountDownLatch(1)
+            assertTrue(f.microphone.start())
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            repeat(7) { f.packet(accessUnits = 2) }
+            assertTrue(f.decoderEntered.await(1, TimeUnit.SECONDS))
+            f.microphone.stop()
+            f.packet(accessUnits = 2)
+            f.decoderGate!!.countDown()
+            f.awaitFinished()
+            val result = f.microphone.state.value
+            assertEquals(MicrophonePhase.IDLE, result.phase)
+            assertEquals(1, f.finishes.get())
+            assertEquals(105L, result.pcmDurationMs)
+            assertEquals(44 + 6720 * 2L, checkNotNull(result.file).length())
+        }
+    }
+
+    @Test fun recordingRequiresExactlyTheSubmittedFrameCountAtEos() {
+        for (error in listOf(-1L, 1L)) Fixture().use { f ->
+            f.framesAtFinish = error
+            assertTrue(f.microphone.start())
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            f.packet()
+            await { f.microphone.state.value.decodedFrames == 480L }
+            f.microphone.stop()
+            f.awaitFinished()
+            assertEquals(MicrophonePhase.ERROR, f.microphone.state.value.phase)
+            assertTrue(f.microphone.state.value.message.contains("incomplete"))
+        }
+    }
+
+    @Test fun recorderTimeoutOrRevocationDoesNotWriteLateAudioOrClaimSuccess() {
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            f.decoderGate = CountDownLatch(1)
+            assertTrue(f.microphone.start())
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            f.packet()
+            assertTrue(f.decoderEntered.await(1, TimeUnit.SECONDS))
+            f.microphone.stop()
+            if (revoke) f.microphone.onPermissionRevoked() else f.time.addAndGet(600_000_000L)
+            f.decoderGate!!.countDown()
+            f.awaitFinished()
+            assertEquals(0, f.finishes.get())
+            assertEquals(MicrophonePhase.ERROR, f.microphone.state.value.phase)
+            assertTrue(f.microphone.state.value.message.contains(if (revoke) "access" else "incomplete"))
+            assertNull(f.microphone.state.value.file)
+        }
+    }
+
+    @Test fun newRecordingIgnoresOldDataBeforeStartButKeepsAnImmediateReply() {
+        Fixture().use { f ->
+            assertTrue(f.microphone.start())
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            f.packet(accessUnits = 2)
+            await { f.microphone.state.value.decodedFrames == 960L }
+            f.time.addAndGet(610_000_000L)
+            f.microphone.stop()
+            f.awaitFinished()
+            f.synchronousReply = true
+            f.decoderSetupGate = CountDownLatch(1)
+            assertTrue(f.microphone.start())
+            f.packet(accessUnits = 2)
+            f.decoderSetupGate!!.countDown()
+            await { f.microphone.state.value.decodedFrames >= 480L }
+            f.microphone.stop()
+            f.awaitFinished()
+            assertEquals(480L, f.microphone.state.value.decodedFrames)
+            assertEquals(44 + 960L, checkNotNull(f.microphone.state.value.file).length())
+        }
+    }
+
+    @Test fun failedStartDiscardsEvenAnImmediateReply() {
+        Fixture().use { f ->
+            f.synchronousReply = true
+            f.startSucceeds = false
+            assertTrue(f.microphone.start())
+            f.awaitFinished()
+            assertEquals(MicrophonePhase.ERROR, f.microphone.state.value.phase)
+            assertEquals(1, f.stops.get())
+            assertNull(f.microphone.state.value.file)
+        }
+    }
+
+    @Test fun disconnectedRetryDoesNotInventANewCallInputGeneration() {
+        Fixture().use { f ->
+            f.decoderSetupFails = true
+            assertTrue(f.microphone.startLive(Sink()))
+            f.awaitFinished()
+            val previous = f.microphone.state.value.generation
+            assertTrue(previous > 0)
+            `when`(f.socket.isConnected).thenReturn(false)
+            val rejected = Sink()
+            assertFalse(f.microphone.startLive(rejected))
+            assertEquals(MicrophonePhase.ERROR, f.microphone.state.value.phase)
+            assertEquals(previous, f.microphone.state.value.generation)
+            assertEquals(0, rejected.closes.get())
+            assertEquals(0, f.startCount.get())
+            rejected.close()
+        }
+    }
+
+    @Test fun liveDeliveryWaitsThroughDecoderSetupButOnlyAcceptsPacketsFromStart() {
+        Fixture().use { f ->
+            val sink = Sink()
+            f.synchronousReply = true
+            f.decoderSetupGate = CountDownLatch(1)
+            assertTrue(f.microphone.startLive(sink))
+            assertTrue(f.decoderSetupEntered.await(1, TimeUnit.SECONDS))
+            f.packet(accessUnits = 2)
+            assertFalse(sink.closed.await(50, TimeUnit.MILLISECONDS))
+            assertEquals(0L, f.microphone.receivedFrameFloor(sink))
+            f.decoderSetupGate!!.countDown()
+            await { sink.samples.isNotEmpty() }
+            assertEquals(480L, f.microphone.receivedFrameFloor(sink))
+            f.microphone.stop()
+            f.awaitFinished()
+            assertEquals(0, f.finishes.get())
         }
     }
 
@@ -222,6 +392,7 @@ class AirPodsMicrophoneLiveTest {
             val replacement = Sink()
             assertTrue(fixture.microphone.startLive(replacement))
             assertNull(fixture.microphone.timing.value)
+            await { fixture.startCount.get() == 2 }
             fixture.packet()
             await { replacement.samples.size == 1 }
             assertEquals(previous + 1, fixture.microphone.state.value.generation)
@@ -255,6 +426,43 @@ class AirPodsMicrophoneLiveTest {
             assertFalse(fixture.recordings.exists())
             assertTrue(sink.closed.await(1, TimeUnit.SECONDS))
             assertEquals(listOf(false), fixture.keepPlayback.toList())
+        }
+    }
+
+    @Test fun disposalStopsAnActiveUplinkWithoutStartingPlaybackRecovery() {
+        Fixture().use { f ->
+            val sink = Sink()
+            f.microphoneRecovery.set { generation -> f.recoveryGenerations += generation }
+            assertTrue(f.microphone.startLive(sink))
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            f.microphone.close()
+            f.awaitFinished()
+            await { f.callback.get() == null }
+            assertTrue(f.recoveryGenerations.isEmpty())
+            assertEquals(1, f.stops.get())
+            assertEquals(1, f.decoderCloses.get())
+            assertTrue(sink.closed.await(1, TimeUnit.SECONDS))
+            assertEquals(1, sink.closes.get())
+            assertFalse(f.microphone.takeQuietLiveStop(sink))
+        }
+    }
+
+    @Test fun disposalDuringRecoveryDoesNotWaitForACancelledPlaybackOwner() {
+        Fixture().use { f ->
+            val sink = Sink()
+            val recovering = CountDownLatch(1)
+            f.microphoneRecovery.set { recovering.countDown() } // The controller scope cannot reply after close.
+            assertTrue(f.microphone.startLive(sink))
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            f.microphone.stop()
+            assertTrue(recovering.await(2, TimeUnit.SECONDS))
+            assertEquals(MicrophonePhase.RECOVERING, f.microphone.state.value.phase)
+            f.microphone.close()
+            f.awaitFinished()
+            await { f.callback.get() == null }
+            assertEquals(1, f.stops.get())
+            assertEquals(MicrophonePhase.IDLE, f.microphone.state.value.phase)
+            assertFalse(f.microphone.takeQuietLiveStop(sink))
         }
     }
 
@@ -378,6 +586,7 @@ class AirPodsMicrophoneLiveTest {
             assertTrue(fixture.microphone.startLive(replacement))
             assertFalse(fixture.microphone.takeQuietLiveStop(old))
             assertFalse(fixture.microphone.takeQuietLiveStop(replacement))
+            await { fixture.startCount.get() == 2 }
             fixture.packet()
             await { replacement.samples.size == 1 }
             fixture.microphone.stop()
@@ -397,7 +606,7 @@ class AirPodsMicrophoneLiveTest {
             fixture.microphone.stop()
             gate.countDown()
             fixture.awaitFinished()
-            verify(fixture.aacp, never()).requestMicrophoneStream(fixture.socket)
+            verify(fixture.aacp, never()).requestMicrophoneStream(eq(fixture.socket), any())
             verify(fixture.aacp, never()).endMicrophoneStream(fixture.socket)
             assertTrue(fixture.microphone.takeQuietLiveStop(sink))
             assertFalse(fixture.microphone.takeQuietLiveStop(sink))
@@ -417,7 +626,7 @@ class AirPodsMicrophoneLiveTest {
                 gate.countDown()
                 fixture.awaitFinished()
                 assertEquals(MicrophonePhase.ERROR, fixture.microphone.state.value.phase)
-                verify(fixture.aacp, never()).requestMicrophoneStream(fixture.socket)
+                verify(fixture.aacp, never()).requestMicrophoneStream(eq(fixture.socket), any())
                 verify(fixture.aacp, never()).endMicrophoneStream(fixture.socket)
                 assertEquals(!audioArrived, fixture.microphone.takeQuietLiveStop(sink))
             }
@@ -485,6 +694,52 @@ class AirPodsMicrophoneLiveTest {
         }
     }
 
+    @Test fun delayedSocketDispatchCannotRetagSpeechReadBeforeUnmute() {
+        Fixture().use { f ->
+            val sink = Sink()
+            val consumer = CallPcmConsumer(sink, f.time::get) {}
+            consumer.updateEpoch(1, true, 0)
+            assertTrue(f.microphone.startLive(consumer))
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            val readBeforeUnmute = f.time.incrementAndGet()
+            f.time.incrementAndGet()
+            consumer.updateEpoch(2, false, checkNotNull(f.microphone.receivedFrameFloor(consumer)))
+            f.packet(accessUnits = 3, readAtNanos = readBeforeUnmute)
+            f.packet() // Same instant as the edge. Only strictly newer reads are safe.
+            f.time.incrementAndGet()
+            f.packet()
+            await { sink.samples.isNotEmpty() }
+            val frame = ByteBuffer.wrap(sink.samples.single()).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(2L, frame.getLong(16))
+            assertEquals(1_920L, frame.getLong(24))
+        }
+    }
+
+    @Test fun packetAdmittedAfterFloorSnapshotCannotCrossAnEpochChange() {
+        Fixture().use { f ->
+            val sink = Sink()
+            val consumer = CallPcmConsumer(sink, f.time::get) {}
+            consumer.updateEpoch(1, false, 0)
+            val gate = CountDownLatch(1)
+            f.decoderGate = gate
+            assertTrue(f.microphone.startLive(consumer))
+            assertTrue(f.starts.await(1, TimeUnit.SECONDS))
+            val snapshot = checkNotNull(f.microphone.receivedFrameFloor(consumer))
+            f.time.incrementAndGet()
+            f.packet(accessUnits = 3)
+            assertTrue(f.decoderEntered.await(1, TimeUnit.SECONDS))
+            f.time.incrementAndGet()
+            consumer.updateEpoch(3, false, snapshot)
+            gate.countDown()
+            f.time.incrementAndGet()
+            f.packet()
+            await { sink.samples.isNotEmpty() }
+            val frame = ByteBuffer.wrap(sink.samples.single()).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(3L, frame.getLong(16))
+            assertEquals(1_440L, frame.getLong(24))
+        }
+    }
+
     @Test fun invalidAudioCannotAdvanceOrExposeTheLiveFrameFloor() {
         Fixture().use { fixture ->
             val sink = Sink()
@@ -493,7 +748,7 @@ class AirPodsMicrophoneLiveTest {
             val malformed = ByteArray(28)
             byteArrayOf(4, 0, 4, 0, 0x58, 0, 1, 0).copyInto(malformed)
             malformed[26] = 2
-            fixture.callback.get()!!.invoke(fixture.socket, malformed)
+            fixture.callback.get()!!.invoke(fixture.socket, malformed, fixture.time.get())
             assertNull(fixture.microphone.receivedFrameFloor(sink))
             fixture.awaitFinished()
             assertEquals(MicrophonePhase.ERROR, fixture.microphone.state.value.phase)

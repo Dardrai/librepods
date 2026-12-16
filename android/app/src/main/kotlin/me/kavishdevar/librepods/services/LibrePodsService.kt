@@ -222,6 +222,14 @@ class LibrePodsService: Service() {
     private val backgroundAudioAccess by lazy { BackgroundAudioAccess(this) }
     private val bluetoothVolumeSync by lazy { BluetoothVolumeSync(this) }
     private var bluetoothVolumeSyncJob: Job? = null
+
+    private data class VolumeOwner(val device: AppleDevice, val session: Long, val generation: Long) {
+        fun current(): Boolean {
+            val live = device.state.value
+            return live.controlSession == session && live.stemOwnerGeneration == generation &&
+                live.localControlPermitted && !live.recordingState.isRecording && !live.microphoneState.isActive
+        }
+    }
     private val backgroundAudioBinderReceived = Shizuku.OnBinderReceivedListener { ensureBackgroundAudioAccess() }
     private val backgroundAudioPermissionResult = Shizuku.OnRequestPermissionResultListener { _, result ->
         if (result == PackageManager.PERMISSION_GRANTED) ensureBackgroundAudioAccess()
@@ -236,7 +244,11 @@ class LibrePodsService: Service() {
     private val connectionHaptics by lazy { ConnectionHaptics(this) }
     private val stemContextRevision = MutableStateFlow(0L)
     private val audioModeListener = AudioManager.OnModeChangedListener { mode ->
-        if (mode != AudioManager.MODE_NORMAL) MediaController.retireConversationForCall()
+        if (mode != AudioManager.MODE_NORMAL) {
+            // VoIP can keep the same output and never notify TelephonyManager.
+            wearMedia.retireAll()
+            MediaController.retireConversationForCall()
+        }
         refreshStemContexts()
     }
     private val nativeAudioCallback = object : AudioDeviceCallback() {
@@ -431,10 +443,7 @@ class LibrePodsService: Service() {
             }
         }
 
-        MediaController.initialize(
-            audioManager = getSystemService(AudioManager::class.java),
-            localMac = null // TODO: smart routing. MAC_ADDRESS message gives host mac?
-        )
+        MediaController.initialize(getSystemService(AudioManager::class.java))
 
         refreshCallPermissions()
         startForegroundNotification()
@@ -600,19 +609,17 @@ class LibrePodsService: Service() {
             repeat(2) { attempt ->
                 if (attempt != 0) delay(750)
                 try {
-                    val route = selectBluetoothVolumeSyncRoute() ?: return@launch
-                    val device = devices.value.values.filterIsInstance<AppleDevice>()
-                        .singleOrNull { it.macAddress.value.equals(route.address, ignoreCase = true) } ?: return@launch
+                    val owner = selectBluetoothVolumeSyncRoute() ?: return@launch
+                    val device = owner.device
                     val controller = audioControllers[device.macAddress] ?: return@launch
                     val caller = currentCoroutineContext()[Job]
                     fun current() = caller?.isActive == true && refreshDeviceIsCurrent(device) &&
                         audioControllers[device.macAddress] === controller && !callBlocksSettingsRefresh() &&
                         !settingsRefresher.isRefreshing(device.macAddress) && microphoneOwners.isEmpty() &&
-                        !bleCaptureBlocked && !device.state.value.recordingState.isRecording &&
-                        !device.state.value.microphoneState.isActive
+                        !bleCaptureBlocked && owner.current()
                     if (!current() || !controller.tryBeginSettingsRefresh()) return@launch
                     try {
-                        // Share the volume lock so a new conversation cannot race the repair's ramp.
+                        // Reserve volume through the entire repair, including any delayed ramp steps.
                         MediaController.withIdleMediaVolume {
                             if (audioBridge.isRoot)
                                 audioBridge.checkVolumeSync(device.macAddress.value, device, ::current)
@@ -632,7 +639,7 @@ class LibrePodsService: Service() {
         operation.start()
     }
 
-    private fun selectBluetoothVolumeSyncRoute(): AudioDeviceInfo? {
+    @Synchronized private fun selectBluetoothVolumeSyncRoute(): VolumeOwner? {
         val route = runCatching {
             getSystemService(AudioManager::class.java).getAudioDevicesForAttributes(
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
@@ -641,9 +648,17 @@ class LibrePodsService: Service() {
             Log.w("BluetoothVolumeSync", "Could not resolve selected media route", it)
             null
         }
-        bluetoothVolumeSync.selectRoute(route?.address)
-        audioBridge.selectVolumeSyncRoute(route?.address)
-        return route
+        val device = route?.let { output -> devices.value.values.filterIsInstance<AppleDevice>()
+            .singleOrNull { it.macAddress.value.equals(output.address, ignoreCase = true) } }
+        val state = device?.state?.value
+        val owner = if (device != null && state != null && state.localControlPermitted)
+            VolumeOwner(device, state.controlSession, state.stemOwnerGeneration) else null
+        // The output can stay selected across a handoff, or change without a handoff.
+        val address = if (device != null && owner == null) null else route?.address
+        val control = owner?.let { BluetoothVolumeSync.Control(it.session, it.generation) }
+        bluetoothVolumeSync.selectRoute(address, control = control)
+        audioBridge.selectVolumeSyncRoute(address, control)
+        return owner
     }
 
     fun isNearbyDeviceAudioConnected(device: AppleDevice): Boolean = runCatching {
@@ -871,8 +886,9 @@ class LibrePodsService: Service() {
             (!callBlocksSettingsRefresh() || callPermit?.invoke() == true) &&
             !bleCaptureBlocked && !settingsRefresher.anyActive()
         if (!current() || microphoneStarts.containsKey(address)) return false
-        if (game == null || game.state.value.let { !it.desiredOn && !it.active && !it.restoring && !it.remoteRestorePending })
-            return start()
+        // An Off receiver can still owe local clock cleanup. Only the controller
+        // knows whether it can admit the microphone immediately.
+        if (game == null) return start()
         val started = java.util.concurrent.atomic.AtomicBoolean()
         val request = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -1543,17 +1559,19 @@ class LibrePodsService: Service() {
                 owner = event.sourceSocket
                 ownerSession = event.sourceSession
                 ownerGeneration = state.stemOwnerGeneration
+                fun currentConversation(): Boolean {
+                    val current = device.state.value
+                    return conversationAllowed(device, current) &&
+                        current.controlSession == event.sourceSession &&
+                        current.stemOwnerGeneration == event.ownerGeneration &&
+                        device.aacp.ownsAudioSocket(event.sourceSocket)
+                }
                 try {
                     when (event.stage) {
                         1, 2, 3 -> MediaController.startSpeaking(event.stage, event.sourceSocket,
-                            device.macAddress.value, settings)
-                        4, 6, 7, 8, 9 -> MediaController.stopSpeaking(event.sourceSocket) {
-                            val current = device.state.value
-                            conversationAllowed(device, current) &&
-                                current.controlSession == event.sourceSession &&
-                                current.stemOwnerGeneration == event.ownerGeneration &&
-                                device.settings.value.conversationAwarenessPauseMusicEnabled &&
-                                device.aacp.ownsAudioSocket(event.sourceSocket)
+                            device.macAddress.value, settings, ::currentConversation)
+                        4, 6, 7, 8, 9 -> MediaController.stopSpeaking(event.sourceSocket, ::currentConversation) {
+                            device.settings.value.conversationAwarenessPauseMusicEnabled
                         }
                     }
                 } catch (error: RuntimeException) {

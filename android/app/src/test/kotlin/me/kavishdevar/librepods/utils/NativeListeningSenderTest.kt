@@ -24,6 +24,7 @@ class NativeListeningSenderTest {
         assertEquals(baseline.stream, sample(receipt.copy(observedMs = 998, expiredSourceUnits = 8)).stream)
         for (other in listOf(receipt.copy(server = "B"), receipt.copy(startedNs = receipt.startedNs + 1),
             receipt.copy(encoderGeneration = 10), receipt.copy(acl = 65), receipt.copy(mediaCid = 66),
+            receipt.copy(scoResumes = 1),
             receipt.copy(host = host.copy(mediaGeneration = 8)))) {
             assertNotEquals(baseline.stream, sample(other).stream)
         }

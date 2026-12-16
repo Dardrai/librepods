@@ -106,20 +106,30 @@ Both are included in CTest. Each run checks both channel orders at 48 kHz,
 256 kb/s, 480 samples per packet. The CSV adds a separate signal-to-error
 ratio for the opposite channel. A failed waveform check exits with code 1.
 
-| Mix | Selected input | Other input at 0.25 peak |
+| Mix | Selected input | Other input |
 | --- | --- | --- |
-| 1 | Quiet 1, 6 or 8 kHz tone | 1,370 Hz tone |
-| 2 | Quiet 6 kHz tone | 6 kHz tone |
-| 3 | Quiet 6 kHz tone | Deterministic noise |
-| 4 | Quiet deterministic noise | 1,370 Hz tone |
+| 1 | Quiet 1, 6 or 8 kHz tone | 1,370 Hz tone, 0.25 peak |
+| 2 | Quiet 6 kHz tone | 6 kHz tone, 0.25 peak |
+| 3 | Quiet 6 kHz tone | Deterministic noise, 0.25 peak |
+| 4 | Quiet deterministic noise | 1,370 Hz tone, 0.25 peak |
+| 5 | Quiet 1, 4 or 8 kHz tone | Deterministic noise, 0.9 peak |
 
-With one strong tone, a shared stereo scale can round all linear masking
+With one strong channel, a shared stereo scale can round all linear masking
 thresholds in the quieter channel to zero. FDK then applies its log threshold
 floor of 2⁻³³. The private Q31 build allows 2⁻⁴⁵ only for that channel when
 its energy is still measurable and both spectra occupy fewer than half the
-active bands. The guard keeps the usual allocation for silence and broadband
-signals. It applies to both initializers at the tested preset. The separate
-per-encoder PCM threshold change still requires `--precision`.
+active bands. With broadband sound on the other channel, a quiet tone can
+use a smaller correction to 2⁻⁴¹. This applies only to weak peaks in bands
+ending at or below 8 kHz. Silence and diffuse quiet noise keep the usual
+allocation. Both initializers share this rule at the tested preset. The
+separate per-encoder PCM threshold change still requires `--precision`.
+
+Mix 5 checks that the 1 kHz tone stays within 1 dB of its input at each of
+−90, −95 and −100 dBFS. This catches reversed level steps. At −100 dBFS all
+three measured centers previously went silent. The 4 kHz case checks an even
+quieter tone at −110 dBFS. The 8 kHz case guards against spending too many
+bits on high bands. The noise spans frequencies beyond the encoder's 20 kHz
+passband, so the opposite-channel signal-to-error ratio is lower than for tones.
 
 The 1 kHz, −90 dBFS case improved from 3.65 to 33.71 dB with a 1,370 Hz
 partner. The partner can lose some accuracy with other frequency combinations.

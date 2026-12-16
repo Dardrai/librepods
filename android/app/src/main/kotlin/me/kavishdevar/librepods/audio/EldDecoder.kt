@@ -13,6 +13,7 @@ internal interface MicrophoneDecoder : AutoCloseable {
     val decodedFrames: Long
     fun decode(unit: ByteArray, shouldStop: () -> Boolean)
     fun drain()
+    fun finish(shouldStop: () -> Boolean)
 }
 
 /** One decoder per capture session. All operations belong to its worker thread. */
@@ -24,6 +25,7 @@ internal class EldDecoder(
     private val info = MediaCodec.BufferInfo()
     private var format: PcmFormat? = null
     private var queuedSamples = 0L
+    private var ended = false
     override var decodedFrames = 0L
         private set
 
@@ -45,27 +47,41 @@ internal class EldDecoder(
 
     override fun decode(unit: ByteArray, shouldStop: () -> Boolean) {
         require(unit.isNotEmpty() && unit.size <= 255)
-        val deadline = SystemClock.elapsedRealtime() + 500
-        var index: Int
-        while (true) {
-            if (shouldStop()) return
-            index = codec.dequeueInputBuffer(10_000)
-            if (index >= 0) break
-            drain()
-            check(SystemClock.elapsedRealtime() < deadline) { "AAC-ELD decoder input stalled" }
-        }
+        val index = inputIndex(shouldStop) ?: return
         val input = checkNotNull(codec.getInputBuffer(index)) { "Missing decoder input buffer" }
         input.clear()
         check(input.remaining() >= unit.size) { "AAC-ELD input buffer too small" }
         input.put(unit)
-        codec.queueInputBuffer(index, 0, unit.size, queuedSamples * 1_000_000 / AirPodsMicrophoneClock.CODING_RATE, 0)
+        codec.queueInputBuffer(index, 0, unit.size, inputTimeUs(), 0)
         queuedSamples += AirPodsMicrophoneClock.SAMPLES_PER_UNIT
         drain()
     }
 
-    override fun drain() {
-        while (true) {
-            val index = codec.dequeueOutputBuffer(info, 0)
+    private fun inputTimeUs() = queuedSamples * 1_000_000 / AirPodsMicrophoneClock.CODING_RATE
+
+    private fun inputIndex(shouldStop: () -> Boolean): Int? {
+        val deadline = SystemClock.elapsedRealtime() + 500
+        while (!shouldStop()) {
+            val index = codec.dequeueInputBuffer(10_000)
+            if (index >= 0) return index
+            drain()
+            check(SystemClock.elapsedRealtime() < deadline) { "AAC-ELD decoder input stalled" }
+        }
+        return null
+    }
+
+    override fun finish(shouldStop: () -> Boolean) {
+        if (queuedSamples == 0L) return
+        val index = inputIndex(shouldStop) ?: return
+        codec.queueInputBuffer(index, 0, 0, inputTimeUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        while (!ended && !shouldStop()) drainOutput(10_000)
+    }
+
+    override fun drain() = drainOutput(0)
+
+    private fun drainOutput(waitUs: Long) {
+        while (!ended) {
+            val index = codec.dequeueOutputBuffer(info, waitUs)
             when {
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val output = codec.outputFormat
@@ -83,9 +99,12 @@ internal class EldDecoder(
                 }
                 index >= 0 -> {
                     try {
+                        ended = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
                             val current = checkNotNull(format) { "PCM arrived before output format" }
                             check(info.size % current.frameSize == 0) { "Unaligned decoder PCM" }
+                            val frames = info.size / current.frameSize
+                            AirPodsMicrophoneClock.checkOutput(decodedFrames, frames, queuedSamples)
                             val output = checkNotNull(codec.getOutputBuffer(index))
                             check(info.offset >= 0 && info.size <= output.capacity() - info.offset)
                             output.position(info.offset)
@@ -93,7 +112,7 @@ internal class EldDecoder(
                             val bytes = ByteArray(info.size)
                             output.get(bytes)
                             val timestamp = AirPodsMicrophoneClock.presentationTimeUs(decodedFrames)
-                            decodedFrames += info.size / current.frameSize
+                            decodedFrames += frames
                             onPcm(bytes, timestamp)
                         }
                     } finally {
@@ -102,6 +121,7 @@ internal class EldDecoder(
                 }
                 else -> return
             }
+            if (waitUs != 0L) return // Check the recording deadline between output buffers.
         }
     }
 

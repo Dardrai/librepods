@@ -53,6 +53,8 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
         @Volatile private var stillCurrent: () -> Boolean, private val job: Job?, private val helperUid: Int,
         val exclusiveMedia: Boolean = false) {
         val active = AtomicBoolean(true)
+        var finishingMedia = false // Guarded by the client's lock.
+        fun retire() { runCatching { remote.retireOwner(owner) } }
         fun updateCurrent(current: () -> Boolean) { stillCurrent = current }
         fun belongsTo(expected: () -> Boolean) = !exclusiveMedia && stillCurrent === expected
         fun current() = active.get() && job?.isActive != false && runCatching { stillCurrent() }.getOrDefault(false)
@@ -72,6 +74,7 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     private var mediaRequest: PlaybackRequest? = null
     private val volumeRequests = mutableMapOf<String, Pair<Any, PlaybackRequest>>()
     private var volumeRoute: String? = null
+    private var volumeControl: BluetoothVolumeSync.Control? = null
     @Volatile private var volumeRouteVisit = Binder()
     private var microphoneProbeRequest: PlaybackRequest? = null
     private var communicationRequest: PlaybackRequest? = null
@@ -256,14 +259,16 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     /** Its owner outlives the pause IPC, and is retired synchronously on a newer local choice. */
     suspend fun pauseOwnedMedia(address: String, stillCurrent: () -> Boolean): Boolean {
         val selected = runCatching { A2dpRecoveryGuard(address).address }.getOrNull() ?: return false
+        val previous: PlaybackRequest?
         val request = synchronized(lock) {
             if (closed || mediaControlBusy() || mediaRequest?.exclusiveMedia == true) return false
             val remote = bridge ?: return false
             val uid = backendUid ?: return false
-            mediaRequest?.active?.set(false)
+            previous = mediaRequest?.also { it.active.set(false) }
             PlaybackRequest(remote, selected, stillCurrent, null, uid)
                 .also { mediaRequest = it }
         }
+        previous?.retire()
         var acquired = false
         try {
             acquired = withContext(Dispatchers.IO) {
@@ -283,20 +288,27 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     }
 
     internal fun cancelWearPause(expected: () -> Boolean) {
-        val request = synchronized(lock) {
-            mediaRequest?.takeIf { it.belongsTo(expected) }?.also { mediaRequest = null }
-        } ?: return
-        releaseMediaRequest(request)
+        synchronized(lock) { mediaRequest?.takeIf { it.belongsTo(expected) } }?.let { releaseMediaRequest(it) }
     }
 
     suspend fun finishOwnedMedia(resume: Boolean, expected: (() -> Boolean)? = null): Boolean {
         val request = synchronized(lock) {
-            mediaRequest?.takeIf { !it.exclusiveMedia && (expected == null || it.belongsTo(expected)) }
-                ?.also { mediaRequest = null }
+            // Keep the owner visible to close and cancellation while Play waits for IPC.
+            mediaRequest?.takeIf { !it.exclusiveMedia && !it.finishingMedia && (expected == null || it.belongsTo(expected)) }
+                ?.also { it.finishingMedia = true }
         } ?: return false
-        return try { withContext(Dispatchers.IO) { ipc.withLock {
-            request.remote.finishOwnedMedia(request.owner, resume && request.active.get())
-        } } } catch (_: Exception) { false } finally { request.active.set(false) }
+        var replied = false
+        return try {
+            withContext(Dispatchers.IO) { ipc.withLock {
+                request.active.get() && request.remote.finishOwnedMedia(request.owner, resume).also { replied = true }
+            } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        } finally {
+            releaseMediaRequest(request, replied)
+        }
     }
 
     /** One explicit pause/play cycle using the same player, route and helper lease throughout. */
@@ -325,11 +337,13 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     }
 
     private fun releaseMediaRequest(request: PlaybackRequest, finished: Boolean = false) {
-        request.active.set(false)
-        synchronized(lock) { if (mediaRequest === request) mediaRequest = null }
-        if (!finished) scope.launch {
-            ipc.withLock { runCatching { request.remote.finishOwnedMedia(request.owner, false) } }
+        synchronized(lock) {
+            if (mediaRequest !== request) return
+            request.active.set(false)
+            mediaRequest = null
         }
+        // This one-way owner-specific release must survive cancellation of the client scope.
+        if (!finished) request.retire()
     }
 
     private suspend fun recoveryMediaCall(call: () -> Boolean): Boolean = withTimeoutOrNull(2000) {
@@ -344,8 +358,7 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     } ?: false
 
     fun cancelOwnedMedia() {
-        val request = synchronized(lock) { mediaRequest.also { it?.active?.set(false); mediaRequest = null } } ?: return
-        scope.launch { ipc.withLock { runCatching { request.remote.finishOwnedMedia(request.owner, false) } } }
+        synchronized(lock) { mediaRequest }?.let { releaseMediaRequest(it) }
     }
 
     private suspend fun nativePlayback(address: String, stillCurrent: () -> Boolean, connectOnly: Boolean): Boolean = try {
@@ -452,9 +465,10 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
         return runCatching { !closed && remote.ensureOwnBackgroundAudio() && bridge === remote }.getOrDefault(false)
     }
 
-    fun selectVolumeSyncRoute(address: String?) = synchronized(lock) {
-        if (!volumeRoute.equals(address, ignoreCase = true)) {
+    internal fun selectVolumeSyncRoute(address: String?, control: BluetoothVolumeSync.Control? = null) = synchronized(lock) {
+        if (!volumeRoute.equals(address, ignoreCase = true) || volumeControl != control) {
             volumeRoute = address
+            volumeControl = control
             volumeRouteVisit = Binder()
         }
     }
@@ -463,10 +477,12 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     fun checkVolumeSync(address: String, owner: Any, stillCurrent: () -> Boolean): Boolean {
         val selected = runCatching { A2dpRecoveryGuard(address).address }.getOrNull() ?: return false
         val visit: IBinder
+        val control: BluetoothVolumeSync.Control
         val request = synchronized(lock) {
             if (closed || !volumeRoute.equals(selected, true) || bridge == null) return false
             if (mediaControlBusy()) return false
             visit = volumeRouteVisit
+            control = volumeControl ?: return false
             volumeRequests[selected]?.takeIf { it.first === owner &&
                 it.second.remote === bridge && it.second.active.get() }
                 ?.second ?: run {
@@ -482,7 +498,8 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
                 result.set(ipc.withLock {
                     // A connection owns the healthy volume. Only this visit may move it.
                     request.updateCurrent { volumeRouteVisit === visit && stillCurrent() }
-                    request.current() && request.remote.checkSelectedVolumeSync(selected, request.owner, visit)
+                    request.current() && request.remote.checkOwnedVolumeSync(selected, request.owner, visit,
+                        control.session, control.generation)
                 })
             } catch (_: Exception) { result.set(false) }
             finally { completed.countDown() }
@@ -820,13 +837,14 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
     }
 
     private fun disconnected(reason: String, expected: IBinder? = null) {
+        val media: PlaybackRequest?
         synchronized(lock) {
             if (expected != null && bridge?.asBinder() !== expected) return
             if (rootBackend) {
                 rootTried = false
                 root.retireBinding()
             }
-            mediaRequest?.active?.set(false)
+            media = mediaRequest?.also { it.active.set(false) }
             mediaRequest = null
             pairingRequest?.active?.set(false)
             pairingRequest = null
@@ -852,6 +870,7 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
             bound = false
             mutableState.update { it.copy(connected = false, backend = null, availability = reason, detail = reason) }
         }
+        media?.retire()
     }
 
     override fun close() {
@@ -886,7 +905,7 @@ class ShizukuAudioClient @JvmOverloads constructor(context: Context,
             rootBackend = false
         }
         // A one-way owner-specific release cannot close another client's shared root bridge.
-        retiring.forEach { runCatching { it.remote.retireOwner(it.owner) } }
+        retiring.forEach { it.retire() }
         root.close()
         if (!requireRoot) {
             Shizuku.removeBinderReceivedListener(received)

@@ -70,8 +70,8 @@ internal class BoundedPcmDelivery(
         } catch (_: Exception) {
             fail("Live microphone consumer failed")
         } finally {
-            closed.set(true)
-            clearQueue()
+            close()
+            Thread.interrupted() // The dedicated worker's Stop signal must not cancel cleanup.
             try { consumer.close() } catch (_: Exception) { fail("Live microphone consumer did not close cleanly") }
         }
     }
@@ -85,10 +85,13 @@ internal class BoundedPcmDelivery(
         while (true) queuedBytes.addAndGet(-(queue.poll() ?: return).bytes.size)
     }
 
+    @Synchronized
     override fun close() {
-        closed.set(true)
+        // A sink failure runs on this worker. Neither it nor a repeated Stop should
+        // interrupt the sink's own close while it releases its resources.
+        if (!closed.compareAndSet(false, true)) return
+        if (Thread.currentThread() !== worker) worker.interrupt()
         clearQueue()
-        worker.interrupt()
     }
 
     companion object {

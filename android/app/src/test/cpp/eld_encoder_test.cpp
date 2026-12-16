@@ -1087,7 +1087,7 @@ void nonblocking_pcm_recovery_cases() {
         const uint8_t target[]{1,2,3,4,5,6};
         EncoderClockAdmission admission;
         assert(!encoder_clock_begin_checked(target, 6, encoder_status().generation, 9, 8, &admission));
-        assert(admission.reason == EncoderClockRejection::Pending);
+        assert(admission.reason == EncoderClockRejection::DueDebt);
         pcm_available += kTestPcmBytes; try_read_limit = kTestPcmBytes;
         normal = reads; tries = try_reads;
         if (!partial) {

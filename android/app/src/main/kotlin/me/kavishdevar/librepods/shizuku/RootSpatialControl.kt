@@ -62,9 +62,10 @@ internal class RootSpatialControl(private val context: Context) : AutoCloseable 
         if (result?.supported != true && backendAbsent())
             return SpatialBackendSnapshot.unavailable(SpatialBackendSnapshot.ABSENT)
         if (result == null) return SpatialBackendSnapshot.unavailable("loading")
-        result.bundle().apply { putBoolean("route_verified", true); if (result.known && result.routeId != id) {
-            putBoolean("known", false); putBoolean("available", false); putString("reason", "route_changed")
-        } }
+        // The previous route's committed audio and choice epochs are not evidence for this one.
+        if (result.known && result.routeId != id) return SpatialBackendSnapshot.unavailable("route_changed")
+            .apply { putBoolean("supported", result.supported) }
+        result.bundle().apply { putBoolean("route_verified", true) }
     }.getOrElse { SpatialBackendSnapshot.unavailable("route_unavailable") }
 
     fun set(address: String, owner: IPlaybackRecoveryOwner, spatial: Boolean, tracking: Boolean, epoch: Long): Bundle {

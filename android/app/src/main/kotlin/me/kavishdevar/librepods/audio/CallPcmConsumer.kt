@@ -2,20 +2,31 @@
 package me.kavishdevar.librepods.audio
 
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** The call route alone uses framing: a mute edge must never retag queued speech as new audio. */
 internal class CallPcmConsumer internal constructor(private val output: LivePcmConsumer,
+    private val nowNs: () -> Long,
     private val stopOutput: () -> Unit) : LivePcmConsumer {
     private val lock = Any()
     private var epoch = 0L
     private var muted = true
     private var floor = 0L
+    private var admittedThrough = 0L
+    private var epochStartedNs = 0L
     private var lastFrame = -1L
     private var formatted = false
     private var closed = false
     private var stopped = false
+
+    // Dispatch can lag behind a socket read. Decode every packet for continuity, but
+    // never let audio read before unmute acquire the new epoch during delivery.
+    fun packetReceived(readAtNanos: Long, endFrame: Long) = synchronized(lock) {
+        admittedThrough = endFrame
+        if (muted || readAtNanos <= epochStartedNs) floor = maxOf(floor, endFrame)
+    }
 
     fun updateEpoch(epoch: Long, muted: Boolean, receivedSampleFloor: Long) = synchronized(lock) {
         require(epoch > 0 && epoch >= this.epoch && receivedSampleFloor >= 0)
@@ -25,7 +36,9 @@ internal class CallPcmConsumer internal constructor(private val output: LivePcmC
         } else {
             this.epoch = epoch
             this.muted = muted
-            floor = maxOf(floor, receivedSampleFloor)
+            epochStartedNs = nowNs()
+            // A packet may have queued between the controller's floor snapshot and this lock.
+            floor = maxOf(floor, receivedSampleFloor, admittedThrough)
         }
     }
 
@@ -74,7 +87,7 @@ internal class CallPcmConsumer internal constructor(private val output: LivePcmC
         internal const val MAGIC = 0x4d43504c
         fun open(): Pair<ParcelFileDescriptor, CallPcmConsumer> {
             val (input, pipe) = PipePcmConsumer.open()
-            return input to CallPcmConsumer(pipe, pipe::stopSending)
+            return input to CallPcmConsumer(pipe, SystemClock::elapsedRealtimeNanos, pipe::stopSending)
         }
     }
 }

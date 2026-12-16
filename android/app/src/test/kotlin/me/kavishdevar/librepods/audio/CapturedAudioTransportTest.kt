@@ -91,11 +91,15 @@ class CapturedAudioTransportTest {
             assertSame(replacement, manager.captureAudioSocket())
             assertEquals(1, writes.size)
             var packets = 0
-            manager.microphonePacketCallback = { source, _ -> assertSame(replacement, source); packets++ }
+            manager.microphonePacketCallback = { source, _, readAt ->
+                assertSame(replacement, source)
+                assertEquals(123_456L, readAt)
+                packets++
+            }
             val audio = byteArrayOf(4, 0, 4, 0, 0x58, 0, 1, 0) + ByteArray(14) + byteArrayOf(1, 0, 0, 0, 1, 0x55)
             manager.processPacket(audio, first)
             assertEquals(0, packets)
-            manager.processPacket(audio, replacement)
+            manager.processPacket(audio, replacement, readAtNanos = 123_456L)
             assertEquals(1, packets)
             assertTrue(device.state.value.aacpPackets.isEmpty())
 

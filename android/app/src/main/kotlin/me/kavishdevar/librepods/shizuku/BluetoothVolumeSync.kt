@@ -21,6 +21,7 @@ internal class BluetoothVolumeSync(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val pause: (Long) -> Unit = Thread::sleep,
 ) : AutoCloseable {
+    internal data class Control(val session: Long, val generation: Long)
     internal data class Route(val address: String, val role: Int, val type: Int, val behavior: Int, val token: Any)
     internal data class Snapshot(val mode: Int, val volume: Int, val maximum: Int, val routes: List<Route>)
     internal interface Audio {
@@ -29,10 +30,22 @@ internal class BluetoothVolumeSync(
         fun setVolume(index: Int)
         fun setAbsolute(route: Route)
     }
-    private class Observation(val owner: Any, var routeGeneration: Long, var healthyIndex: Int? = null,
+    private class Observation(val owner: Any, var routeGeneration: Long, var control: Control?,
         var variableSince: Long? = null, var lastAttempt: Long? = null,
         var pendingCeiling: Int? = null, var pendingMaximum: Int? = null,
         var attemptedVolume: Int? = null, var confirmedRampLevel: Int? = null) {
+        private var healthyIndex: Int? = null
+        private var healthyMaximum = 0
+        fun learn(index: Int, maximum: Int) {
+            if (healthyIndex == null)
+                Log.i("BluetoothVolumeSync", "Observed healthy AirPods volume sync for the current connection")
+            healthyIndex = index
+            healthyMaximum = maximum
+        }
+        // A slider index from a finer scale could be much louder on the current one.
+        fun ceilingAt(maximum: Int) = healthyIndex?.let {
+            minOf(it, (it.toLong() * maximum / healthyMaximum).toInt())
+        }
         fun abandon() {
             pendingCeiling = null; pendingMaximum = null
             attemptedVolume = null; confirmedRampLevel = null
@@ -45,13 +58,17 @@ internal class BluetoothVolumeSync(
     private var checking = false
     private var selectedRoute: String? = null
     private var selectedVisit: IBinder? = null
+    private var selectedControl: Control? = null
     private var routeGeneration = 0L
 
     /** A route change stops the old check. An enrolled owner can still restore its temporary volume. */
-    @Synchronized fun selectRoute(address: String?, visit: IBinder? = null) {
-        if (closed || selectedRoute.equals(address, ignoreCase = true) && selectedVisit === visit) return
+    @Synchronized fun selectRoute(address: String?, visit: IBinder? = null, control: Control? = null) {
+        if (closed) return
+        if (selectedRoute.equals(address, ignoreCase = true) &&
+            selectedVisit === visit && selectedControl == control) return
         selectedRoute = address
         selectedVisit = visit
+        selectedControl = control
         routeGeneration++
     }
 
@@ -64,9 +81,12 @@ internal class BluetoothVolumeSync(
             if (closed || checking || !selected.equals(selectedRoute, true)) return false
             checking = true
             val enrolled = observations[selected]?.takeIf { it.owner === owner }
-                ?: Observation(owner, routeGeneration).also { observations[selected] = it }
+                ?: Observation(owner, routeGeneration, selectedControl).also { observations[selected] = it }
             if (enrolled.routeGeneration != routeGeneration) {
-                enrolled.abandonRamp()
+                // A verified mute can survive a temporary car route, but only its original
+                // controller may undo it. Keep the pair's learned healthy ceiling in both cases.
+                if (enrolled.control == selectedControl) enrolled.abandonRamp() else enrolled.abandon()
+                enrolled.control = selectedControl
                 enrolled.routeGeneration = routeGeneration
                 enrolled.variableSince = null
                 enrolled.lastAttempt = null
@@ -120,14 +140,12 @@ internal class BluetoothVolumeSync(
                 return false
             }
             if (behavior == 3 && observation.pendingCeiling == null) {
-                if (observation.healthyIndex == null)
-                    Log.i("BluetoothVolumeSync", "Observed healthy AirPods volume sync for the current connection")
-                observation.healthyIndex = initial.volume
+                observation.learn(initial.volume, initial.maximum)
                 observation.variableSince = null
                 observation.lastAttempt = null
                 return false
             }
-            val healthy = observation.healthyIndex ?: return false
+            val healthy = observation.ceilingAt(initial.maximum) ?: return false
             if (observation.pendingCeiling == null) {
                 val since = observation.variableSince ?: now().also { observation.variableSince = it }
                 if (now() - since < 500 || observation.lastAttempt?.let { now() - it < 30_000 } == true) return false
@@ -139,8 +157,6 @@ internal class BluetoothVolumeSync(
             if (before.volume != initial.volume || before.maximum != initial.maximum ||
                 before.routes.single().behavior != initial.routes.single().behavior) { observation.abandon(); return false }
             if (observation.pendingCeiling == null) observation.lastAttempt = now()
-            observation.pendingCeiling = ceiling
-            observation.pendingMaximum = initial.maximum
             fun awaitVolume(expected: Int, previous: Int, behavior: Int, allowAbsolute: Boolean = false): Snapshot? {
                 val deadline = now() + 500
                 while (true) {
@@ -159,12 +175,16 @@ internal class BluetoothVolumeSync(
             var rampFrom = before.volume
             if (before.routes.single().behavior == 0) {
                 // Muting before restoring host gain avoids a burst from the earbuds' independent volume.
-                observation.attemptedVolume = 0
                 if (before.volume != 0) {
                     if (!eligible()) return false
                     audio.setVolume(0)
                 }
                 val muted = awaitVolume(0, before.volume, 0, allowAbsolute = true) ?: return false
+                // Until we actually observe our mute, a zero on the next visit could
+                // be the user's own choice. Never carry an unverified mute into a retry.
+                observation.pendingCeiling = ceiling
+                observation.pendingMaximum = initial.maximum
+                observation.attemptedVolume = 0
                 if (muted.routes.single().behavior == 0) {
                     if (!audio.syncEnabled(selected)) return false
                     val confirmed = read() ?: return false
@@ -199,7 +219,7 @@ internal class BluetoothVolumeSync(
                 if (awaitVolume(index, index - 1, 3) == null) return false
                 observation.confirmRamp(index)
             }
-            observation.healthyIndex = ceiling
+            observation.learn(ceiling, initial.maximum)
             observation.abandon()
             observation.variableSince = null
             observation.lastAttempt = null

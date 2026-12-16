@@ -45,9 +45,13 @@ activity. Listen to check the sound at the earbuds.
 
 A new Bluetooth Start, attaching to an already playing stream or returning
 from another host requires a normal refill first. A player pause that keeps
-the same stream running does not trigger a refill on its own. For a handoff,
-the app matches a routing request and a media report from a connected host
-in the current control session. Either can arrive first.
+the same stream running does not trigger a refill on its own. Checking
+availability while Game Mode is off leaves the first refill pending.
+
+An explicit loss of audio ownership cancels queued buffer changes, even
+if control returns before the next status check. LibrePods also recognizes
+a handoff when a routing request and a media report identify the same
+connected host during the current control session. Either can arrive first.
 
 1. **Check the route.** Wait for at least 500 ms of streaming. Confirm the
    peer, control session, media generation and native controller hold.
@@ -60,7 +64,10 @@ in the current control session. Either can arrive first.
    A reply of 210 means 21 ms, leaving 129 ms to replenish. The sender
    schedules 10 ms of samples every 9 ms for the finite correction, then
    returns to a 10 ms interval. The app waits for completion of that exact
-   clock request. A full buffer needs no refill.
+   clock request. With the standard 10 ms timer, ten accepted packets at
+   the adjusted rate move the schedule by one packet. A 129 ms refill
+   therefore adds 13 packets (130 ms). A late callback or a slow PCM
+   read cannot count as a correction on its own. A full buffer needs no refill.
 3. **Settle and lower the target.** Wait at least another 500 ms. A recent
    positive estimate below the selected target delays the write. An expired
    report can allow an attempt, but only a new positive reply can confirm it.
@@ -71,7 +78,17 @@ in the current control session. Either can arrive first.
    can adjust its clock. A missed receiver confirmation stays pending for
    this pair. LibrePods can retry once after local restoration on the same
    stream or retry a timed-out restore on a verified replacement stream.
+   If a local check blocks the retry before anything is sent, the app
+   waits for a change in eligibility on the same connection and stream.
+   If the write may have reached the AirPods, the retry is spent.
+   Finishing a settings refresh cannot renew that allowance. The retry
+   sends only the receiver request once the radio settings are restored.
    A report after a new Start cannot confirm a write made while stopped.
+
+Before recording or starting live microphone input, LibrePods checks
+whether the playback clock has returned to its normal rate. This can
+still be pending when the switch shows Off. Microphone startup does
+not wait for the AirPods to confirm the buffer size.
 
 The [native delay callback](app/src/main/cpp/eld/pixel17_game_host.cpp)
 records receipt time on entry, before running the platform callback.
@@ -89,7 +106,31 @@ second zero cannot authorize the refill. If the retry fails, the app releases
 local resources and retains the pending restore. Manual restart can become
 available after cleanup and the confirmation windows have expired.
 
-Native status v6 counts expired 10 ms source slots. The app records the
+If Android resets the encoder on the same playing channel, the old
+request cannot control the new encoder. Once local cleanup finishes,
+**Recover AAC-ELD audio** can request a stop and restart on that channel.
+The same action is available after a handoff if a newer request failed
+before changing the controller and the original channel, Bluetooth Start
+and encoder still match. An idle controller is required in both cases.
+The pending restore still needs a new Bluetooth Start, a fresh 150 ms
+request and a reply for that request.
+
+Native status v7 adds a count of completed Bluetooth call interruptions
+on the current media channel. A call can start and finish between two app
+checks while Android keeps the music channel open. When the count changes,
+LibrePods discards timing from before the call and requires a fresh normal
+refill before reapplying Game Mode. The listening log also starts a fresh
+baseline so a mark after the call excludes packet gaps and expired audio
+from before it. A manual restart spanning the call
+cannot count as a verified recovery. Older Bluetooth processes can still
+report a call while it is active.
+
+Listening marks reuse the most recent sender observation. Once Game Mode
+is off and cleanup has finished, the app stops polling the sender. A mark
+can still have a receiver report and no recent sender sample. That leaves
+the sender timing unknown.
+
+Native status v6 and later count expired 10 ms source slots. The app records the
 baseline when the normal refill completes or a positive report shows no
 shortfall. Loss during the settling period counts. Three lost slots since
 that baseline, or an early fresh zero on a live target change, can trigger
@@ -98,10 +139,14 @@ RTP numbering and selected target. A delayed callback that catches up adds
 no lost slots. Older status versions lack this counter.
 
 Automatic adjustment responds to a different signal, a recent gap in sender
-submissions. A gap at least as long as the active target raises the target
-to the larger of the current target plus 10 ms and the rounded-up gap plus
-5 ms, capped at 60 ms. After a minute without a gap reaching the next lower
-step, the target can fall by 5 ms, down to the saved minimum. Live changes
+submissions. A normal-buffer repair preserves the raised target, including
+an increase prompted by the same gap that triggered the repair. Measurement
+starts over after a Bluetooth call, even when Android keeps the music
+channel open. A gap at least as long as the
+active target raises it to the larger of the current target plus 10 ms
+and the rounded-up gap plus 5 ms, capped at 60 ms. After a minute
+without a gap reaching the next lower step, the target can fall by 5 ms,
+down to the saved minimum. Live changes
 keep the current controller settings and sender clock.
 
 ## Radio policy and motion

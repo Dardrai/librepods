@@ -41,7 +41,6 @@ internal class LiveGameBuffer(private val ports: NativeGameModePorts) {
         liveRepairUsed = true
         pendingTargetMs = null
         failedTargetMs = null
-        resetAdaptation()
         return true
     }
 

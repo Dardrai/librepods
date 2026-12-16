@@ -26,9 +26,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.shizuku.RootCommunicationRoute
 import me.kavishdevar.librepods.shizuku.ShizukuAudioClient
 
 /** Local consent and one selected call owner; no phone number or call audio is retained. */
@@ -48,7 +49,10 @@ class CommunicationAudioController internal constructor(
         val phase: Phase = Phase.OFF,
         val muted: Boolean = false,
     )
-    internal data class Call(val kind: Int, val uid: Int, val session: Int, val packageName: String)
+    internal data class Call(val kind: Int, val uid: Int, val session: Int, val packageName: String) {
+        fun matches(report: Bundle): Boolean = report.getInt("kind") == kind && report.getInt("uid") == uid &&
+            report.getInt("session", -1) == session
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences = context.getSharedPreferences("communication_audio", Context.MODE_PRIVATE)
@@ -192,27 +196,29 @@ class CommunicationAudioController internal constructor(
             hasPreparedRoute = true
             logReceipt("prepared", lease.readiness)
             var epoch = lease.readiness.getLong("epoch")
-            check(epoch > 0 && current()) { "Call owner changed during preparation" }
+            check(epoch > 0 && current() && call.matches(lease.readiness)) { "Call owner changed during preparation" }
             consumer.updateEpoch(epoch, lease.readiness.getBoolean("muted"), 0)
-            inputGenerationBeforeStart = audio.microphone.state.value.generation
-            live = startInput(consumer, ::current) ?: error("The AirPods microphone could not start")
-            withTimeout(5_000) {
-                while (audio.microphone.state.value.phase != MicrophonePhase.CAPTURING) {
-                    check(current() && audio.microphone.state.value.phase !in
-                        listOf(MicrophonePhase.ERROR, MicrophonePhase.RECOVERING)) {
-                        audio.microphone.state.value.message.ifBlank { "Call microphone did not start" }
-                    }
-                    delay(25)
-                }
-            }
-            while (currentCoroutineContext().isActive && current()) {
+            suspend fun activeReport(): Bundle? {
                 val report = lease.state()
                 if (!report.getBoolean("ready")) {
                     check(report.getBoolean("ended")) { report.getString("error") ?: "Call route ended" }
-                    break
+                    return null
                 }
-                check(report.getInt("kind") == call.kind && report.getInt("uid") == call.uid &&
-                    report.getInt("session") == call.session) { "Call identity changed" }
+                check(current() && call.matches(report)) { "Call identity changed" }
+                return report
+            }
+            val deadline = lease.readiness.getLong("microphoneDeadlineMs",
+                SystemClock.elapsedRealtime() + RootCommunicationRoute.MICROPHONE_START_MS)
+            check(SystemClock.elapsedRealtime() < deadline) { "Call route expired before microphone start" }
+            inputGenerationBeforeStart = audio.microphone.state.value.generation
+            live = startInput(consumer, ::current) ?: error("The AirPods microphone could not start")
+            val started = awaitCallMicrophone(inputGenerationBeforeStart, ::current, { audio.microphone.state.value },
+                { audio.microphone.ownsLiveConsumer(consumer) }, deadline - SystemClock.elapsedRealtime()) {
+                activeReport() != null
+            }
+            if (!started) return
+            while (currentCoroutineContext().isActive && current()) {
+                val report = activeReport() ?: break
                 val nextEpoch = report.getLong("epoch")
                 check(nextEpoch >= epoch) { "Call mute epoch moved backwards" }
                 if (nextEpoch != epoch) {
@@ -221,7 +227,8 @@ class CommunicationAudioController internal constructor(
                     consumer.updateEpoch(nextEpoch, report.getBoolean("muted"), floor)
                     epoch = nextEpoch
                 }
-                check(audio.microphone.state.value.phase == MicrophonePhase.CAPTURING) {
+                check(audio.microphone.ownsLiveConsumer(consumer) &&
+                    audio.microphone.state.value.phase == MicrophonePhase.CAPTURING) {
                     audio.microphone.state.value.message.ifBlank { "Call microphone stopped" }
                 }
                 publish(Phase.ACTIVE, report.getBoolean("muted"))
@@ -334,6 +341,34 @@ class CommunicationAudioController internal constructor(
             return Call(expectedKind, uid, session, packageName)
         }
     }
+}
+
+/** A queued Start can still show the last session's terminal state. A local timeout is a
+ * failed attempt on this call, while cancellation by the call owner must still propagate. */
+internal suspend fun awaitCallMicrophone(
+    previousGeneration: Long,
+    current: () -> Boolean,
+    state: () -> MicrophoneState,
+    ownsInput: () -> Boolean,
+    remainingMs: Long = RootCommunicationRoute.MICROPHONE_START_MS,
+    routeActive: suspend () -> Boolean = { true },
+): Boolean {
+    val started = withTimeoutOrNull(remainingMs) {
+        while (true) {
+            check(current()) { "Call owner changed during microphone start" }
+            if (!routeActive()) return@withTimeoutOrNull false
+            val input = state()
+            if (input.generation != previousGeneration) {
+                check(ownsInput() && (input.phase == MicrophonePhase.STARTING || input.phase == MicrophonePhase.CAPTURING)) {
+                    input.message.ifBlank { "Call microphone did not start" }
+                }
+                if (input.phase == MicrophonePhase.CAPTURING) break
+            }
+            delay(25)
+        }
+        true
+    }
+    return checkNotNull(started) { "Call microphone did not start in time" }
 }
 
 /** One receipt per poll-state transition, including a return to an earlier rejection. */

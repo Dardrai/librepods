@@ -22,7 +22,7 @@ constexpr int Total = (Budget + Block - 1) / Block * Block;
 constexpr double Scale = 2147483648., Pi = 3.14159265358979323846;
 constexpr std::array<int, 8> Frequencies{250, 500, 1000, 2000, 3000, 4000, 6000, 8000};
 using Buffer = std::vector<EldOwnedPcm>;
-enum class Mix { Isolated, OppositeTone, SameFrequency, OppositeNoise, QuietNoise };
+enum class Mix { Isolated, OppositeTone, SameFrequency, OppositeNoise, QuietNoise, LoudNoise };
 static_assert(sizeof(INT_PCM) == 4 && sizeof(EldOwnedPcm) == 4 && Budget == 102481);
 
 // Same timing as IPhoneStimulusReference at 48 kHz, before EQ or route gain.
@@ -32,6 +32,8 @@ void measure(const EldFdkApi& api, int hz, int ear, double peak, Mix mix = Mix::
     Buffer input(Total * 2), output(Total * 2);
     int s16Nonzero = 0;
     const double amplitude = std::pow(10., peak * 0.05);
+    const bool noisyPartner = mix == Mix::OppositeNoise || mix == Mix::LoudNoise;
+    const double partnerPeak = mix == Mix::LoudNoise ? .9 : .25;
     uint32_t seed = 991213;
     auto noise = [&] {
         seed = seed * 1664525u + 1013904223u;
@@ -46,9 +48,9 @@ void measure(const EldFdkApi& api, int hz, int ear, double peak, Mix mix = Mix::
         const float value = float(amplitude * wave * (double(height) / Ramp));
         input[2 * i + ear] = EldOwnedPcm(std::llround(Scale * value));
         if (mix != Mix::Isolated) {
-            const double partner = mix == Mix::OppositeNoise ? noise() :
+            const double partner = noisyPartner ? noise() :
                 std::sin(mix == Mix::SameFrequency ? phase : (1370. / Rate) * (i + 1) * 2. * Pi);
-            input[2 * i + 1 - ear] = EldOwnedPcm(std::llround(Scale * .25 * partner * height / Ramp));
+            input[2 * i + 1 - ear] = EldOwnedPcm(std::llround(Scale * partnerPeak * partner * height / Ramp));
         }
         s16Nonzero += std::lround(32768. * value) != 0;
     }
@@ -112,12 +114,18 @@ void measure(const EldFdkApi& api, int hz, int ear, double peak, Mix mix = Mix::
         const double partnerSnr = db(partnerReference / partnerError);
         std::printf("%d,%c,%.0f,%d,%.5f,%.5f,%.5f\n", hz, ear ? 'R' : 'L', peak, int(mix),
                     snr, partnerSnr, db(gap / reference));
-        // Extra bits for the quiet side must not starve a louder tone. With
-        // either ear occupied by noise, keep the ordinary allocation.
-        if (mix != Mix::OppositeNoise) CHECK(partnerSnr > 51.);
+        // Check the opposite channel's error too. Full-band noise extends
+        // beyond the codec's 20 kHz passband and has a lower baseline.
+        if (!noisyPartner) CHECK(partnerSnr > 51.);
         if (mix == Mix::QuietNoise) return;
         CHECK(projection > 0. && liveCenters == 3 && gap < reference * .01);
-        if (mix == Mix::OppositeNoise) CHECK(snr > 21.);
+        if (mix == Mix::LoudNoise) {
+            CHECK(partnerSnr > 7.5);
+            // A 1 dB bound on each aligned tone keeps the 5 dB steps ordered.
+            if (hz == 1000) CHECK(std::abs(coherent) < 1. && snr > 18.);
+            else if (hz == 4000) CHECK(std::abs(coherent) < 2. && snr > 7.);
+            else CHECK(hz == 8000 && snr > 11.5); // Broad threshold changes degrade this control.
+        } else if (mix == Mix::OppositeNoise) CHECK(snr > 21.);
         else CHECK(std::abs(gain) < .6 && snr > (peak == -110. ? 19. : 26.));
         return;
     }
@@ -149,6 +157,10 @@ int main(int argc, char** argv) {
             measure(api, 6000, ear, -100., Mix::SameFrequency);
             measure(api, 6000, ear, -90., Mix::OppositeNoise);
             measure(api, 1000, ear, -90., Mix::QuietNoise);
+            for (double level : {-90., -95., -100.})
+                measure(api, 1000, ear, level, Mix::LoudNoise);
+            measure(api, 4000, ear, -110., Mix::LoudNoise);
+            measure(api, 8000, ear, -100., Mix::LoudNoise);
         }
         return 0;
     }

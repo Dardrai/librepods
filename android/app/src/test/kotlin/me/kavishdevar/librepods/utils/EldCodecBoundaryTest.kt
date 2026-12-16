@@ -99,12 +99,12 @@ class EldCodecBoundaryTest {
 
     class Device
     @Suppress("UNUSED_PARAMETER")
-    class Native {
+    class Native(private val address: ByteArray = ByteArray(6)) {
         fun init(count: Int, priority: Array<Codec?>?, offload: Array<Codec?>?) = Unit
         fun onCodecConfigChanged(address: ByteArray, current: Codec?, local: Array<Codec?>?, selectable: Array<Codec?>?) = Unit
         fun setCodecConfigPreference(device: Device?, value: Array<Codec?>?): Boolean = true
         fun setActiveDevice(device: Device?): Boolean = true
-        fun getByteAddress(device: Device?): ByteArray = ByteArray(6)
+        fun getByteAddress(device: Device?): ByteArray = address
         fun onAudioStateChanged(address: ByteArray, state: Int) = Unit
         fun onConnectionStateChanged(address: ByteArray, state: Int) = Unit
         fun cleanup() = Unit

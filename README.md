@@ -60,7 +60,7 @@ works on other supported phones.
 
 ## Feature availability
 
-These tables cover [Android Pixel231](android/release-notes/2.0.0-alpha.1-pixel231.md)
+These tables cover [Android Pixel232](android/release-notes/2.0.0-alpha.1-pixel232.md)
 and the [Linux desktop app](linux/README.md). Check the [model guide](android/README.md#supported-airpods)
 for your AirPods. Firmware and permissions also affect which controls appear.
 

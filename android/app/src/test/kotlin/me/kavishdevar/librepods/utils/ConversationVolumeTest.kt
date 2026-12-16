@@ -6,6 +6,30 @@ import org.junit.Test
 class ConversationVolumeTest {
     private val owner = Any()
 
+    @Test fun repeatedFirstStageCannotUndoAPendingDeeperReduction() {
+        val volume = ConversationVolume()
+        var current = 12
+        fun report(stage: Int) = assertTrue(volume.begin(current, 20, 50, true, stage, owner, reducedPercent = 25))
+        fun settle() {
+            while (true) { current = volume.step(current, owner) ?: break }
+        }
+        report(1)
+        settle()
+        assertEquals(6, current)
+        report(2)
+        val delayed = checkNotNull(volume.step(current, owner))
+        report(1) // The slider hasn't acknowledged the new lower step yet.
+        current = delayed
+        settle()
+        assertEquals(3, current)
+        report(3)
+        settle()
+        assertEquals(6, current)
+        assertTrue(volume.end(current, owner))
+        settle()
+        assertEquals(12, current)
+    }
+
     @Test fun nonzeroLevelsPreserveTheLowestStepButAnExplicitZeroAndMuteStaySilent() {
         val volume = ConversationVolume()
         for (relative in listOf(true, false)) {
@@ -313,5 +337,71 @@ class ConversationVolumeTest {
         assertNull(volume.step(5, owner))
         assertFalse(volume.end(5, owner))
         assertNull(volume.cancel(5, owner))
+    }
+
+    @Test fun aDelayedFirstStepCanLandAfterTheSpeechEndsAndStillRestoreTheOriginal() {
+        val volume = ConversationVolume()
+        volume.begin(10, 20, 50, true, 1, owner)
+        assertEquals(9, volume.step(10, owner))
+        assertNull(volume.step(10, owner))
+        assertTrue(volume.awaitingReadback)
+        assertTrue(volume.end(10, owner))
+        assertEquals(10, volume.step(9, owner))
+        assertNull(volume.step(10, owner))
+        assertFalse(volume.awaitingReadback)
+    }
+
+    @Test fun cancellingWithAnUnappliedStepPreservesTheConfirmedDuckForABoundedTime() {
+        val volume = ConversationVolume()
+        volume.begin(10, 20, 50, true, 1, owner)
+        assertEquals(9, volume.step(10, owner))
+        assertEquals(8, volume.step(9, owner))
+        repeat(4) {
+            assertTrue(volume.waitForCancellation(9, owner))
+            assertFalse(volume.speaking)
+            assertNull(volume.step(9, owner))
+        }
+        assertFalse(volume.waitForCancellation(9, owner))
+        assertEquals(10, volume.cancel(9, owner))
+    }
+
+    @Test fun anUnappliedWriteRetriesOnceAndOnlyTheConfirmedDuckIsRestored() {
+        val volume = ConversationVolume()
+        volume.begin(10, 20, 50, true, 1, owner)
+        assertEquals(9, volume.step(10, owner))
+        val writes = List(20) { volume.step(9, owner) }.filterNotNull()
+        assertEquals(listOf(8, 8), writes)
+        assertFalse(volume.awaitingReadback)
+        assertTrue(volume.end(9, owner))
+        assertEquals(10, volume.step(9, owner))
+        assertNull(volume.step(10, owner))
+    }
+
+    @Test fun confirmingAnUnmuteThenSeeingZeroAgainCancelsEveryLaterWrite() {
+        val volume = ConversationVolume()
+        volume.begin(2, 20, 0, true, 1, owner)
+        assertEquals(1, volume.step(2, owner))
+        assertEquals(0, volume.step(1, owner))
+        assertTrue(volume.end(0, owner))
+        assertEquals(1, volume.step(0, owner))
+        assertTrue(volume.observe(1, owner))
+        repeat(10) { assertNull(volume.step(0, owner)) }
+        assertNull(volume.cancel(0, owner))
+    }
+
+    @Test fun newSpeechDoesNotLoseTheOriginalDuringAStillPendingRestoreStep() {
+        val volume = ConversationVolume()
+        volume.begin(10, 20, 80, true, 1, owner)
+        assertEquals(9, volume.step(10, owner))
+        assertEquals(8, volume.step(9, owner))
+        assertTrue(volume.end(8, owner))
+        assertEquals(9, volume.step(8, owner))
+        volume.begin(8, 20, 80, true, 1, owner)
+        assertEquals(8, volume.step(9, owner))
+        assertNull(volume.step(8, owner))
+        assertTrue(volume.end(8, owner))
+        assertEquals(9, volume.step(8, owner))
+        assertEquals(10, volume.step(9, owner))
+        assertNull(volume.step(10, owner))
     }
 }

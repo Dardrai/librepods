@@ -16,7 +16,7 @@ class CallPcmConsumerTest {
     private fun header(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
     @Test fun framesBoundedPcmWithoutChangingItsSamples() {
-        val sink = Output(); val consumer = CallPcmConsumer(sink) {}
+        val sink = Output(); val consumer = CallPcmConsumer(sink, { 0L }) {}
         consumer.onFormat(PcmFormat(64000, 1)); consumer.updateEpoch(1, false, 0)
         val pcm = ByteArray(1000) { it.toByte() }
         consumer.onPcm(pcm, 0)
@@ -29,7 +29,7 @@ class CallPcmConsumerTest {
     }
 
     @Test fun unmuteDropsQueuedSpeechAndTrimsTheCrossingBuffer() {
-        val sink = Output(); val consumer = CallPcmConsumer(sink) {}
+        val sink = Output(); val consumer = CallPcmConsumer(sink, { 0L }) {}
         consumer.onFormat(PcmFormat(64000, 1)); consumer.updateEpoch(1, false, 0)
         consumer.updateEpoch(2, true, 480)
         consumer.onPcm(ByteArray(960) { 1 }, 0)
@@ -52,14 +52,14 @@ class CallPcmConsumerTest {
             }
             override fun close() {}
         }
-        consumer = CallPcmConsumer(output) {}
+        consumer = CallPcmConsumer(output, { 0L }) {}
         consumer.onFormat(PcmFormat(64000, 1)); consumer.updateEpoch(1, false, 0)
         consumer.onPcm(ByteArray(1920), 0)
         assertEquals(1, frames.size); assertEquals(1L, header(frames.single()).getLong(16))
     }
 
     @Test fun rejectsEpochReversalAndStopsWithoutClosingRootInputEarly() {
-        val sink = Output(); var stopped = 0; val consumer = CallPcmConsumer(sink) { stopped++ }
+        val sink = Output(); var stopped = 0; val consumer = CallPcmConsumer(sink, { 0L }) { stopped++ }
         consumer.onFormat(PcmFormat(64000, 1)); consumer.updateEpoch(3, false, 0)
         assertThrows(IllegalArgumentException::class.java) { consumer.updateEpoch(2, false, 0) }
         assertThrows(IllegalArgumentException::class.java) { consumer.updateEpoch(3, true, 0) }

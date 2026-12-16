@@ -198,15 +198,16 @@ void check_hearing_precision(EldFdkEncoder* music, EldFdkConfig& config) {
 }
 #endif
 
-void check_compact_primer(EldFdkEncoder* encoder, EldFdkConfig& config, const Pcm& music) {
+void check_compact_primer(EldFdkEncoder* encoder, EldFdkConfig& config, const Pcm& music,
+                          size_t primer_frames) {
     CHECK(eld_fdk_reset(encoder) == ELD_FDK_OK);
     auto full = open_decoder(config);
     auto compact = open_decoder(config);
     std::array<EldOwnedPcm, FRAME * 2> silence{};
     auto short_au = eld::kStereoSilenceAu;
-    for (size_t i = 0; i < 60; ++i) {
-        const bool priming = i < 10;
-        const auto* input = priming ? silence.data() : music.data() + (i - 10) * FRAME * 2;
+    for (size_t i = 0; i < primer_frames + 56; ++i) {
+        const bool priming = i < primer_frames;
+        const auto* input = priming ? silence.data() : music.data() + (i - primer_frames) * FRAME * 2;
         std::array<uint8_t, 321> au{};
         size_t bytes = 0;
         CHECK(eld_owned_fdk_encode(encoder, input, FRAME, au.data(), au.size(), &bytes) == ELD_FDK_OK);
@@ -299,7 +300,10 @@ int main() {
     std::printf("PCM%zu: alignment %zu frames, maximum AU %zu bytes (bound %u)\n",
                 sizeof(EldOwnedPcm) * 8, lag, largest_au, config.max_au_bytes);
     aacDecoder_Close(decoder);
-    check_compact_primer(encoder, config, input);
+    // Test the shipping Pixel startup and the original longer control.
+    static_assert(eld::kCompactPrimerFrames == 4);
+    check_compact_primer(encoder, config, input, eld::kCompactPrimerFrames);
+    check_compact_primer(encoder, config, input, 10);
 #if ELD_OWNED_PCM_BITS == 32
     check_hearing_precision(encoder, config);
 #endif

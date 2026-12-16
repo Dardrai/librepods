@@ -127,6 +127,41 @@ class ShizukuAudioClientLifecycleTest {
         } finally { client.close(); shadowOf(Looper.getMainLooper()).idle() }
     }
 
+    @Test fun queuedPlayAndCancellationReleaseTheirOwnPauseEvenWhenIpcIsBusy() = runBlocking<Unit> {
+        for (action in listOf("close", "cancel play", "cancel wear", "cancel all")) {
+            val client = ShizukuAudioClient(context)
+            val bridge = Bridge()
+            val address = "AA:BB:CC:DD:EE:FF"
+            val owner = AtomicReference<IPlaybackRecoveryOwner>()
+            val current = { true }
+            `when`(bridge.remote.pauseOwnedMedia(eq(address), any())).thenAnswer { owner.set(it.getArgument(1)); true }
+            val ipc = ShizukuAudioClient::class.java.getDeclaredField("ipc").apply { isAccessible = true }
+                .get(client) as kotlinx.coroutines.sync.Mutex
+            try {
+                accept.invoke(client, bridge.binder, 0, true)
+                assertTrue(client.pauseOwnedMedia(address, current))
+                ipc.lock()
+                try {
+                    when (action) {
+                        "cancel wear" -> client.cancelWearPause(current)
+                        "cancel all" -> client.cancelOwnedMedia()
+                        else -> {
+                            val play = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                client.finishOwnedMedia(true, current)
+                            }
+                            if (action == "close") client.close()
+                            play.cancel()
+                            play.join()
+                        }
+                    }
+                    if (action != "cancel play") client.close()
+                    verify(bridge.remote).retireOwner(owner.get())
+                    verify(bridge.remote, never()).finishOwnedMedia(any(), eq(true))
+                } finally { ipc.unlock() }
+            } finally { client.close(); shadowOf(Looper.getMainLooper()).idle() }
+        }
+    }
+
     @Test fun failedWearPausesDoNotBlockAnExplicitRestart() = runBlocking<Unit> {
         val client = ShizukuAudioClient(context)
         val bridge = Bridge()
@@ -169,7 +204,8 @@ class ShizukuAudioClientLifecycleTest {
             first.join()
             assertTrue(second.await())
             assertTrue(client.finishOwnedMedia(true))
-            verify(bridge.remote, timeout(2000)).finishOwnedMedia(owners.first(), false)
+            verify(bridge.remote).retireOwner(owners.first())
+            verify(bridge.remote, never()).retireOwner(owners.last())
             verify(bridge.remote).finishOwnedMedia(owners.last(), true)
         } finally {
             release.countDown()
@@ -185,7 +221,10 @@ class ShizukuAudioClientLifecycleTest {
         val device = Any()
         val visits = CopyOnWriteArrayList<IBinder>()
         val owners = CopyOnWriteArrayList<IPlaybackRecoveryOwner>()
-        `when`(bridge.remote.checkSelectedVolumeSync(eq(address), any(), any())).thenAnswer {
+        val control = BluetoothVolumeSync.Control(7, 0)
+        val controls = CopyOnWriteArrayList<BluetoothVolumeSync.Control>()
+        `when`(bridge.remote.checkOwnedVolumeSync(eq(address), any(), any(), anyLong(), anyLong())).thenAnswer {
+            controls += BluetoothVolumeSync.Control(it.getArgument(3), it.getArgument(4))
             owners += it.getArgument<IPlaybackRecoveryOwner>(1)
             visits += it.getArgument<IBinder>(2)
             true
@@ -194,23 +233,30 @@ class ShizukuAudioClientLifecycleTest {
         try {
             accept.invoke(client, bridge.binder, 0, true)
             ShadowBinder.setCallingUid(0)
-            client.selectVolumeSyncRoute(address)
+            client.selectVolumeSyncRoute(address, control)
             assertTrue(client.checkVolumeSync(address, device) { true })
             client.selectVolumeSyncRoute("10:20:30:40:50:60")
             assertFalse(owners.first().isCurrent)
             assertFalse(client.checkVolumeSync(address, device) { true })
-            client.selectVolumeSyncRoute(address)
+            client.selectVolumeSyncRoute(address, control)
             assertFalse("The old repair must stay retired even after a rapid return", owners.first().isCurrent)
             assertTrue(client.checkVolumeSync(address, device) { true })
             assertSame(owners[0].asBinder(), owners[1].asBinder())
             assertNotSame(visits[0], visits[1])
-            client.selectVolumeSyncRoute(address.lowercase())
+            client.selectVolumeSyncRoute(address.lowercase(), control.copy())
             assertTrue(client.checkVolumeSync(address, device) { true })
             assertSame(visits[1], visits[2])
+            val returned = control.copy(generation = 1)
+            client.selectVolumeSyncRoute(address, returned)
+            assertFalse(owners.last().isCurrent)
+            assertTrue(client.checkVolumeSync(address, device) { true })
+            assertSame(owners[0].asBinder(), owners[3].asBinder())
+            assertNotSame(visits[2], visits[3])
+            assertEquals(listOf(control, control, control, returned), controls)
             client.forgetVolumeSync(address)
             assertFalse(owners.first().isCurrent)
             assertTrue(client.checkVolumeSync(address, device) { true })
-            assertNotSame(owners[0].asBinder(), owners[3].asBinder())
+            assertNotSame(owners[0].asBinder(), owners[4].asBinder())
         } finally {
             ShadowBinder.setCallingUid(previousCaller)
             client.close()

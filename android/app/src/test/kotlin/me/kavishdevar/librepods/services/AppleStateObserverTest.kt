@@ -76,8 +76,6 @@ class AppleStateObserverTest {
     private val jobs = mutableListOf<Job>()
     private val mediaAudio = MediaController::class.java.getDeclaredField("audioManager").apply { isAccessible = true }
     private var previousAudio: Any? = null
-    private var previousPaused = false
-    private var previousPlayed = false
     private val foreground = ReflectionHelpers.getStaticField<MutableStateFlow<String?>>(
         LibrePodsAccessibilityService::class.java, "_foregroundPackage")
     private var previousForeground: String? = null
@@ -111,11 +109,7 @@ class AppleStateObserverTest {
         devices.value = mapOf(address to device)
         Shadow.extract<ShadowContextImpl>(service.baseContext).setSystemService(Context.NOTIFICATION_SERVICE, notifications)
         previousAudio = mediaAudio.get(null)
-        previousPaused = MediaController.iPausedTheMedia
-        previousPlayed = MediaController.userPlayedTheMedia
         mediaAudio.set(null, audio)
-        MediaController.iPausedTheMedia = false
-        MediaController.userPlayedTheMedia = false
         val output = mock(AudioDeviceInfo::class.java)
         `when`(output.address).thenReturn(address.value)
         val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
@@ -128,8 +122,6 @@ class AppleStateObserverTest {
         jobs.forEach { it.cancelAndJoin() }
         (field("serviceScope").get(service) as CoroutineScope).cancel()
         mediaAudio.set(null, previousAudio)
-        MediaController.iPausedTheMedia = previousPaused
-        MediaController.userPlayedTheMedia = previousPlayed
         ShadowSettings.setCanDrawOverlays(false)
         foreground.value = previousForeground
         LibrePodsAccessibilityService.instance.value = previousAccessibility
@@ -310,7 +302,6 @@ class AppleStateObserverTest {
         await { calls(notifications, "notify") >= 4 }
         verify(apple).saveCacheFromState(address, combined)
         verify(audio, never()).dispatchMediaKeyEvent(any(KeyEvent::class.java))
-        assertFalse(MediaController.iPausedTheMedia)
         assertEquals(1, alerts())
     }
 
@@ -551,7 +542,6 @@ class AppleStateObserverTest {
         }.toSet())
         await { calls(notifications, "notify") > 0 }
         assertEquals(if (pauses) 2 else 0, calls(audio, "dispatchMediaKeyEvent"))
-        assertEquals(pauses, MediaController.iPausedTheMedia)
     }
 
     private suspend fun observe() {

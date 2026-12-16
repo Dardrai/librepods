@@ -289,6 +289,25 @@ static void media_timing_tests() {
     assert(!timing.peak(route,2070000).duration_us);
     timing.observe(route,parsed,2070000);
     assert(!timing.peak(route,2080000).duration_us);
+
+    // SCO demand can span an uninterrupted A2DP stream. Only measure
+    // adjacent packets from the same listening interval.
+    for (unsigned i = 1; i <= 100; ++i) {
+        route.native_sco = i >= 20 && i < 80;
+        timing.observe(route, parsed, 2070000 + i * 10000);
+    }
+    assert(!timing.peak(route,3070000).duration_us);
+    timing.observe(route,parsed,3110000);
+    assert(timing.peak(route,3110000).duration_us == 40000);
+
+    // No ACL packet during the entire call. Neither the old peak nor the
+    // interval across the call is an observation of post-call playback.
+    ++route.sco_resumes;
+    assert(!timing.peak(route,3200000).duration_us);
+    timing.observe(route,parsed,3470000);
+    assert(!timing.peak(route,3470000).duration_us);
+    timing.observe(route,parsed,3500000);
+    assert(timing.peak(route,3500000).duration_us == 30000);
 }
 int main() { dispatcher_tests(); decoder_tests(); hci_tests(); media_timing_tests(); }
 #endif

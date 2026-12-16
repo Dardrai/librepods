@@ -1,13 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package me.kavishdevar.librepods.utils
 
-internal data class EldEncoderHealth(val peer: List<Int>, val generation: Long, val failed: Boolean)
+internal data class EldEncoderHealth(val peer: List<Int>, val generation: Long, val failed: Boolean) {
+    companion object {
+        fun fromNative(values: LongArray?): EldEncoderHealth? {
+            if (values == null || values.size != 8) return null
+            if (values[0] <= 0 || values[1] !in 0L..1L) return null
+            val peer = List(6) { index ->
+                val byte = values[index + 2]
+                if (byte !in 0L..255L) return null
+                byte.toInt()
+            }
+            if (peer.all { it == 0 }) return null
+            return EldEncoderHealth(peer, values[0], values[1] == 1L)
+        }
+    }
+}
 
 /** Only owns a fallback decision; the existing Bluetooth stack remains the audio owner. */
 internal class EldFailurePolicy(private val read: () -> EldEncoderHealth?) {
     data class Owner(val peer: List<Int>, val generation: Long, val epoch: Long, val target: Any)
     data class Candidate(val peer: List<Int>, val epoch: Long, val target: Any)
-    data class Tick(val keepPolling: Boolean, val fallback: Owner? = null)
     private var selection: Pair<List<Int>, Any>? = null
     private val codecs = mutableMapOf<List<Int>, Int>()
     private val connected = mutableSetOf<List<Int>>()
@@ -29,7 +42,7 @@ internal class EldFailurePolicy(private val read: () -> EldEncoderHealth?) {
         if (validPeer(peer)) codecs[peer.toList()] = type
         refresh()
     }
-    @Synchronized fun changed() = refresh()
+    @Synchronized fun changed() { refresh() }
     @Synchronized fun connected(peer: List<Int>) { if (validPeer(peer)) connected.add(peer.toList()); refresh() }
     @Synchronized fun candidate(): Candidate? = selection?.takeIf {
         it.first in connected && codecs[it.first] == EldCodecIdentity.MODULE_CODEC_ID
@@ -54,15 +67,16 @@ internal class EldFailurePolicy(private val read: () -> EldEncoderHealth?) {
         return validPeer(peer) && health.peer == peer && health.generation > lastAttemptedGeneration && !health.failed
     }
 
-    private fun refresh() {
-        val selected = selection
+    private fun refresh(): EldEncoderHealth? {
         val health = runCatching(read).getOrNull()
         if (health != null) latestHealthGeneration = maxOf(latestHealthGeneration, health.generation)
-        if (health != null && health.generation > retiredGeneration && health.peer == selected?.first) retired = null
-        owner = if (selected != null && selected.first in connected && codecs[selected.first] == EldCodecIdentity.MODULE_CODEC_ID &&
-            health != null && health.peer == selected.first && validPeer(health.peer) &&
-            health.generation > lastAttemptedGeneration)
-            Owner(selected.first, health.generation, epoch, selected.second) else null
+        if (health != null && health.generation > retiredGeneration && health.peer == selection?.first) retired = null
+        val selected = candidate()
+        val fresh = health != null && health.generation == latestHealthGeneration &&
+            health.generation > lastAttemptedGeneration
+        owner = if (fresh && selected != null && health.peer == selected.peer)
+            Owner(selected.peer, health.generation, selected.epoch, selected.target) else null
+        return health
     }
     @Synchronized fun current(expected: Owner): Boolean {
         val health = runCatching(read).getOrNull()
@@ -71,20 +85,16 @@ internal class EldFailurePolicy(private val read: () -> EldEncoderHealth?) {
             codecs[expected.peer] == EldCodecIdentity.MODULE_CODEC_ID && health.peer == expected.peer &&
             health.generation == expected.generation && health.failed
     }
-    @Synchronized fun tick(expected: Owner): Tick {
-        if (owner != expected) return Tick(false)
-        val health = runCatching(read).getOrNull()
-        if (health == null || health.peer != expected.peer || health.generation != expected.generation) {
-            refresh()
-            return Tick(false)
-        }
-        if (!health.failed) return Tick(true)
-        if (!current(expected)) { owner = null; return Tick(false) }
+    /** A missed or changing health sample must not consume this generation's one fallback. */
+    @Synchronized fun poll(pending: Candidate): Owner? {
+        if (candidate() != pending || refresh()?.failed != true) return null
+        val expected = owner ?: return null
+        if (!current(expected)) return null
         lastAttemptedGeneration = expected.generation
-        retired = candidate()
+        retired = pending
         retiredGeneration = expected.generation
         owner = null
-        return Tick(false, expected)
+        return expected
     }
     private fun validPeer(peer: List<Int>) = peer.size == 6 && peer.all { it in 0..255 } && peer.any { it != 0 }
 }

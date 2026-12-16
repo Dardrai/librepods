@@ -281,9 +281,7 @@ class KotlinModule: XposedModule() {
             NativeBridge.setEldJavaBridgeReady(false)
             NativeBridge.setEldEnabled(enabled)
             NativeBridge.isEldRuntimeReady() // Resolve every JNI symbol before acknowledging Java.
-            NativeBridge.getEldEncoderGeneration()
-            NativeBridge.getEldEncoderPeer()
-            NativeBridge.isEldEncoderFailed()
+            NativeBridge.getEldEncoderHealth()
             if (sdk == 37) require(NativeBridge.getEldNativeCodecIndex() in -1..11)
         } catch (_: Throwable) {
             log(Log.WARN, TAG, "ELD native bridge unavailable; keeping stock codecs")
@@ -310,15 +308,7 @@ class KotlinModule: XposedModule() {
             NativeBridge.isEldRuntimeReady() && (!plan.objects.extended || plan.objects.nativeIndex() != null)
         }.getOrDefault(false)
         val watchdog = EldFailureWatchdog(plan, read = {
-            runCatching {
-                if (!ready()) null else {
-                    val generation = NativeBridge.getEldEncoderGeneration()
-                    val peer = NativeBridge.getEldEncoderPeer().map { it.toInt() and 255 }
-                    val failed = NativeBridge.isEldEncoderFailed()
-                    if (generation > 0 && NativeBridge.getEldEncoderGeneration() == generation)
-                        EldEncoderHealth(peer, generation, failed) else null
-                }
-            }.getOrNull()
+            if (ready()) EldEncoderHealth.fromNative(NativeBridge.getEldEncoderHealth()) else null
         }, report = { log(Log.WARN, TAG, it) })
         val automaticOverride = EldCodecOverrideGuard()
         val automaticOverrideObserved = AtomicBoolean(false)
@@ -524,8 +514,6 @@ object NativeBridge {
     external fun setEldEnabled(enabled: Boolean)
     external fun isEldRuntimeReady(): Boolean
     external fun getEldNativeCodecIndex(): Int
-    external fun getEldEncoderGeneration(): Long
-    external fun getEldEncoderPeer(): ByteArray
-    external fun isEldEncoderFailed(): Boolean
+    external fun getEldEncoderHealth(): LongArray?
     external fun pinEldHostLoader(loader: ClassLoader): Boolean
 }

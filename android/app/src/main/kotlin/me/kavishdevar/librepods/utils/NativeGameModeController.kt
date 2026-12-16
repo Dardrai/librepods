@@ -27,7 +27,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.core.bluetooth.aacp.ListeningSession
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
-import me.kavishdevar.librepods.core.bluetooth.aacp.types.AudioSourceType
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import java.util.concurrent.atomic.AtomicBoolean
@@ -133,7 +132,6 @@ class NativeGameModeController(
 
     private suspend fun recoverCurrentAudio(): AudioRecoveryResult {
         val interruption = audioInterruptions.get()
-        val ownership = device.state.value.stemOwnerGeneration
         val owner = captureControl() ?: return AudioRecoveryResult.NOT_AVAILABLE
         if (!controlRouteReady() || !engineMutex.withLock { engine.canRequestRestart(owner) })
             return AudioRecoveryResult.NOT_AVAILABLE
@@ -143,9 +141,7 @@ class NativeGameModeController(
             restartPlayback, preflight = { sample, server ->
                 engineMutex.withLock { engine.canRequestRestart(owner, sample.receipt(server)) }
             }) {
-            val state = device.state.value
-            state.localControlPermitted && state.stemOwnerGeneration == ownership &&
-                controlRouteReady() && ports.owns(owner) && audioInterruptions.get() == interruption
+            controlRouteReady() && ports.owns(owner) && audioInterruptions.get() == interruption
         }
     }
 
@@ -178,7 +174,7 @@ class NativeGameModeController(
                 }
             } == true
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
-        scope.launch { restoreOwned() }
+        scope.launch { restoreOwned(hold) }
         return normal
     }
 
@@ -205,8 +201,8 @@ class NativeGameModeController(
         }
     }
 
-    private suspend fun restoreOwned() {
-        try { engineMutex.withLock { engine.shutdown(captureControl()) } }
+    private suspend fun restoreOwned(expectedHold: GameNativeHold? = null) {
+        try { engineMutex.withLock { engine.shutdown(captureControl(), expectedHold) } }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             mutableState.update { it.copy(active = false, restoring = false,
@@ -218,24 +214,20 @@ class NativeGameModeController(
     private fun blocked() = microphoneBlocked.get() || runCatching(hostBlocked).getOrDefault(true)
     private fun captureControl(): GameControlOwner? {
         if (device.connectionState.value != ConnectionState.CONNECTED) return null
-        val state = device.state.value
-        if (state.remoteMediaActive || state.audioSource.type == AudioSourceType.CALL) return null
-        val session = state.controlSession
+        val session = device.state.value.controlSession
         val socket = device.aacp.captureAudioSocket() ?: return null
-        if (session <= 0 || device.state.value.controlSession != session || !device.aacp.ownsAudioSocket(socket)) return null
+        if (session <= 0 || !device.aacp.ownsAudioSocket(socket)) return null
+        val state = device.state.value
+        if (state.controlSession != session || !state.localControlPermitted) return null
         val peer = device.macAddress.value.split(':').map { it.toIntOrNull(16) ?: return null }
         if (peer.size != 6 || peer.any { it !in 0..255 } || peer.all { it == 0 } || peer.all { it == 255 }) return null
-        return GameControlOwner(peer, session, socket, state.remoteMediaGeneration)
+        return GameControlOwner(peer, session, socket, state.remoteMediaGeneration, state.stemOwnerGeneration)
     }
 
     private inner class AndroidPorts : NativeGameModePorts {
         private fun client() = NativeGameTransportClient.get(device.context)
         override fun nowMs() = SystemClock.elapsedRealtime()
-        override fun owns(owner: GameControlOwner): Boolean {
-            val current = captureControl() ?: return false
-            return current.session == owner.session && current.peer == owner.peer && current.socket === owner.socket &&
-                current.remoteMediaGeneration == owner.remoteMediaGeneration
-        }
+        override fun owns(owner: GameControlOwner) = sameGameControl(owner, captureControl())
         private fun bytes(owner: GameControlOwner) = owner.peer.map(Int::toByte).toByteArray()
         private fun decode(reply: NativeGameTransportClient.Reply): GameNativeReceipt? =
             if (!reply.successful) null else NativeGameSnapshot.parse(reply.values)?.receipt(reply.server)
@@ -428,5 +420,6 @@ private fun NativeGameSnapshot.receipt(server: String?): GameNativeReceipt {
         server = server, lease = leaseOwner, operation = operation, routeValid = routeValid,
         mediaCid = mediaCid, startedNs = startedNs, clockSettled = clockSettled,
         keepFlushBaseline = keepFlushBaseline, shortMotionPublished = shortMotionPublished,
-        senderGapEndUs = senderGapEndUs, senderGapUs = senderGapUs, expiredSourceUnits = expiredSourceUnits)
+        senderGapEndUs = senderGapEndUs, senderGapUs = senderGapUs, expiredSourceUnits = expiredSourceUnits,
+        scoResumes = scoResumes)
 }

@@ -28,6 +28,37 @@ public class RootCommunicationRouteTest {
         assertFalse(RootCommunicationRoute.callActive(2, AudioManager.MODE_IN_CALL, true, 2, 6));
         assertFalse(RootCommunicationRoute.callActive(3, AudioManager.MODE_IN_COMMUNICATION, false, 0, 6));
     }
+    @Test public void cellularTakeoverEndsVoipEvenWhenTheRedirectMasksTheMode() {
+        assertTrue(RootCommunicationRoute.callActive(2, 6, true, TelephonyManager.CALL_STATE_IDLE, 6));
+        assertTrue(RootCommunicationRoute.callActive(2, 6, true, TelephonyManager.CALL_STATE_RINGING, 6));
+        assertFalse(RootCommunicationRoute.callActive(2, 6, true, TelephonyManager.CALL_STATE_OFFHOOK, 6));
+        assertFalse(RootCommunicationRoute.callActive(2, AudioManager.MODE_IN_COMMUNICATION, false,
+                TelephonyManager.CALL_STATE_OFFHOOK, 6));
+    }
+    @Test public void downlinkRequiresFramesButAcceptsSilentSamplesAndAnExplicitSystemHold() {
+        RootCommunicationRoute.DownlinkProgress stream = new RootCommunicationRoute.DownlinkProgress();
+        stream.check(100, 4900, false);
+        assertThrows(IllegalStateException.class, () -> stream.check(100, 5100, false));
+        for (long now = 5200; now < 65000; now += 10) {
+            stream.read(960, now);
+            stream.check(100, now, false);
+        }
+        for (long now = 65000; now < 125000; now += 10) {
+            stream.read(0, now);
+            if (stream.overdue(100, now)) stream.check(100, now, true);
+        }
+        stream.read(960, 125000);
+        stream.check(100, 126999, false);
+        stream.read(0, 127000);
+        assertThrows(IllegalStateException.class, () -> stream.check(100, 127000, false));
+    }
+    @Test public void microphoneStartupAndPostMuteDeadlinesHaveDifferentBudgets() {
+        assertTrue(RootCommunicationRoute.withinEpochDeadline(100, 0, 2200, false));
+        assertTrue(RootCommunicationRoute.withinEpochDeadline(100, 0, 5100, false));
+        assertFalse(RootCommunicationRoute.withinEpochDeadline(100, 0, 5350, false));
+        assertTrue(RootCommunicationRoute.withinEpochDeadline(100, 1000, 2999, true));
+        assertFalse(RootCommunicationRoute.withinEpochDeadline(100, 1000, 3000, true));
+    }
     @Test public void hfpRestorationNeedsStoppedResourcesAndExactQuietOrDeadOwner() {
         assertFalse(RootCommunicationRoute.mayRestoreHfp(false, false, true, true));
         assertFalse(RootCommunicationRoute.mayRestoreHfp(true, true, false, false));

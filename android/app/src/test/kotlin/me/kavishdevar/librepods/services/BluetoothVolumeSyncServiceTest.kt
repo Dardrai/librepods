@@ -29,6 +29,7 @@ import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.audio.ExperimentalAudioController
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleState
@@ -77,6 +78,7 @@ class BluetoothVolumeSyncServiceTest {
     private val route = mock(AudioDeviceInfo::class.java)
     private val address = MacAddress("00:11:22:33:44:55")
     private val connection = MutableStateFlow(ConnectionState.CONNECTED)
+    private val state = MutableStateFlow(AppleState(controlSession = 7))
     private lateinit var devices: MutableStateFlow<Map<MacAddress, Device<*, *, *>>>
     private lateinit var audioDevices: ConcurrentHashMap<MacAddress, AppleDevice>
     private val checks = AtomicInteger()
@@ -102,7 +104,7 @@ class BluetoothVolumeSyncServiceTest {
         `when`(device.macAddress).thenReturn(address)
         `when`(device.bluetoothDevice).thenReturn(bluetooth)
         `when`(device.connectionState).thenReturn(connection)
-        `when`(device.state).thenReturn(MutableStateFlow(AppleState()))
+        `when`(device.state).thenReturn(state)
         `when`(device.metadata).thenReturn(MutableStateFlow(AppleMetadata()))
         `when`(bluetooth.bondState).thenReturn(BluetoothDevice.BOND_BONDED)
         `when`(bluetooth.address).thenReturn(address.value)
@@ -171,6 +173,85 @@ class BluetoothVolumeSyncServiceTest {
         verify(bridge, never()).forgetVolumeSync(device)
     }
 
+    private fun handOff() {
+        state.value = state.value.copy(owns = false, stemOwnerGeneration = state.value.stemOwnerGeneration + 1,
+            liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+    }
+
+    @Test fun aHandoffDuringMuteConfirmationCannotRaiseVolumeOnTheSameOutput() = runBlocking {
+        val audio = VolumeAudio()
+        val elapsed = AtomicLong()
+        installRealSync(audio, elapsed)
+        checkAndJoin()
+        audio.behavior = 0
+        checkAndJoin()
+        elapsed.addAndGet(500)
+        audio.onSnapshot = {
+            if (audio.writes.lastOrNull() == "absolute") {
+                audio.onSnapshot = {}
+                handOff()
+                state.value = state.value.copy(owns = true)
+            }
+        }
+        checkAndJoin()
+        assertEquals(listOf("volume:0", "absolute"), audio.writes)
+        assertEquals(0, audio.volume)
+    }
+
+    @Test fun remoteOwnershipStopsRepairOnTheSameOutputAndHandbackRequiresFreshStability() = runBlocking {
+        val volumeAudio = VolumeAudio()
+        val elapsed = AtomicLong()
+        installRealSync(volumeAudio, elapsed)
+        checkAndJoin()
+        volumeAudio.behavior = 0
+        checkAndJoin()
+        elapsed.addAndGet(500)
+        handOff()
+        checkAndJoin()
+        assertTrue(volumeAudio.writes.isEmpty())
+        state.value = state.value.copy(owns = true)
+        checkAndJoin()
+        assertTrue(volumeAudio.writes.isEmpty())
+        elapsed.addAndGet(500)
+        checkAndJoin()
+        assertEquals(listOf("volume:0", "absolute") + (1..11).map { "volume:$it" }, volumeAudio.writes)
+    }
+
+    @Test fun rapidHandbackBetweenGuardChecksRetiresTheOldMute() = runBlocking {
+        val volumeAudio = VolumeAudio()
+        val elapsed = AtomicLong()
+        installRealSync(volumeAudio, elapsed)
+        checkAndJoin()
+        volumeAudio.behavior = 0
+        checkAndJoin()
+        elapsed.addAndGet(500)
+        volumeAudio.onMute = {
+            handOff()
+            state.value = state.value.copy(owns = true)
+        }
+        checkAndJoin()
+        assertEquals(listOf("volume:0"), volumeAudio.writes)
+    }
+
+    @Test fun rootVolumeGuardCannotBeRevivedByHandbackOrControlReconnect() = runBlocking {
+        `when`(bridge.isRoot).thenReturn(true)
+        val receipts = mutableListOf<Boolean>()
+        `when`(bridge.checkVolumeSync(eq(address.value) ?: address.value, same(device) ?: device,
+            any<() -> Boolean>() ?: { false })).thenAnswer { call ->
+            val current = call.getArgument<() -> Boolean>(2)
+            receipts += current()
+            if (receipts.size == 1) {
+                handOff()
+                receipts += current()
+                state.value = state.value.copy(owns = true)
+            } else state.value = state.value.copy(controlSession = 8)
+            receipts += current()
+            false
+        }
+        checkAndJoin()
+        assertEquals(listOf(true, false, false, true, false), receipts)
+    }
+
     @Test fun serviceCarHandoffRequiresAFreshStabilityWindowWhenTheSamePairReturns() = runBlocking {
         val volumeAudio = VolumeAudio()
         val elapsed = AtomicLong()
@@ -197,7 +278,7 @@ class BluetoothVolumeSyncServiceTest {
         assertEquals(11, volumeAudio.volume)
     }
 
-    @Test fun aCarNotificationStopsWritesAndReturningToAirPodsRestoresVolume() = runBlocking {
+    @Test fun aCarNotificationBeforeMuteReadbackPreventsRaisingVolumeOnReturn() = runBlocking {
         val volumeAudio = VolumeAudio()
         val elapsed = AtomicLong()
         installRealSync(volumeAudio, elapsed)
@@ -226,8 +307,8 @@ class BluetoothVolumeSyncServiceTest {
         volumeAudio.behavior = 3
         elapsed.addAndGet(31_000)
         checkAndJoin()
-        assertEquals((0..11).map { "volume:$it" }, volumeAudio.writes)
-        assertEquals(11, volumeAudio.volume)
+        assertEquals(listOf("volume:0"), volumeAudio.writes)
+        assertEquals(0, volumeAudio.volume)
     }
 
     @Test fun disconnectedUnbondedOrReplacedAirPodsCannotRepairTheActiveRoute() = runBlocking {

@@ -16,8 +16,7 @@ class EldFailurePolicyTest {
         assertNotNull(policy.candidate()); assertNull(policy.owner)
         health = EldEncoderHealth(peer, 1, true); policy.changed()
         val owner = checkNotNull(policy.owner)
-        val result = policy.tick(owner)
-        assertEquals(owner, result.fallback); assertTrue(policy.current(owner))
+        assertEquals(owner, policy.poll(checkNotNull(policy.candidate()))); assertTrue(policy.current(owner))
         policy.changed()
         assertNull(policy.owner); assertNull(policy.candidate())
     }
@@ -32,25 +31,28 @@ class EldFailurePolicyTest {
     @Test fun staleOwnerCannotAffectAReplacementPeerOrStockCodec() {
         health = EldEncoderHealth(peer, 1, true); select()
         val old = checkNotNull(policy.owner)
+        val candidate = checkNotNull(policy.candidate())
         policy.selected(peer.reversed(), "new target")
-        assertNull(policy.tick(old).fallback); assertFalse(policy.current(old))
+        assertNull(policy.poll(candidate)); assertFalse(policy.current(old))
         policy.selected(peer, "target"); policy.codec(peer, 1)
         assertNull(policy.candidate()); assertNull(policy.owner)
     }
     @Test fun healthyPauseHasNoFallbackAndEachFailedGenerationHasAtMostOneAttempt() {
         health = EldEncoderHealth(peer, 1, false); select()
-        assertTrue(policy.tick(checkNotNull(policy.owner)).keepPolling)
+        val candidate = checkNotNull(policy.candidate())
+        assertNull(policy.poll(candidate)); assertEquals(candidate, policy.candidate())
         health = health!!.copy(failed = true)
-        assertNotNull(policy.tick(checkNotNull(policy.owner)).fallback)
+        assertNotNull(policy.poll(candidate))
         policy.changed(); assertNull(policy.owner)
         health = EldEncoderHealth(peer, 2, true); policy.changed()
-        assertNotNull(policy.tick(checkNotNull(policy.owner)).fallback)
+        assertNotNull(policy.poll(checkNotNull(policy.candidate())))
     }
     @Test fun disconnectAndCleanupRetireBothPendingAndVerifiedTargets() {
         health = EldEncoderHealth(peer, 1, true); select()
         val owner = checkNotNull(policy.owner)
+        val candidate = checkNotNull(policy.candidate())
         policy.disconnected(peer)
-        assertNull(policy.candidate()); assertFalse(policy.current(owner)); assertNull(policy.tick(owner).fallback)
+        assertNull(policy.candidate()); assertFalse(policy.current(owner)); assertNull(policy.poll(candidate))
         select(); policy.clear(); assertNull(policy.candidate()); assertNull(policy.owner)
     }
     @Test fun overrideProtectionRequiresTheCurrentSelectedConnectedHealthyPeerAndFreshGeneration() {
@@ -79,10 +81,35 @@ class EldFailurePolicyTest {
         health = EldEncoderHealth(peer, 1, true); select()
         assertFalse(policy.protectsHealthyEld(peer, "target"))
         val owner = checkNotNull(policy.owner)
-        assertEquals(owner, policy.tick(owner).fallback)
+        assertEquals(owner, policy.poll(checkNotNull(policy.candidate())))
         health = health!!.copy(failed = false)
         assertFalse(policy.protectsHealthyEld(peer, "target"))
         health = health!!.copy(generation = 2)
         assertTrue(policy.protectsHealthyEld(peer, "target"))
+    }
+
+    @Test fun nativeSnapshotIncludesTheWholeGenerationAndUnsignedAddressOrIsIgnored() {
+        val values = longArrayOf(0x100000001L, 1, 1, 2, 3, 4, 128, 255)
+        assertEquals(EldEncoderHealth(listOf(1, 2, 3, 4, 128, 255), values[0], true), EldEncoderHealth.fromNative(values))
+        assertNull(EldEncoderHealth.fromNative(null))
+        assertNull(EldEncoderHealth.fromNative(values.copyOf(7)))
+        for ((index, bad) in listOf(0 to 0L, 1 to 2L, 2 to -1L, 7 to 256L)) {
+            assertNull(EldEncoderHealth.fromNative(values.copyOf().apply { this[index] = bad }))
+        }
+        assertNull(EldEncoderHealth.fromNative(longArrayOf(1, 0, 0, 0, 0, 0, 0, 0)))
+    }
+
+    @Test fun failedGenerationMustStillMatchAtDispatchAndMissingConfirmationDoesNotSpendTheAttempt() {
+        val failed = EldEncoderHealth(peer, 5, true)
+        var reads = 0
+        val monitor = EldFailurePolicy { if (++reads == 2) null else failed }
+        monitor.connected(peer)
+        monitor.selected(peer, "target")
+        monitor.codec(peer, EldCodecIdentity.MODULE_CODEC_ID)
+        val candidate = checkNotNull(monitor.candidate())
+        reads = 0
+        assertNull(monitor.poll(candidate))
+        assertEquals(5L, monitor.poll(candidate)?.generation)
+        assertNull(monitor.poll(candidate))
     }
 }

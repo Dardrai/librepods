@@ -15,6 +15,7 @@ internal class SealTestVolume(
     private var restorePending = false
     private var requestedAt: Long? = null
     private var confirmedAt: Long? = null
+    private val setupTimeoutMs = 500L
 
     init {
         require(original in 1..maximum && target > 0)
@@ -39,7 +40,7 @@ internal class SealTestVolume(
             val since = confirmedAt ?: now.also { confirmedAt = it }
             return if (now - since >= 200) State.READY else State.WAIT
         }
-        if (confirmedAt == null && index == original && now - sent < 500) return State.WAIT
+        if (confirmedAt == null && index == original && now - sent < setupTimeoutMs) return State.WAIT
         restorePending = false
         return if (index == null || confirmedAt == null && index == original) State.UNAVAILABLE else State.CHANGED
     }
@@ -50,10 +51,28 @@ internal class SealTestVolume(
         return false
     }
 
+    // Stop can beat the first asynchronous volume change. The old level
+    // alone cannot confirm a restore while the test write is outstanding.
+    private suspend fun awaitSetup(now: Long): Int? {
+        var remaining = (checkNotNull(requestedAt) + setupTimeoutMs - now).coerceIn(0L, setupTimeoutMs)
+        while (true) {
+            val index = read()
+            if (index != original) return index
+            if (remaining == 0L) return null
+            val wait = minOf(remaining, 25L)
+            delay(wait)
+            remaining -= wait
+        }
+    }
+
     /** Called with audio muted and flushed, before the app gives up focus. */
-    suspend fun restore(): Boolean {
+    suspend fun restore(now: Long = requestedAt ?: 0L): Boolean {
         if (!restorePending) return true
         restorePending = false
+        if (confirmedAt == null) {
+            val level = awaitSetup(now) ?: return false
+            if (level != target) return true // Preserve an explicit volume change.
+        }
         // Allow already submitted Bluetooth audio to drain before changing the level again.
         repeat(12) {
             delay(25)

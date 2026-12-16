@@ -11,6 +11,14 @@ object AirPodsMicrophoneClock {
     const val DECODED_PCM_RATE = 64_000
     const val SAMPLES_PER_UNIT = 480
     fun presentationTimeUs(frames: Long): Long = frames * 1_000_000 / DECODED_PCM_RATE
+
+    // The mute boundary counts submitted AUs. A decoder may split or batch their output,
+    // but excess samples would move old speech beyond that boundary.
+    internal fun checkOutput(decodedFrames: Long, nextFrames: Int, submittedFrames: Long) {
+        check(nextFrames > 0 && nextFrames <= submittedFrames - decodedFrames) {
+            "AAC-ELD decoder returned more PCM than submitted"
+        }
+    }
 }
 
 /** Aggregate timing only. Device-counter units remain unverified and never alter decoded samples. */

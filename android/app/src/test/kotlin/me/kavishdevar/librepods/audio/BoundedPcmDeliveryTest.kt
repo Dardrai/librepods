@@ -8,6 +8,65 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class BoundedPcmDeliveryTest {
+    @Test fun stopInterruptIsConsumedEvenWhenTheSinkReturnsWithTheFlagSet() {
+        val entered = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val interrupted = AtomicBoolean()
+        val delivery = BoundedPcmDelivery(object : LivePcmConsumer {
+            override fun onFormat(format: PcmFormat) = Unit
+            override fun onPcm(bytes: ByteArray, presentationTimeUs: Long) {
+                entered.countDown()
+                try { CountDownLatch(1).await() }
+                catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
+            override fun close() {
+                interrupted.set(Thread.currentThread().isInterrupted)
+                finished.countDown()
+            }
+        }, { true }, { error(it) })
+        try {
+            delivery.offer(ByteArray(960), 0)
+            assertTrue(entered.await(1, TimeUnit.SECONDS))
+        } finally { delivery.close() }
+        assertTrue(finished.await(1, TimeUnit.SECONDS))
+        assertFalse(interrupted.get())
+    }
+
+    @Test fun repeatedStopAndSinkFailureDoNotInterruptTheConsumersOwnCleanup() {
+        for (fail in listOf(false, true)) {
+            val entered = CountDownLatch(1)
+            val cleaning = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val clean = AtomicBoolean()
+            val failures = AtomicInteger()
+            val delivery = BoundedPcmDelivery(object : LivePcmConsumer {
+                override fun onFormat(format: PcmFormat) = Unit
+                override fun onPcm(bytes: ByteArray, presentationTimeUs: Long) {
+                    entered.countDown()
+                    if (fail) error("sink failed")
+                    CountDownLatch(1).await()
+                }
+                override fun close() {
+                    cleaning.countDown()
+                    try { clean.set(release.await(2, TimeUnit.SECONDS)) }
+                    finally { finished.countDown() }
+                }
+            }, { true }, { failures.incrementAndGet() })
+            try {
+                delivery.offer(ByteArray(960), 0)
+                assertTrue(entered.await(1, TimeUnit.SECONDS))
+                if (!fail) delivery.close()
+                assertTrue(cleaning.await(1, TimeUnit.SECONDS))
+                delivery.close()
+                release.countDown()
+                assertTrue(finished.await(1, TimeUnit.SECONDS))
+                assertTrue(clean.get())
+                assertEquals(if (fail) 1 else 0, failures.get())
+            } finally { release.countDown(); delivery.close() }
+        }
+    }
+
     @Test fun deliversImmediatelyWithPhysicalClockAndUnchangedSamples() {
         val samples = byteArrayOf(0, 0, -1, 127, 0, -128, -1, -1)
         val received = CountDownLatch(1)

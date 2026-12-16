@@ -48,20 +48,16 @@ internal class EldFailureWatchdog(private val plan: EldCodecHookPlan,
         val next = object : Runnable {
             override fun run() {
                 if (scheduled != owner) return
-                policy.changed()
-                val confirmed = policy.owner
-                val tick = confirmed?.let { policy.tick(it) } ?: EldFailurePolicy.Tick(false)
-                tick.fallback?.let { expected ->
-                    if (policy.current(expected)) {
-                        val target = expected.target as Target
-                        val accepted = runCatching {
-                            plan.preference.invoke(target.native, target.device, plan.objects.aacFallback()) == true
-                        }.getOrDefault(false)
-                        report("ELD encoder failed; standard AAC fallback request accepted=$accepted")
-                    }
+                policy.poll(owner)?.let { expected ->
+                    val target = expected.target as Target
+                    val accepted = runCatching {
+                        plan.preference.invoke(target.native, target.device, plan.objects.aacFallback()) == true
+                    }.getOrDefault(false)
+                    report("ELD encoder failed; standard AAC fallback request accepted=$accepted")
                 }
+                // Only idle discovery expires. A feeding reset can briefly hide a playing encoder.
                 if (policy.candidate() == owner &&
-                    (tick.keepPolling && streaming.contains(owner.peer) || SystemClock.elapsedRealtime() < pendingDeadline))
+                    (streaming.contains(owner.peer) || SystemClock.elapsedRealtime() < pendingDeadline))
                     handler.postDelayed(this, 500)
                 else { policy.retire(owner); scheduled = null; task = null; reconcile() }
             }

@@ -37,6 +37,34 @@ class CommunicationOwnershipTest {
     }
     @After fun reset() { ShadowBinder.setCallingUid(originalCaller) }
 
+    private fun retireStalePauseForCall() = ShizukuAudioService::class.java
+        .getDeclaredMethod("retireStalePauseForCall").apply { isAccessible = true }.invoke(service)
+
+    @Test fun aCallMayOvertakeOneWayRetirementButCannotResumeThePlayer() {
+        val old = owner()
+        val lease = mock(OwnedMediaPause::class.java)
+        field("mediaPause").set(service, old to lease)
+        `when`(old.isCurrent).thenReturn(true, false)
+        retireStalePauseForCall()
+        verifyNoInteractions(lease)
+        retireStalePauseForCall()
+        assertNull(field("mediaPause").get(service))
+        verify(lease).close()
+        verify(lease, never()).resume()
+        assertFalse(service.finishOwnedMedia(old, true))
+    }
+
+    @Test fun aReplacementPauseSurvivesALateOwnerReplyDuringCallPreparation() {
+        val old = owner()
+        val lease = mock(OwnedMediaPause::class.java)
+        val fresh = owner() to mock(OwnedMediaPause::class.java)
+        field("mediaPause").set(service, old to lease)
+        `when`(old.isCurrent).thenAnswer { field("mediaPause").set(service, fresh); false }
+        retireStalePauseForCall()
+        assertSame(fresh, field("mediaPause").get(service))
+        verifyNoInteractions(fresh.second)
+    }
+
     @Test fun strangerCannotInspectMuteOrFinishTheOwnedCall() {
         val live = owner(); val route = mock(RootCommunicationRoute::class.java); put(live, route)
         val stranger = owner()

@@ -150,6 +150,8 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
         private set
     var verifiedSensorGap = false
         private set
+    var acceptedAttitude = false
+        private set
     val invalidated get() = invalidReason != null
 
     init { require(discontinuity in 0..255) }
@@ -159,21 +161,29 @@ internal class SpatialPoseConverter(private val profile: SpatialPoseProfile, pri
     fun reprimeClock() {
         clockRepriming = true
         previous = null
+        // A single startup sample may be the tail of the previous sensor session.
+        // Only a reference already used for a pose survives a rate or clock change.
+        if (!producedPose) initialHeadInverse = null
     }
 
     fun accept(report: MotionReport, clockSwitchGrace: Boolean = false): SpatialPose? {
+        acceptedAttitude = false
         if (invalidated) return null
         // Sensor startup uses zero-filled attitude; it cannot establish a reference or fresh rate.
         val attitudeWasZero = report.attitudeQ15.all { it == 0 }
         if (previous == null && attitudeWasZero && !fenceStartupZeros) return null
         val time = report.timestampNs
         val raw = attitude(report)
+        val switching = clockRepriming || clockSwitchGrace
         if (time == null || time <= 0)
-            return if (clockRepriming || clockSwitchGrace) null else retire("sensor_time_unavailable")
-        if (raw == null) return if (clockRepriming || clockSwitchGrace) null else retire("unsupported_attitude")
+            return if (switching) null else retire("sensor_time_unavailable")
+        if (raw == null) return if (switching) null else retire("unsupported_attitude")
         val head = (raw * rawFromHead).unit()
-        if (previous == null) return startReference(report, time, head, attitudeWasZero)
-        return advance(report, time, head, attitudeWasZero, clockSwitchGrace)
+        val pose = if (previous == null) startReference(report, time, head, attitudeWasZero)
+            else advance(report, time, head, attitudeWasZero, clockSwitchGrace)
+        // A valid priming sample counts, a saved reference or a zero placeholder does not.
+        acceptedAttitude = pose != null || (!attitudeWasZero && previous === head)
+        return pose
     }
 
     /** The first usable report after calibration becomes the reference; it yields no pose. */

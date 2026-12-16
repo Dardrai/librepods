@@ -68,7 +68,11 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
     override fun checkVolumeSync(address: String, owner: IPlaybackRecoveryOwner): Boolean =
         checkSelectedVolumeSync(address, owner, null)
 
-    override fun checkSelectedVolumeSync(address: String, owner: IPlaybackRecoveryOwner, visit: IBinder?): Boolean {
+    override fun checkSelectedVolumeSync(address: String, owner: IPlaybackRecoveryOwner, visit: IBinder?): Boolean =
+        checkOwnedVolumeSync(address, owner, visit, 0, 0)
+
+    override fun checkOwnedVolumeSync(address: String, owner: IPlaybackRecoveryOwner, visit: IBinder?,
+        session: Long, generation: Long): Boolean {
         enforceCaller()
         check(originalContext.packageManager.checkPermission(Manifest.permission.BLUETOOTH_CONNECT,
             BuildConfig.APPLICATION_ID) == PackageManager.PERMISSION_GRANTED)
@@ -80,7 +84,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         val identity = Binder.clearCallingIdentity()
         return try {
             if (!owner.isCurrent) return false
-            volumeSync.selectRoute(selected, visit)
+            volumeSync.selectRoute(selected, visit, BluetoothVolumeSync.Control(session, generation))
             volumeSync.check(selected, owner.asBinder()) {
                 !cleanupFailed.get() && runCatching { owner.isCurrent }.getOrDefault(false)
             }
@@ -286,6 +290,18 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
         } finally { Binder.restoreCallingIdentity(identity) }
     }
 
+    // A one-way cancellation can arrive after the next synchronous call request.
+    // Ask outside the lock and retire only the exact pause checked, never a replacement.
+    private fun retireStalePauseForCall() {
+        val pause = synchronized(lock) { mediaPause } ?: return
+        if (pause.first.isCurrent) return
+        synchronized(lock) {
+            if (mediaPause !== pause) return
+            mediaPause = null
+        }
+        pause.second.close()
+    }
+
     override fun prepareCommunication(pcm: ParcelFileDescriptor, owner: IPlaybackRecoveryOwner,
         address: String, kind: Int, targetPackage: String, recordingSession: Int,
         allowMedia: Boolean, mediaPackage: String, routeProtocol: Int, hfpControl: IHfpCallControl?): Bundle {
@@ -303,6 +319,7 @@ class ShizukuAudioService @JvmOverloads constructor(context: Context,
                     PackageManager.PERMISSION_GRANTED) { "LibrePods call permission is unavailable" }
             check(!microphonePrivacyBlocked()) { "Microphone privacy is enabled" }
             val selected = A2dpRecoveryGuard(address).address
+            retireStalePauseForCall()
             operation = synchronized(lock) {
                 check(!cleanupFailed.get() && !volumeChecking && !spatialMutating && playbackRecovery == null &&
                     mediaPause == null && microphoneProbe == null && communication == null) {

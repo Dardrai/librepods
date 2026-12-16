@@ -133,19 +133,50 @@ encoding can still take longer.
 | `shortage_expirations` / `shortage_expired_aus` | Expired shortage windows and unpaid 10 ms source slots. They cannot tell whether the source ever supplied the samples. |
 | `catch_up_expirations` | A separate generic catch-up window expired after the sender could no longer make progress. Ready work can span multiple four-frame callbacks. |
 
-For a shortage the first complete ordinary read must arrive within 60 ms
-of the first miss. Recovery ends 60 ms after the last missed slot. One
+For a shortage the first complete ordinary read must finish within 60 ms
+of the first miss. Time spent waiting for input counts toward that limit.
+Before the first music packet, the sender can catch up from samples already
+in the queue. An empty startup queue adds no lost music slots to the
+Game Mode repair counter. Recovery ends 60 ms after the last missed slot. One
 full four-unit burst with outstanding work can qualify for a final 10 ms.
 Empty reads do not extend the window. Expiry retires outstanding timing
 debt and keeps partial samples.
+
+After a missed tick, a callback up to 2 ms early can still take the current
+10 ms input slot. A complete read claims that slot once, even if Android
+calls back again at the same time. Catch-up reads use only queued samples.
+The same rule applies during 9 ms and 11 ms pacing adjustments. If a
+late read also covers the next input slot, another callback can take
+queued samples but cannot wait for more until the following slot.
+The packet schedule keeps its original deadlines.
+
+When a late timer callback also gets a short read, the sender cannot tell
+whether the earlier slots had audio available. The next eligible callback
+can send up to three extra blocks already in the queue, within 60 ms of
+the first missed deadline. It keeps the next regular deadline and never
+waits for extra data. A second short read, a full transmit queue or a
+feeding reset ends that opportunity. Missed timer ticks alone do not count
+as expired audio for Game Mode recovery.
+
+If a buffer adjustment is requested during a partial or empty read, the
+sender can retry after it accepts more audio, within the original time
+limit. A late first packet and the burst that catches up afterward cannot
+replace a packet already due. The sender waits for regular spacing before
+starting the adjustment. A competing adjustment still blocks the request. If the read falls
+short after a timing change starts, the sender cancels that change and
+uses the original 10 ms input schedule to recover the missed block. It
+keeps any timing correction already delivered to the AirPods.
 
 The [event history](app/src/main/cpp/eld/encoder_events.h) keeps 32 recent
 anomalous callback spans across feeding resets. Match each span to its
 encoder generation, boot-clock time, packet and AU range, sample timestamps,
 PCM byte counts, queue depth and work duration. Process-wide maxima alone
-cannot identify which callback coincided with a click. Route observers
-read a separate encoder health snapshot so a status query can proceed
-during PCM reads, encoding and queue submission.
+cannot identify which callback coincided with a click. Route observers and
+the codec watchdog read a separate health snapshot during PCM reads,
+encoding and queue submission. The watchdog checks every 500 ms while the
+selected AAC-ELD device is streaming. A missing sample during a reset leaves
+monitoring active. A switch to standard AAC requires a confirmed failure
+on the same device and encoder generation.
 
 ## Stereo quality and precision
 
@@ -155,21 +186,30 @@ checks 20 kHz bandwidth. Lower rates retain automatic bandwidth selection.
 The wide path preserves low-level samples that would disappear in an early
 16-bit conversion.
 
-The [stereo threshold change](app/src/main/cpp/eld/owned_fdk_stereo.inc)
-in Pixel229 addresses a different loss. With a much louder tone on the
-other channel, all linear masking thresholds in the quiet channel can
-round to zero even while its spectrum contains a signal. For long windows
-in the 48 kHz, 480-sample, 256 kb/s stereo Q31 preset, the encoder can use
-a floor of 2⁻⁴⁵ instead of 2⁻³³ for that channel. It requires measurable
-quiet-channel energy and both spectra to occupy fewer than half the active
-bands. Silence and broadband signals retain the usual allocation. The
-separate hearing-test precision setting remains independent.
+The [stereo threshold rule](app/src/main/cpp/eld/owned_fdk_stereo.inc)
+protects weak tones when the other channel is much louder. In that case,
+all linear masking thresholds in the quiet channel can round to zero even
+while its spectrum contains a signal. The rule applies to long windows
+in the 48 kHz, 480-sample, 256 kb/s stereo Q31 preset, when the quiet
+signal occupies fewer than half the active frequency bands.
+
+- If both signals meet that condition, the encoder can lower the
+  quiet channel’s threshold floor from 2⁻³³ to 2⁻⁴⁵.
+- With broadband sound on the other channel, a more conservative floor
+  of 2⁻⁴¹ protects weak tones. The peak band must end at or below 8 kHz
+  and its scaled energy must be at most 2⁻³³. For bands ending at or
+  below 2 kHz, the energy limit is 2⁻²⁹.
+
+These are internal codec values. The separate hearing-test precision
+setting remains independent.
 
 | Synthetic encode/decode check | Observed change |
 | --- | --- |
 | 17,501 Hz component, automatic to 20 kHz bandwidth | Relative level improved from about −104 to −0.023 dB. |
 | Two isolated tones, afterburner enabled at fixed bandwidth | Reconstruction SNR rose from 39.38 / 40.38 to 58.85 / 54.64 dB. |
 | 1 kHz at −90 dBFS with a 1,370 Hz tone at 0.25 peak in the other channel | Quiet-channel signal-to-error ratio rose from 3.65 to 33.71 dB with the stereo change. |
+| 1 kHz at −100 dBFS beside seeded noise at 0.9 peak | All three previously silent pulse centers returned, with a 21.53 dB signal-to-error ratio. |
+| 4 kHz at −110 dBFS beside the same noise | All three centers returned, with an 8.99 dB signal-to-error ratio. |
 
 The partner channel can lose some precision on other mixes. Check both
 channel orders, silence between tones and waveform error in addition to

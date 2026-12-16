@@ -115,6 +115,16 @@ class NativeGameSnapshotTest {
         assertNull(NativeGameSnapshot.parse(source))
     }
 
+    @Test fun completedCallCountIsOptionalAndCannotBeNegative() {
+        val v6 = snapshot().copyOf(92).apply { this[0] = 6 }
+        assertEquals(0L, NativeGameSnapshot.parse(v6)!!.scoResumes)
+        val v7 = v6.copyOf(93).apply { this[0] = 7; this[92] = 3 }
+        assertEquals(3L, NativeGameSnapshot.parse(v7)!!.scoResumes)
+        assertNull(NativeGameSnapshot.parse(v7.copyOf(92)))
+        v7[92] = -1
+        assertNull(NativeGameSnapshot.parse(v7))
+    }
+
     @Test fun negativeClockProgressIsPermittedAndInputIsCopied() {
         val source = snapshot().apply { this[47] = -480; this[76] = -480 }
         val parsed = NativeGameSnapshot.parse(source)!!
@@ -197,9 +207,11 @@ class NativeGameSnapshotTest {
         var queries = 0
         var admitRestart = true
         var staleStop = false
+        var scoResumes = 0L
 
         fun report(started: Long, observed: Long) = NativeGameTransportClient.Reply(
-            NativeGameTransportRules.OK, snapshot().apply {
+            NativeGameTransportRules.OK, snapshot().copyOf(93).apply {
+                this[0] = 7; this[92] = scoResumes
                 this[1] = 1; this[24] = 4; this[25] = 7; this[26] = started * 1_000_000
                 this[29] = observed * 1_000_000; this[30] = 64; this[31] = 11
                 this[35] = if (started == 0L) 0L else 7L
@@ -250,6 +262,16 @@ class NativeGameSnapshotTest {
         assertEquals(1, route.queries)
         assertFalse(route.paused)
         assertFalse(route.resumed)
+    }
+
+    @Test fun callBetweenRestartQueriesInvalidatesThePlaybackCycle() = runBlocking {
+        for (stage in listOf(2, 4)) {
+            val route = Restart()
+            val result = route.run { if (it == stage) scoResumes++ }
+            assertEquals(AudioRecoveryResult.UNCONFIRMED, result)
+            assertTrue(route.paused)
+            assertEquals(stage == 4, route.resumed)
+        }
     }
 
     @Test fun restartedBluetoothProcessCannotReuseTheSameChannelToResume() = runBlocking {

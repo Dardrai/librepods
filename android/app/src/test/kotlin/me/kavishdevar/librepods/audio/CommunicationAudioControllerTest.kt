@@ -36,6 +36,19 @@ class CommunicationAudioControllerTest {
         assertNull(CommunicationAudioController.inspectedCall(report(kind = 3), 3))
     }
 
+    @Test fun initialAndLiveCallReceiptsMustStillMatchTheInspectedRoute() {
+        val selected = checkNotNull(CommunicationAudioController.inspectedCall(report(), 2))
+        assertTrue(selected.matches(report()))
+        assertFalse(selected.matches(report(uid = 10_124)))
+        assertFalse(selected.matches(report(session = 43)))
+        assertFalse(selected.matches(report(kind = 1)))
+        val cellular = report(kind = 1, session = 0)
+        val dialer = checkNotNull(CommunicationAudioController.inspectedCall(cellular, 1))
+        assertTrue(dialer.matches(cellular))
+        cellular.remove("session")
+        assertFalse(dialer.matches(cellular))
+    }
+
     @Test fun inspectionDiagnosticsEmitOnlyChangesIncludingReturningFailures() {
         val diagnostic = ChangedCallDiagnostic()
         val rejected = "ineligible mode=3 kind=2 reason=no-session; kind=2 reason=no-session"

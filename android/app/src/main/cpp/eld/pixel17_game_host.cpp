@@ -155,6 +155,7 @@ bool observe(const void* scb,uint64_t expected,bool accepted_start,bool has_dela
             next.value.media_generation=state.media_generation;
             next.value.transport_generation=state.transport_generation;
             next.value.started_ns=state.started_ns;
+            next.value.sco_resumes=state.sco_resumes+(state.native_sco && !next.value.native_sco);
             next.value.streaming=state.streaming && next.co_started && next.actual_peer;
             next.value.delay_serial=state.delay_serial;
             next.value.delay_received_ns=state.delay_received_ns;

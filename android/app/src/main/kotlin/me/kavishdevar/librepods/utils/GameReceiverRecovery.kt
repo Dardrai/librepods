@@ -4,7 +4,7 @@ package me.kavishdevar.librepods.utils
 internal fun sameGameControl(a: GameControlOwner?, b: GameControlOwner?): Boolean {
     if (a == null || b == null) return a == null && b == null
     return a.socket === b.socket && a.session == b.session && a.peer == b.peer &&
-        a.remoteMediaGeneration == b.remoteMediaGeneration
+        a.remoteMediaGeneration == b.remoteMediaGeneration && a.ownerGeneration == b.ownerGeneration
 }
 
 /** Only an outstanding restore for the exact pair can outlive a controller hold. */
@@ -13,19 +13,33 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
     private var replacementOwner: GameControlOwner? = null
     private var replacementWrite: GameTargetWrite? = null
     private var replacementRoute: GameNativeReceipt? = null
-    private var replacementRetried = false
+    private enum class Retry { AVAILABLE, WAITING_FOR_ADMISSION, SUBMITTED }
+    private var retry = Retry.AVAILABLE
 
     val waitingForReport get() = replacementWrite?.let { it.mayHaveReachedRemote &&
         ports.nowMs() - it.observedAfterMs in 0..NativeGameModePolicy.REPORT_WINDOW_MS } == true
 
-    fun canRestart(control: GameControlOwner?, value: GameNativeReceipt?): Boolean {
-        val write = replacementWrite ?: return false
+    fun canRestart(control: GameControlOwner?, value: GameNativeReceipt): Boolean {
         val record = replacement ?: return false
-        return replacementRetried && write.mayHaveReachedRemote &&
-            ports.nowMs() - write.observedAfterMs > NativeGameModePolicy.REPORT_WINDOW_MS &&
-            control != null && sameGameControl(control, replacementOwner) && ports.owns(control) &&
-            value != null && value.nativeIdle && record.canRestoreReceiver(value) &&
-            write.preflight?.sameReceiverRoute(value) == true
+        if (control?.peer != record.peer || !ports.owns(control) || !value.nativeIdle) return false
+        if (record.canRestartAfterFeedingReset(value)) return true
+        val write = replacementWrite ?: return record.canRestartAfterFailedPrepare(value)
+        if (!sameGameControl(control, replacementOwner) || !record.canRestoreReceiver(value)) return false
+        return canRestartAfterWrite(value, write)
+    }
+
+    private fun canRestartAfterWrite(value: GameNativeReceipt, write: GameTargetWrite): Boolean {
+        if (write.mayHaveReachedRemote && ports.nowMs() - write.observedAfterMs <= NativeGameModePolicy.REPORT_WINDOW_MS)
+            return false
+        val attempted = replacementRoute ?: return false
+        // A feeding reset can also interrupt a restore on a later Start than the journal's.
+        // Only a manual restart is allowed. The old reply cannot clear the pending write.
+        if (value.encoderGeneration > attempted.encoderGeneration)
+            return attempted.sameStream(value) && attempted.serial == value.serial && attempted.lease == value.lease
+        // An interrupted write has no proof for accepting a reply. After its own
+        // deadline, a manual restart still requires the exact attempted stream.
+        return retry == Retry.SUBMITTED && write.mayHaveReachedRemote &&
+            (write.preflight ?: attempted).sameReceiverRoute(value)
     }
 
     fun inheritance(control: GameControlOwner, value: GameNativeReceipt, previous: NativeGameRestoreRecord?,
@@ -41,7 +55,7 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
         replacementOwner = null
         replacementWrite = null
         replacementRoute = null
-        replacementRetried = false
+        retry = Retry.AVAILABLE
     }
 
     suspend fun reconcile(control: GameControlOwner?, value: GameNativeReceipt?,
@@ -50,6 +64,9 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
         val ownerChanged = control != null && !sameGameControl(control, replacementOwner)
         val retryRefusedWrite = replacementWrite?.mayHaveReachedRemote == false && (retryWithoutWire || ownerChanged)
         if (retryRefusedWrite) track(record)
+        // A refused second attempt leaves the first wire receipt in force.
+        // Polls alone cannot re-arm it or transfer it to a new control owner.
+        if (retryWithoutWire && retry == Retry.WAITING_FOR_ADMISSION) retry = Retry.AVAILABLE
 
         if (value == null || control?.peer != record.peer || !ports.owns(control)) return true
         if (!record.canRestoreReceiver(value)) return true
@@ -67,8 +84,9 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
         if (attempted.server == null || value?.server == null) return false
         if (value.server != attempted.server) return true
         if (!value.routeValid) return false
-        return value.host.mediaGeneration > attempted.host.mediaGeneration ||
-            (value.host.mediaGeneration == attempted.host.mediaGeneration && value.startedNs > attempted.startedNs)
+        if (value.host.mediaGeneration != attempted.host.mediaGeneration)
+            return value.host.mediaGeneration > attempted.host.mediaGeneration
+        return value.startedNs > attempted.startedNs || value.scoResumes > attempted.scoResumes
     }
 
     private fun replacementConfirmed(control: GameControlOwner, value: GameNativeReceipt): Boolean {
@@ -81,15 +99,27 @@ internal class GameReceiverRecovery(private val ports: NativeGameModePorts) {
     private suspend fun sendReplacementRestore(control: GameControlOwner, record: NativeGameRestoreRecord,
         value: GameNativeReceipt) {
         val write = replacementWrite
-        val retry = write?.mayHaveReachedRemote == true && !replacementRetried &&
+        if (write != null && !canRetry(write, control, value)) return
+        // Cancellation after a socket write is ambiguous. Only an explicit
+        // preflight refusal can give this attempt back.
+        if (write != null) retry = Retry.SUBMITTED
+        var result: GameTargetWrite? = null
+        try {
+            result = ports.restoreReplacedReceiver(control, record, value)
+        } finally {
+            if (write != null && result?.mayHaveReachedRemote == false) {
+                retry = Retry.WAITING_FOR_ADMISSION
+            } else {
+                replacementOwner = control
+                replacementRoute = value
+                // If interrupted, wait a full reply window without inventing a preflight.
+                replacementWrite = result ?: GameTargetWrite(sent = false, observedAfterMs = ports.nowMs())
+            }
+        }
+    }
+
+    private fun canRetry(write: GameTargetWrite, control: GameControlOwner, value: GameNativeReceipt) =
+        retry == Retry.AVAILABLE && write.mayHaveReachedRemote &&
             sameGameControl(control, replacementOwner) && replacementRoute?.sameReceiverRoute(value) == true &&
             ports.nowMs() - write.observedAfterMs > NativeGameModePolicy.REPORT_WINDOW_MS
-        if (write != null && !retry) return
-        if (retry) replacementRetried = true
-        val result = ports.restoreReplacedReceiver(control, record, value)
-        if (retry && !result.mayHaveReachedRemote) return
-        replacementOwner = control
-        replacementRoute = value
-        replacementWrite = result
-    }
 }

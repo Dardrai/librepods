@@ -14,6 +14,7 @@ inline constexpr size_t kAuHeaderSize = 4;
 inline constexpr size_t kMaximumAu = 321;
 // Raw AAC-ELD silence for our stereo, 48 kHz, 480-sample configuration.
 inline constexpr std::array<uint8_t, 4> kStereoSilenceAu{0x00, 0x68, 0x34, 0x00};
+inline constexpr unsigned kCompactPrimerFrames = 4;
 
 bool is_apple(const uint8_t* info, size_t size);
 bool valid_configuration(const uint8_t* info, size_t size);

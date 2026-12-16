@@ -25,6 +25,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.telecom.TelecomManager;
+import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import java.io.FileDescriptor;
 import java.lang.reflect.InvocationTargetException;
@@ -43,6 +44,8 @@ public final class RootCommunicationRoute implements AutoCloseable {
     private static final int RATE = 48000, DECODED_PCM_RATE = 64000;
     static final int OUTPUT_KEEPALIVE_SAMPLES = 360 * 2; // 7.5 ms of 48 kHz stereo.
     private static final long SETUP_MS = 5000, PCM_GAP_MS = 250, EPOCH_MS = 2000;
+    public static final long MICROPHONE_START_MS = 5000;
+    private static final long DOWNLINK_IDLE_MS = 2000;
     private static final long CLEANUP_MS = 6500, INPUT_QUIET_MS = 12000;
     private static final String POLICY = "android.media.audiopolicy.";
     private final Context context;
@@ -88,6 +91,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
     private volatile long readyAt, lastPcmAt, startedAt, endedAt, sourceFrames, downlinkFrames, lastLoopAt;
     private long silenceFrames, shortWrites, zeroWrites, maxPendingMs, headWraps, lastHead, downPendingAt, maxDownPendingMs;
     private int downCount, downOffset;
+    private final DownlinkProgress downlinkProgress = new DownlinkProgress();
     private final short[] downSamples = new short[960], silence = new short[480];
     private static final class CallEnded extends Exception { }
 
@@ -107,7 +111,42 @@ public final class RootCommunicationRoute implements AutoCloseable {
     static boolean callActive(int kind, int mode, boolean telecomCall, int phoneState, int redirect) {
         return kind == CELLULAR ? telecomCall && phoneState == TelephonyManager.CALL_STATE_OFFHOOK &&
                 (mode == AudioManager.MODE_IN_CALL || mode == redirect) : kind == VOIP &&
+                phoneState != TelephonyManager.CALL_STATE_OFFHOOK &&
                 (mode == AudioManager.MODE_IN_COMMUNICATION || mode == redirect);
+    }
+    private static int phoneState(Context context, int kind) {
+        TelephonyManager phone = context.getSystemService(TelephonyManager.class);
+        int state = phone.getCallState();
+        if (kind != VOIP || state == TelephonyManager.CALL_STATE_IDLE) return state;
+        // The aggregate Telecom state includes VoIP itself. A cellular call can also arrive
+        // on the second SIM while our own redirect is still masking the audio mode.
+        for (var subscription : context.getSystemService(SubscriptionManager.class).getCompleteActiveSubscriptionInfoList()) {
+            if (phone.createForSubscriptionId(subscription.getSubscriptionId()).getCallStateForSubscription()
+                    == TelephonyManager.CALL_STATE_OFFHOOK) return TelephonyManager.CALL_STATE_OFFHOOK;
+        }
+        return TelephonyManager.CALL_STATE_IDLE;
+    }
+
+    static final class DownlinkProgress {
+        private volatile long lastRead = -1;
+        private long lastHold = -1;
+        void read(int samples, long now) {
+            if (samples > 0) lastRead = now; // Silence is real PCM. A zero-length poll is not.
+        }
+        boolean overdue(long readyAt, long now) {
+            long read = lastRead;
+            return now - Math.max(lastHold, read < 0 ? readyAt : read) >= (read < 0 ? SETUP_MS : DOWNLINK_IDLE_MS);
+        }
+        void check(long readyAt, long now, boolean silenced) {
+            if (silenced) lastHold = now;
+            require(!overdue(readyAt, now), "Call downlink stopped delivering PCM");
+        }
+    }
+
+    static boolean withinEpochDeadline(long readyAt, long epochChangedAt, long now, boolean started) {
+        // Give the first decoded buffer the app's entire startup window plus pipe delivery.
+        return (!started && now - readyAt < MICROPHONE_START_MS + PCM_GAP_MS)
+                || now - Math.max(readyAt, epochChangedAt) < EPOCH_MS;
     }
     static boolean ownRemote(AudioDeviceInfo device, int type, String address) {
         return device != null && device.isSource() && device.getType() == type && address != null &&
@@ -211,7 +250,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
             require(!ShellMicrophonePrivacy.INSTANCE.isBlocked(context), "Microphone privacy is enabled");
             int redirect = constant(AudioManager.class, kind == CELLULAR ? "MODE_CALL_REDIRECT" : "MODE_COMMUNICATION_REDIRECT");
             require(callActive(kind, rawMode(manager), context.getSystemService(TelecomManager.class).isInCall(),
-                    context.getSystemService(TelephonyManager.class).getCallState(), redirect), "No active selected call");
+                    phoneState(context, kind), redirect), "No active selected call");
             require(selectedOutput(manager, peer) != null, "Selected AirPods stereo output is unavailable");
             if (kind == CELLULAR) {
                 require((Boolean) get(manager, "isPstnCallAudioInterceptable"), "Phone call interception is unavailable");
@@ -462,6 +501,11 @@ public final class RootCommunicationRoute implements AutoCloseable {
                     GuardObservation observed = observeGuard();
                     require(observed != null, "Call owner or audio route changed; outputTypes=" + outputObservedTypes +
                             " downlinkType=" + downlinkObservedType);
+                    if (downlinkProgress.overdue(readyAt, SystemClock.elapsedRealtime())) {
+                        // Only query Android on a prolonged empty read, outside the audio lock.
+                        AudioRecordingConfiguration config = downlink.getActiveRecordingConfiguration();
+                        downlinkProgress.check(readyAt, SystemClock.elapsedRealtime(), config != null && config.isClientSilenced());
+                    }
                     mutate(() -> {
                         require(ready && observed.fresh(SystemClock.elapsedRealtime()), "Call validation expired before publication");
                         guardObservation = observed;
@@ -673,7 +717,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
     private void checkOwner() throws Exception {
         int mode = rawMode(manager);
         boolean inCall = context.getSystemService(TelecomManager.class).isInCall();
-        int phoneState = context.getSystemService(TelephonyManager.class).getCallState();
+        int phoneState = phoneState(context, kind);
         if (ready && kind == CELLULAR && !inCall && phoneState == TelephonyManager.CALL_STATE_IDLE) throw new CallEnded();
         require(owner.asBinder().isBinderAlive() && owner.isCurrent(), "Call owner is no longer current");
         require(!ShellMicrophonePrivacy.INSTANCE.isBlocked(context), "Microphone privacy is enabled");
@@ -742,7 +786,8 @@ public final class RootCommunicationRoute implements AutoCloseable {
                             pcm.accepted(accepted); sourceFrames += accepted;
                         }
                         if (ready && !pcm.muted()) {
-                            require(pcm.fresh || now - Math.max(readyAt, pcm.epochChangedAt) < EPOCH_MS, "Call microphone epoch was not acknowledged");
+                            require(pcm.fresh || withinEpochDeadline(readyAt, pcm.epochChangedAt, now, sourceFrames > 0),
+                                    "Call microphone epoch was not acknowledged");
                             if (pcm.fresh) require(now - lastPcmAt < PCM_GAP_MS, "Call microphone PCM stopped");
                         }
                         if (ready) requireFreshGuard();
@@ -795,7 +840,10 @@ public final class RootCommunicationRoute implements AutoCloseable {
         if (downOffset == downCount) {
             int count = downlink.read(downSamples, 0, downSamples.length, AudioRecord.READ_NON_BLOCKING);
             require(count >= 0 && (count & 1) == 0, "Call downlink read failed"); downCount = count; downOffset = 0;
-            if (count > 0) downPendingAt = SystemClock.elapsedRealtime();
+            if (count > 0) {
+                downPendingAt = SystemClock.elapsedRealtime();
+                downlinkProgress.read(count, downPendingAt);
+            }
         }
         if (downCount > downOffset) {
             long age = SystemClock.elapsedRealtime() - downPendingAt;
@@ -881,6 +929,7 @@ public final class RootCommunicationRoute implements AutoCloseable {
         synchronized (lock) {
             Bundle result = new Bundle();
             result.putInt("routeProtocol", 2);
+            result.putLong("microphoneDeadlineMs", readyAt + MICROPHONE_START_MS);
             result.putBoolean("ready", ready && !stopped.get()); result.putBoolean("cleanupComplete", cleanupComplete);
             result.putBoolean("resourcesStopped", resourcesStopped); result.putBoolean("awaitingInputQuiet", awaitingInputQuiet);
             result.putInt("hfpOriginalPolicy", originalPolicy);

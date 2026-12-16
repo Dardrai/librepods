@@ -67,6 +67,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
     val senderGapEndUs get() = if (values.getOrNull(90) == 1L) values[88] else null
     val senderGapUs get() = values.getOrElse(89) { 0L }
     val expiredSourceUnits get() = values.getOrNull(91)?.takeIf { it >= 0 }
+    val scoResumes get() = values.getOrElse(92) { 0L }
     val packetBaselineKnown get() = values.size >= 86 && values[79] == 1L
     val packetBaseline get() = if (values.size >= 86) values[80].toInt() else 0
     val packetCurrent get() = if (values.size >= 86) values[81].toInt() else 0
@@ -130,6 +131,7 @@ internal class NativeGameSnapshot private constructor(private val values: LongAr
                 4L -> 90
                 5L -> 91
                 6L -> 92
+                7L -> 93
                 else -> return null
             }
             if (input.size != size || input[61] != 1L) return null

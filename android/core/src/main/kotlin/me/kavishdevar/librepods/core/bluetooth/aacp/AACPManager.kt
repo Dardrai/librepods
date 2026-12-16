@@ -173,7 +173,7 @@ class AACPManager(private val device: AppleDevice,
     private val listeningModeWrites = mutableListOf<ListeningModeWrite>()
     private val listeningModeWriteOrder = AtomicLong()
     private var eqTimeout: Job? = null
-    @Volatile var microphonePacketCallback: ((BluetoothSocket, ByteArray) -> Unit)? = null
+    @Volatile var microphonePacketCallback: ((BluetoothSocket, ByteArray, Long) -> Unit)? = null
     @Volatile var shortMotionPublished: (() -> Boolean)? = null
     @Volatile private var firmwareProbe: Pair<BluetoothSocket, FirmwareOfferProbe>? = null
     val firmwareHistory by lazy { FirmwareUpdateHistory(device.context, device.macAddress.value) }
@@ -1531,7 +1531,7 @@ class AACPManager(private val device: AppleDevice,
             MessageOpcode.MICROPHONE_STREAM -> {
                 val audio = microphonePacketCallback
                 if (audio != null) {
-                    publishForTransport(this, sourceSocket, ::captureAudioSocket) { audio(sourceSocket, packet) }
+                    publishForTransport(this, sourceSocket, ::captureAudioSocket) { audio(sourceSocket, packet, readAtNanos) }
                     return
                 }
                 try {
@@ -2246,7 +2246,10 @@ class AACPManager(private val device: AppleDevice,
         return ownerCurrent && published
     }
 
-    fun requestMicrophoneStream(expected: BluetoothSocket? = captureAudioSocket()): Boolean {
+    fun requestMicrophoneStream(
+        expected: BluetoothSocket? = captureAudioSocket(),
+        beforeWrite: (() -> Unit)? = null,
+    ): Boolean {
         if (expected == null) return false
         val reserved = synchronized(this) {
             if (!ownsAudioSocket(expected) || device.attOperationPending || (device.state.value.hearingModes.pending != null || device.state.value.accommodationsRequest.pending)) false
@@ -2268,7 +2271,7 @@ class AACPManager(private val device: AppleDevice,
             payload = payload
         )
 
-        val success = sendAudioPacket(expected, packet.rawPacket)
+        val success = sendAudioPacket(expected, packet.rawPacket, beforeWrite)
         if (!success) synchronized(this) { if (microphoneRequested === expected) microphoneRequested = null }
         return success
     }

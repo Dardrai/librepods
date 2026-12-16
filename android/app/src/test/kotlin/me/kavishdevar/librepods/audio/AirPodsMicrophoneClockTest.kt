@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AirPodsMicrophoneClockTest {
+    @Test fun splitAndBatchedPcmCannotOverrunTheSubmittedMuteBoundary() {
+        AirPodsMicrophoneClock.checkOutput(0, 960, 960)
+        AirPodsMicrophoneClock.checkOutput(0, 240, 480)
+        AirPodsMicrophoneClock.checkOutput(240, 240, 480)
+        assertThrows(IllegalStateException::class.java) { AirPodsMicrophoneClock.checkOutput(0, 960, 480) }
+        assertThrows(IllegalStateException::class.java) { AirPodsMicrophoneClock.checkOutput(240, 241, 480) }
+        assertThrows(IllegalStateException::class.java) { AirPodsMicrophoneClock.checkOutput(480, 1, 480) }
+    }
+
     @Test fun decodedOutputClockHasSevenAndAHalfMillisecondUnits() {
         assertEquals(48_000, AirPodsMicrophoneClock.CODING_RATE)
         assertEquals(7_500L, AirPodsMicrophoneClock.presentationTimeUs(480))

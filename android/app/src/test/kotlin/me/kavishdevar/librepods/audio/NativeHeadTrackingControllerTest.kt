@@ -3,12 +3,14 @@ package me.kavishdevar.librepods.audio
 
 import android.app.Application
 import android.bluetooth.BluetoothSocket
+import android.os.Binder
 import android.os.Bundle
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.AACPManager
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.data.apple.MotionReport
 import me.kavishdevar.librepods.core.utils.MotionSample
 import me.kavishdevar.librepods.core.utils.HeadTracking
@@ -405,6 +408,152 @@ class NativeHeadTrackingControllerTest {
         }
     }
 
+    @Test fun changedRouteOrLostRootRetiresRenderedOutputWithoutLosingTheSavedChoice() = runBlocking {
+        for (rootLost in listOf(false, true)) Target(nativeAtmos = true, atmosSupported = true).use { f ->
+            waitUntil { f.atmosphere.getLong("accepted_generation") > 0 && f.controller.state.value.spatialAvailable }
+            val inspect = ReflectionHelpers.getField<AtomicBoolean>(f.controller, "forceInspect")
+            synchronized(f.atmosphere) {
+                f.atmosphere.putBoolean("actual_audio", true)
+                f.atmosphere.putBoolean("output_committed", true)
+                f.atmosphere.putBoolean("actual_spatial", true)
+                f.atmosphere.putLong("applied_generation", f.atmosphere.getLong("accepted_generation"))
+            }
+            inspect.set(true)
+            waitUntil { f.controller.state.value.actualAudio }
+            if (rootLost) f.rootReady.set(false)
+            else synchronized(f.atmosphere) {
+                // Older helpers leave the previous route's committed bits in the bundle.
+                f.atmosphere.putBoolean("known", false)
+                f.atmosphere.putBoolean("available", false)
+                f.atmosphere.putString("reason", "route_changed")
+            }
+            inspect.set(true)
+            waitUntil { !f.controller.state.value.spatialAvailable }
+            val stale = f.controller.state.value
+            assertFalse(stale.actualAudio)
+            assertNull(stale.renderedSpatial)
+            assertNull(stale.renderedTracking)
+            assertEquals(0L, stale.appliedGeneration)
+            assertEquals(true, stale.desiredSpatialEnabled)
+        }
+    }
+
+    @Test fun handoffAndControlRestartRetireNativeAndExternalMotionEvenOnAnImmediateReturn() = runBlocking {
+        Target(nativeAtmos = true, atmosSupported = true, headInitiallyOn = true, rootInitiallyReady = false).use { f ->
+            val owners = CopyOnWriteArrayList<() -> Boolean>()
+            f.states.value = f.states.value.copy(controlSession = 1L, owns = true,
+                liveControlReports = setOf(ControlCommandIdentifier.OWNS_CONNECTION))
+            f.openNative = { current ->
+                owners += current
+                ShizukuAudioClient.HeadTrackerLease(Bundle(), { Bundle() }, { Bundle() })
+            }
+            f.rootReady.set(true)
+            waitUntil { owners.size == 1 && f.controller.offersSpatialMotion() }
+            fun open() = f.controller.openSpatialMotion(f.parent, Binder(), Binder.getCallingUid())
+            val initial = checkNotNull(open())
+            assertTrue(initial.isCurrent && owners[0]())
+            val local = f.states.value
+            f.states.value = local.copy(owns = false)
+            assertFalse(owners[0]())
+            assertFalse(initial.isCurrent)
+            assertFalse(f.controller.offersSpatialMotion())
+            f.states.value = local.copy(stemOwnerGeneration = 1)
+            assertFalse(owners[0]())
+            assertFalse(initial.isCurrent)
+            initial.close()
+            waitUntil { owners.size == 2 && owners[1]() }
+            val returned = checkNotNull(open())
+            assertTrue(returned.isCurrent)
+            f.states.value = f.states.value.copy(controlSession = 2L)
+            assertFalse(owners[1]())
+            assertFalse(returned.isCurrent)
+            returned.close()
+            waitUntil { owners.size == 3 && owners[2]() }
+            assertTrue(f.controller.state.value.desiredTrackingEnabled == true)
+        }
+    }
+
+    private suspend fun afterFailedNativeRestore(failRetry: Boolean = false, atmos: Boolean = false,
+        prepare: Boolean = false, checkResult: suspend (Target, AtomicInteger) -> Unit) {
+        RuntimeEnvironment.getApplication().getSharedPreferences("spatial-controls", 0).edit().clear()
+            .putLong("$MAC:epoch", 5L).putBoolean("$MAC:spatial", true).putBoolean("$MAC:tracking", true).apply()
+        Target(nativeAtmos = true, atmosAbsent = !atmos, atmosSupported = atmos, spatialInitiallyOn = !prepare,
+            clearSavedChoices = false, rootInitiallyReady = false).use { f ->
+            val attempts = AtomicInteger()
+            val fixed = f.fixed
+            if (prepare) f.fixed = { on, owns ->
+                if (attempts.incrementAndGet() == 1 || failRetry) Bundle(f.snapshot).apply { putBoolean("applied", false) }
+                else fixed(on, owns)
+            }
+            f.openNative = {
+                if (!prepare && (attempts.incrementAndGet() == 1 || failRetry)) error("head_tracker_not_discovered")
+                synchronized(f.snapshot) { f.snapshot.putBoolean("head_tracker_enabled", true) }
+                ShizukuAudioClient.HeadTrackerLease(Bundle(), { Bundle() }, { Bundle() })
+            }
+            f.rootReady.set(true)
+            waitUntil { attempts.get() == 1 && !f.controller.state.value.busy }
+            assertEquals(true, f.controller.state.value.desiredTrackingEnabled)
+            // A disagreement with Atmos may already have been re-read as unknown.
+            if (atmos) assertFalse(f.controller.state.value.enabled == true)
+            else assertEquals(false, f.controller.state.value.enabled)
+            checkResult(f, attempts)
+        }
+    }
+
+    private suspend fun checkSingleRetry(atmos: Boolean, prepare: Boolean) {
+        for (failRetry in listOf(false, true)) afterFailedNativeRestore(failRetry, atmos, prepare) { f, attempts ->
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1_100))
+            delay(250)
+            assertEquals(1, attempts.get())
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1_100))
+            waitUntil { attempts.get() == 2 && !f.controller.state.value.busy }
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_200))
+            delay(350)
+            assertEquals(2, attempts.get())
+            if (atmos && failRetry) assertFalse(f.controller.state.value.enabled == true)
+            else assertEquals(!failRetry, f.controller.state.value.enabled)
+            if (atmos) assertEquals(5L, f.atmosphere.getLong("accepted_generation"))
+        }
+    }
+
+    @Test fun savedTrackingRetriesAnUnconfirmedNativeOpenOnlyOnce() = runBlocking {
+        checkSingleRetry(atmos = false, prepare = false)
+    }
+
+    @Test fun savedTrackingAlsoRetriesPreparationOfFixedSpatialOnlyOnce() = runBlocking {
+        checkSingleRetry(atmos = false, prepare = true)
+    }
+
+    @Test fun acceptedAtmosCannotBypassBackoffOrKeepReopeningNativeTracking() = runBlocking {
+        checkSingleRetry(atmos = true, prepare = false)
+        checkSingleRetry(atmos = true, prepare = true)
+    }
+
+    @Test fun aQuickHandoffCancelsTheSavedNativeRetryWithoutErasingThePreference() = runBlocking {
+        afterFailedNativeRestore(prepare = true) { f, attempts ->
+            f.states.value = f.states.value.copy(stemOwnerGeneration = 1)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_200))
+            delay(400)
+            assertEquals(1, attempts.get())
+            assertEquals(true, f.controller.state.value.desiredTrackingEnabled)
+        }
+    }
+
+    @Test fun userOffOrPrimaryChangeCancelsTheSavedNativeRetry() = runBlocking {
+        for (turnOff in listOf(false, true)) afterFailedNativeRestore { f, attempts ->
+            if (turnOff) {
+                f.controller.setEnabled(false)
+                waitUntil { !f.controller.state.value.busy && f.controller.state.value.desiredTrackingEnabled == false }
+            } else {
+                f.states.value = f.states.value.copy(budRoleRaw = listOf(2, 0, 1, 0))
+            }
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_200))
+            delay(400)
+            assertEquals(1, attempts.get())
+            assertFalse(f.controller.state.value.active)
+        }
+    }
+
     @Test fun savedOffWaitsForExistingRootAuthorizationAndRouteBeforeRearming() = runBlocking {
         Target(nativeAtmos = true, atmosSupported = true, spatialInitiallyOn = false).use { f ->
             waitUntil { f.atmosphere.getLong("accepted_generation") > 0 }
@@ -728,6 +877,30 @@ class NativeHeadTrackingControllerTest {
         }
     }
 
+    @Test fun clockSwitchIgnoresInvalidAttitudeAndRetiresAnOldPoseBeforeTheEndOfARead() = runBlocking {
+        Target().use { f ->
+            val game = MutableStateFlow(NativeGameModeController.State(desiredOn = true, active = true))
+            val timing = HeadTrackingTiming()
+            val poses = mutableListOf<SpatialPose>()
+            val clock = AtomicLong(HOST_START)
+            val source = flow<MotionSample?> {
+                emit(MotionSample(report(4).copy(timestampNs = null), clock.addAndGet(20_000_000)))
+                emit(MotionSample(report(5).copy(attitudeQ15 = listOf(32767, 32767, 0)), clock.addAndGet(20_000_000)))
+                val receipt = clock.addAndGet(20_000_000)
+                emit(MotionSample(report(1), receipt,
+                    listOf(MotionSample(report(6), receipt), MotionSample(report(7), receipt))))
+                emit(MotionSample(report(2), clock.addAndGet(20_000_000)))
+            }
+            val failure = runCatching {
+                streamCalibratedHeadMotion(f.device, source, identity, 4, { true }, timing,
+                    now = clock::get, gameMode = game) { pose, _ -> poses += pose }
+            }.exceptionOrNull()
+            assertEquals("motion_ended", failure?.message)
+            assertEquals(HOST_START + 60_000_000, timing.snapshot().getLong("latest_epoch_first_attitude_at_nanos"))
+            assertEquals(listOf(40_000_000L), poses.map { it.timestampNs })
+        }
+    }
+
     @Test fun failedSubmissionIsTimedWithoutPublishingASuccessMilestone() = runBlocking {
         Target().use { f ->
             var clock = HOST_START
@@ -951,6 +1124,101 @@ class NativeHeadTrackingControllerTest {
                 assertEquals(1, f.started.size)
             } finally { job.cancelAndJoin() }
             assertEquals(f.started.toList(), f.released.toList())
+        }
+    }
+
+    @Test fun sensorResetOnTheSameSourceRequiresAFreshPairAndKeepsPoseTimeIncreasing() = runBlocking {
+        Target().use { f ->
+            val clock = AtomicLong(HOST_START)
+            val poses = mutableListOf<SpatialPose>()
+            val timing = HeadTrackingTiming()
+            val source = flow<MotionSample?> {
+                emit(null) // Initial replay, before this owner has received anything.
+                for (tick in 10..11) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+                emit(null) // The sensor returns to WAITING, without a socket or primary change.
+                emit(null)
+                emit(MotionSample(report(1), clock.addAndGet(20_000_000)))
+                assertEquals(1, poses.size)
+                emit(MotionSample(report(2), clock.addAndGet(20_000_000)))
+            }
+            val failure = runCatching {
+                streamCalibratedHeadMotion(f.device, source, identity, 4, { true }, timing,
+                    now = clock::get, tryFast = false) { pose, _ -> poses += pose }
+            }.exceptionOrNull()
+            assertEquals("motion_ended", failure?.message)
+            assertEquals(listOf(220_000_000L, 260_000_000L), poses.map { it.timestampNs })
+            assertEquals(2L, timing.snapshot().getLong("source_epochs"))
+            assertEquals(1, f.started.size)
+            assertEquals(f.started.toList(), f.released.toList())
+        }
+    }
+
+    @Test fun automaticFallbackWithoutGameModeCanChangeTheSensorClock() = runBlocking {
+        Target().use { f ->
+            val clock = AtomicLong(HOST_START)
+            val poses = mutableListOf<SpatialPose>()
+            val timing = HeadTrackingTiming()
+            val source = flow<MotionSample?> {
+                for (tick in 10..11) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+                clock.addAndGet(160_000_000)
+                waitUntil { timing.snapshot().getBoolean("fallback_rate") }
+                for (tick in 1..2) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+            }
+            val failure = runCatching {
+                streamCalibratedHeadMotion(f.device, source, identity, 4, { true }, timing,
+                    now = clock::get) { pose, _ -> poses += pose }
+            }.exceptionOrNull()
+            assertEquals("motion_ended", failure?.message)
+            assertEquals(listOf(220_000_000L, 420_000_000L), poses.map { it.timestampNs })
+            assertEquals(2, f.started.size)
+            assertSame(f.started[0], f.started[1])
+            assertEquals(listOf(f.started.first()), f.released.toList())
+        }
+    }
+
+    @Test fun gameModeDefersTheSingleFastRetryUntilNormalTrackingIsSteadyAgain() = runBlocking {
+        Target().use { f ->
+            val clock = AtomicLong(HOST_START)
+            val game = MutableStateFlow(NativeGameModeController.State())
+            val timing = HeadTrackingTiming()
+            val retried = AtomicBoolean()
+            val source = flow<MotionSample?> {
+                suspend fun send(ticks: IntRange) {
+                    for (tick in ticks) emit(MotionSample(report(tick), clock.addAndGet(20_000_000)))
+                }
+                suspend fun setGameMode(active: Boolean) {
+                    game.value = game.value.copy(active = active)
+                    waitUntil { timing.snapshot().getBoolean("fallback_rate") != active }
+                }
+                send(1..2)
+                clock.addAndGet(170_000_000)
+                waitUntil { timing.snapshot().getBoolean("fallback_rate") }
+                setGameMode(true)
+                send(3..275)
+                delay(350)
+                assertFalse(retried.get())
+                setGameMode(false)
+                send(276..285)
+                delay(350)
+                assertFalse(retried.get()) // Steady time in Game Mode doesn't count.
+                send(286..560)
+                waitUntil { retried.get() }
+                assertEquals(10_000L, timing.snapshot().getLong("requested_interval_us"))
+                clock.addAndGet(170_000_000)
+                waitUntil { timing.snapshot().getBoolean("fallback_rate") }
+                setGameMode(true)
+                setGameMode(false)
+                send(561..839)
+                delay(350)
+            }
+            val failure = runCatching {
+                streamCalibratedHeadMotion(f.device, source, identity, 4, { true }, timing,
+                    now = clock::get, onFastRetry = { retried.set(true) }, gameMode = game) { _, _ -> }
+            }.exceptionOrNull()
+            assertEquals("motion_ended", failure?.message)
+            assertEquals(4, f.started.size)
+            assertTrue(f.started.all { it === f.started.first() })
+            assertEquals(20_000L, timing.snapshot().getLong("requested_interval_us"))
         }
     }
 

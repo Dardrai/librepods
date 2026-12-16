@@ -247,6 +247,17 @@ class BluetoothVolumeSyncTest {
         assertEquals(4, audio.volume)
     }
 
+    @Test fun fewerVolumeStepsCannotMagnifyTheLastHealthyLevelDuringRepair() {
+        audio.maximum = 100
+        audio.volume = 13
+        loseSync()
+        audio.maximum = 25
+        audio.volume = 10
+        assertTrue(check())
+        assertEquals(3, audio.volume)
+        assertEquals(listOf("volume:0", "absolute", "volume:1", "volume:2", "volume:3"), audio.writes)
+    }
+
     @Test fun anAlreadyMutedPairStaysMuted() {
         loseSync()
         audio.volume = 0
@@ -371,7 +382,34 @@ class BluetoothVolumeSyncTest {
         assertFalse(check())
         assertEquals(listOf("volume:0"), audio.writes)
         assertEquals(1000, elapsed.toInt())
+        audio.volume = 0
+        elapsed += 750
         assertFalse(check())
+        assertEquals(listOf("volume:0"), audio.writes)
+        assertEquals(0, audio.volume)
+    }
+
+    @Test fun aRevokedRepairCannotClaimALaterUserMute() {
+        loseSync()
+        var checks = 0
+        assertFalse(sync.check(address, owner) { ++checks < 5 }) // Last eligibility check before setVolume.
+        assertTrue(audio.writes.isEmpty())
+        audio.volume = 0
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertTrue(audio.writes.isEmpty())
+    }
+
+    @Test fun aRefusedMuteCannotClaimALaterUserMute() {
+        loseSync()
+        audio.afterWrite = { throw SecurityException("Rejected") }
+        assertFalse(check())
+        audio.afterWrite = { audio.volume = it }
+        audio.volume = 0
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
         assertEquals(listOf("volume:0"), audio.writes)
     }
 
@@ -419,7 +457,41 @@ class BluetoothVolumeSyncTest {
         assertEquals(listOf("volume:0", "absolute", "absolute") + (1..11).map { "volume:$it" }, audio.writes)
     }
 
+    @Test fun aNewSessionCannotRestoreTheLastOwnersMuteEvenAfterACarVisit() {
+        sync.selectRoute(address, control = BluetoothVolumeSync.Control(7, 0))
+        loseSync()
+        audio.afterAbsolute = { throw IllegalStateException("Temporary failure") }
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        sync.selectRoute("00:11:22:33:44:66")
+        sync.selectRoute(address, control = BluetoothVolumeSync.Control(8, 0))
+        audio.afterAbsolute = { audio.behavior = 3 }
+        assertFalse(check())
+        assertEquals(listOf("volume:0", "absolute"), audio.writes)
+        // Retain the pair's healthy history, bounded by the current owner's volume.
+        audio.volume = 4
+        elapsed += 500
+        assertTrue(check())
+        assertEquals(4, audio.volume)
+    }
+
+    @Test fun rootHandbackBetweenChecksInvalidatesEvenAConfirmedMute() {
+        sync.selectRoute(address, android.os.Binder(), BluetoothVolumeSync.Control(7, 0))
+        loseSync()
+        audio.afterAbsolute = { throw IllegalStateException("Temporary failure") }
+        assertFalse(check())
+        sync.selectRoute(address, android.os.Binder(), BluetoothVolumeSync.Control(7, 1))
+        audio.afterAbsolute = { audio.behavior = 3 }
+        assertFalse(check())
+        assertEquals(listOf("volume:0", "absolute"), audio.writes)
+        elapsed += 500
+        check()
+        assertEquals(0, audio.volume)
+        assertFalse(audio.writes.contains("volume:1"))
+    }
+
     @Test fun aRouteHandoffRestoresOnlyTheReturningOutputAtTheOwnedVolume() {
+        sync.selectRoute(address, android.os.Binder(), BluetoothVolumeSync.Control(7, 0))
         loseSync()
         audio.afterAbsolute = { throw SecurityException("Temporary binder failure") }
         assertFalse(check())
@@ -428,7 +500,7 @@ class BluetoothVolumeSyncTest {
         assertFalse(check())
         assertEquals(listOf("volume:0", "absolute"), audio.writes)
         elapsed += 30_000
-        sync.selectRoute(address)
+        sync.selectRoute(address, android.os.Binder(), BluetoothVolumeSync.Control(7, 0))
         audio.afterAbsolute = { audio.behavior = 3 }
         assertTrue(check())
         assertEquals(11, audio.volume)
@@ -450,24 +522,26 @@ class BluetoothVolumeSyncTest {
         assertEquals(2, audio.volume)
     }
 
-    @Test fun aCallAfterOurMutePausesRecoveryWithoutLosingTheOriginalSafeLevel() {
+    @Test fun aCallAfterOurConfirmedMutePausesRecoveryWithoutLosingTheOriginalSafeLevel() {
         loseSync()
-        audio.afterWrite = { audio.volume = it; if (it == 0) audio.mode = AudioManager.MODE_IN_CALL }
+        audio.beforeConfig = { if (audio.volume == 0) audio.mode = AudioManager.MODE_IN_CALL }
         assertFalse(check())
         assertEquals(listOf("volume:0"), audio.writes)
         assertEquals(0, audio.volume)
         elapsed += 30_000
+        audio.beforeConfig = {}
         audio.mode = AudioManager.MODE_NORMAL
         assertTrue(check())
         assertEquals(11, audio.volume)
     }
 
-    @Test fun temporaryShizukuLossAfterOurMutePreservesTheOwnedRestoration() {
+    @Test fun temporaryShizukuLossAfterOurConfirmedMutePreservesTheOwnedRestoration() {
         loseSync()
-        audio.afterWrite = { audio.volume = it; if (it == 0) granted = false }
+        audio.beforeConfig = { if (audio.volume == 0) granted = false }
         assertFalse(check())
         assertEquals(listOf("volume:0"), audio.writes)
         elapsed += 30_000
+        audio.beforeConfig = {}
         granted = true
         assertTrue(check())
         assertEquals(11, audio.volume)
@@ -475,9 +549,10 @@ class BluetoothVolumeSyncTest {
 
     @Test fun changedVolumeScaleAfterAnInterruptedMuteDiscardsThePendingRestoration() {
         loseSync()
-        audio.afterWrite = { audio.volume = it; if (it == 0) audio.mode = AudioManager.MODE_IN_CALL }
+        audio.beforeConfig = { if (audio.volume == 0) audio.mode = AudioManager.MODE_IN_CALL }
         assertFalse(check())
         elapsed += 30_000
+        audio.beforeConfig = {}
         audio.mode = AudioManager.MODE_NORMAL
         audio.maximum = 10
         assertTrue(check())
@@ -492,8 +567,10 @@ class BluetoothVolumeSyncTest {
         assertEquals(listOf("volume:0"), audio.writes)
         audio.routeAddress = address
         audio.afterWrite = { audio.volume = it }
-        assertTrue(check())
-        assertEquals(11, audio.volume)
+        elapsed += 750
+        assertFalse(check())
+        assertEquals(0, audio.volume)
+        assertEquals(listOf("volume:0"), audio.writes)
     }
 
     @Test fun manualVolumeChangeDuringPendingMuteAbortsWithoutOverwritingIt() {
@@ -524,6 +601,11 @@ class BluetoothVolumeSyncTest {
         audio.afterWrite = {}
         onPause = { granted = false; audio.volume = 0 }
         assertFalse(check())
+        elapsed += 750
+        granted = true
+        onPause = {}
+        assertFalse(check())
+        assertEquals(0, audio.volume)
         assertEquals(listOf("volume:0"), audio.writes)
     }
 
