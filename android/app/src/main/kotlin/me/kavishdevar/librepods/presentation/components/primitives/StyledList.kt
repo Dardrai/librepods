@@ -29,6 +29,7 @@ import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
 import me.kavishdevar.librepods.presentation.design.sectionHeader
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 
 @Composable
 fun StyledList(
@@ -53,7 +54,7 @@ fun StyledList(
 
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
 
-    Column {
+    Column(if (title != null) Modifier.settingsSearchTarget(title) else Modifier) {
         title?.let {
             Box(
                 modifier = Modifier

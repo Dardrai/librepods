@@ -114,6 +114,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
@@ -344,7 +345,7 @@ fun StyledSlider(
                 else -> RoundedCornerShape(8.dp)
             }
 
-            Column {
+            Column(if (label != null) Modifier.settingsSearchTarget(label) else Modifier) {
                 label?.let {
                     Text(
                         text = it,

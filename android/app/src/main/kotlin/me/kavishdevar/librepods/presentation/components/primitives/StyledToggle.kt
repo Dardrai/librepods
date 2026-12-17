@@ -58,6 +58,7 @@ import me.kavishdevar.librepods.presentation.design.LocalAccessibilitySettings
 import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
 import me.kavishdevar.librepods.presentation.design.sectionHeader
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 
 @Composable
 fun StyledToggle(
@@ -219,7 +220,7 @@ internal fun StyledToggleContent(
 
             else -> RoundedCornerShape(8.dp)
         }
-        Column (modifier = modifier) {
+        Column (modifier = modifier.settingsSearchTarget(label)) {
             SegmentedListItem(
                 shapes = ListItemDefaults.shapes().copy(
                     shape = defaultShape,
@@ -286,7 +287,7 @@ internal fun StyledToggleContent(
     } else {
         val interactions = remember { MutableInteractionSource() }
         val isPressed by interactions.collectIsPressedAsState()
-        Column (modifier = modifier) {
+        Column (modifier = modifier.settingsSearchTarget(label)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

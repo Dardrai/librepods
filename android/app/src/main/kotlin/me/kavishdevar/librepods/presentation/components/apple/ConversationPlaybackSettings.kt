@@ -31,6 +31,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.utils.validConversationLevels
 import java.text.NumberFormat
 import kotlin.math.roundToInt
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 
 @Composable
 internal fun conversationPlaybackSection(
@@ -104,7 +105,7 @@ private fun ConversationVolumeSlider(label: String, relative: Boolean, value: Fl
     val percent = remember(locale) { NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 2 } }
     val level = stringResource(if (relative) R.string.conversation_volume_relative else R.string.conversation_volume_absolute,
         percent.format(value.toDouble() / 100))
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+    Column(Modifier.fillMaxWidth().settingsSearchTarget(label).semantics(mergeDescendants = true) {
         contentDescription = label
         // The second slider's range ends at the first level. Announce the actual volume.
         stateDescription = level

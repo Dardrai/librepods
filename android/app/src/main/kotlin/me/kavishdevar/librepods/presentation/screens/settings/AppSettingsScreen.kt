@@ -56,6 +56,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffol
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.overlays.QuickSetting
+import me.kavishdevar.librepods.presentation.search.settingsSearchActions
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
 import me.kavishdevar.librepods.services.FirmwareUpdateNotifications
 import me.kavishdevar.librepods.utils.XposedState
@@ -74,6 +75,7 @@ fun AppSettingsScreen(
     navigateToAppAppearanceScreen: () -> Unit,
     navigateToAppAccessibilityScreen: () -> Unit,
     navigateToIslandSettingsScreen: () -> Unit,
+    navigateToSearch: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -87,7 +89,8 @@ fun AppSettingsScreen(
 
     StyledScaffold(
         title = stringResource(R.string.settings),
-        navigateBack = navigateBack
+        navigateBack = navigateBack,
+        actionButtons = settingsSearchActions(navigateToSearch),
     ) { topPadding, bottomPadding ->
         Column(
             modifier = Modifier

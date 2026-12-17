@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="settings_search">Search settings</string>
+    <string name="settings_search_hint">Type a setting, such as volume or battery.</string>
+    <string name="settings_search_no_results">No settings found.</string>
+</resources>

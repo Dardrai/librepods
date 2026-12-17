@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,6 +92,9 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledToggle
 import me.kavishdevar.librepods.presentation.design.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
+import me.kavishdevar.librepods.presentation.search.ScrollToSettingsSearchTarget
+import me.kavishdevar.librepods.presentation.search.settingsSearchActions
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
@@ -123,6 +127,7 @@ fun AppleSettingsRoute(
     navigateToSpatialCalibration: () -> Unit = {},
     navigateToStemControls: () -> Unit = {},
     navigateToSeal: (() -> Unit)? = null,
+    navigateToSearch: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.settingsUiState.collectAsState()
     val gameModeController = viewModel.gameModeController
@@ -171,6 +176,7 @@ fun AppleSettingsRoute(
         navigateToRecordingScreen = navigateToRecordingScreen,
         navigateToHeartRateScreen = navigateToHeartRateScreen,
         navigateToDebugScreen = navigateToDebugScreen,
+        navigateToSearch = navigateToSearch,
         gameMode = gameMode,
         spatialAudioSection = if (spatialSupported) nativeSpatialSection(
             viewModel, headTracking, connection == ConnectionState.CONNECTED, calibrationSupported,
@@ -242,6 +248,7 @@ fun AppleSettingsScreen(
     navigateToBatteryHealth: (() -> Unit)? = null,
     navigateToStemControls: (() -> Unit)? = null,
     navigateToSeal: (() -> Unit)? = null,
+    navigateToSearch: (() -> Unit)? = null,
 ) {
     val state = uiState.state
     val settings = uiState.settings
@@ -343,9 +350,13 @@ fun AppleSettingsScreen(
 
     StyledScaffold(
         title = uiState.metadata.name,
-        navigateBack = navigateBack
+        navigateBack = navigateBack,
+        actionButtons = settingsSearchActions(navigateToSearch),
     ) { topPadding, bottomPadding ->
+        val listState = rememberLazyListState()
+        ScrollToSettingsSearchTarget(listState)
         LazyColumn(
+            state = listState,
             modifier = Modifier.padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -377,7 +388,7 @@ fun AppleSettingsScreen(
                 }
                 item(key = "noise_control") {
                     NoiseControlSettings(
-                        modifier = Modifier.heightIn(min = 108.dp),
+                        modifier = Modifier.settingsSearchTarget(stringResource(R.string.noise_control)).heightIn(min = 108.dp),
                         showOffListeningMode = state.offListeningModeAvailable(settings, metadata),
                         showAdaptiveMode = BaseCapability.ADAPTIVE_AUDIO in baseCapabilities,
                         noiseControlModeValue = state.listeningMode,

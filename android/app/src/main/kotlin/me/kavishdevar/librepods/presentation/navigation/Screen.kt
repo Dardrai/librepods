@@ -30,6 +30,10 @@ sealed interface Screen: NavKey {
     @Serializable
     data object AppSettings: Screen
 
+    /** Searches the settings of the app and, when given, of these AirPods. */
+    @Serializable
+    data class SettingsSearch(val device: MacAddress? = null): Screen
+
     @Serializable
     // Retained only to restore navigation saved before the experiment was removed.
     data object CaseSound: Screen

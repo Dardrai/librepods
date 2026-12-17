@@ -72,6 +72,7 @@ import me.kavishdevar.librepods.presentation.design.LocalDesignSystem
 import me.kavishdevar.librepods.presentation.design.sectionHeader
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.icons.MaterialIcons
+import me.kavishdevar.librepods.presentation.search.settingsSearchTarget
 
 @Composable
 fun StyledListItem(
@@ -194,7 +195,7 @@ fun StyledListItem(
             }
         }
         Column(
-            modifier = modifier
+            modifier = modifier.settingsSearchTarget(contentText)
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .background(
@@ -285,7 +286,7 @@ fun StyledListItem(
             }
         }
         Column(
-            modifier = modifier
+            modifier = modifier.settingsSearchTarget(contentText)
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .background(
@@ -376,7 +377,7 @@ fun StyledListItem(
             }
         }
         Column(
-            modifier = modifier
+            modifier = modifier.settingsSearchTarget(contentText)
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .background(
@@ -493,7 +494,7 @@ fun StyledListScope.styledListItem(
             index = index,
             count = count,
             orientation = orientation,
-            modifier = modifier,
+            modifier = modifier.settingsSearchTarget(contentText),
             selected = selected,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
@@ -602,7 +603,7 @@ fun StyledListScope.styledListItem(
             index = index,
             count = count,
             orientation = orientation,
-            modifier = modifier,
+            modifier = modifier.settingsSearchTarget(contentText),
             selected = selected,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
@@ -673,7 +674,7 @@ fun StyledListScope.styledListItem(
             index = index,
             count = count,
             orientation = orientation,
-            modifier = modifier,
+            modifier = modifier.settingsSearchTarget(contentText),
             selected = selected,
             leadingContent = leadingContent,
             trailingContent = trailingContent,

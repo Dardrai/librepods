@@ -27,6 +27,7 @@ import me.kavishdevar.librepods.presentation.screens.apple.RefreshStemDiscovery
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.data.updates.updates
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.presentation.screens.DeviceListScreen
 import me.kavishdevar.librepods.presentation.screens.OpenSourceLicensesScreen
@@ -73,6 +74,11 @@ import me.kavishdevar.librepods.presentation.screens.settings.island.IslandCompa
 import me.kavishdevar.librepods.presentation.screens.settings.island.IslandCompactSizeAndPositionRoute
 import me.kavishdevar.librepods.presentation.screens.settings.island.IslandExpandedCustomizeRoute
 import me.kavishdevar.librepods.presentation.screens.settings.island.IslandExpandedSizeAndPositionRoute
+import me.kavishdevar.librepods.presentation.search.LocalSettingsSearchTargets
+import me.kavishdevar.librepods.presentation.search.SettingsSearchResult
+import me.kavishdevar.librepods.presentation.search.SettingsSearchRoute
+import me.kavishdevar.librepods.presentation.search.SettingsSearchTarget
+import me.kavishdevar.librepods.presentation.search.SettingsSearchTargets
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -102,6 +108,14 @@ private fun createAppleViewModelFactory(
             )
         }
     }
+}
+
+/** Go back to the page of the result when it is already open, and otherwise open it above the search. */
+internal fun MutableList<Screen>.openSearchResult(search: Screen, result: SettingsSearchResult, targets: SettingsSearchTargets?) {
+    if (lastOrNull() != search) return
+    val destination = result.entry.destination
+    targets?.current = if (result.entry.marksRow) SettingsSearchTarget(destination, result.title) else null
+    if (destination in this) replaceIfCurrent(search, destination) else add(destination)
 }
 
 @Composable
@@ -199,7 +213,8 @@ fun RenderScreenContent(
                 navigateToMicrophoneSettings = { navigate(Screen.MicrophoneSettings(screen.macAddress)) },
                 navigateToRecordingScreen = { navigate(Screen.Recording(screen.macAddress)) },
                 navigateToHeartRateScreen = { navigate(Screen.HeartRate(screen.macAddress)) },
-                navigateToDebugScreen = { navigate(Screen.Debug(screen.macAddress)) }
+                navigateToDebugScreen = { navigate(Screen.Debug(screen.macAddress)) },
+                navigateToSearch = { navigate(Screen.SettingsSearch(screen.macAddress)) },
             )
         }
 
@@ -232,7 +247,20 @@ fun RenderScreenContent(
                 navigateToAppAppearanceScreen = { navigate(Screen.AppAppearance) },
                 navigateToAppAccessibilityScreen = { navigate(Screen.AppAccessibilitySettings) },
                 navigateToIslandSettingsScreen = { navigate(Screen.IslandSettings) },
+                navigateToSearch = {
+                    val connected = devices.values.filterIsInstance<AppleDevice>().firstOrNull {
+                        it.connectionState.value == ConnectionState.CONNECTED
+                    }
+                    navigate(Screen.SettingsSearch(connected?.macAddress))
+                },
             )
+        }
+
+        is Screen.SettingsSearch -> {
+            val targets = LocalSettingsSearchTargets.current
+            SettingsSearchRoute(screen.device?.let { devices[it] as? AppleDevice }, navigateBack) { result ->
+                backStack.openSearchResult(screen, result, targets)
+            }
         }
 
         Screen.CaseSound -> {
@@ -265,7 +293,7 @@ fun RenderScreenContent(
             val device = devices[screen.macAddress] as? AppleDevice ?: return
             SpatialCalibrationRoute(device, navigateBack = { navigateBack?.invoke() },
                 isSelected = { devices.values.filterIsInstance<AppleDevice>().filter {
-                    it.connectionState.value == me.kavishdevar.librepods.core.devices.ConnectionState.CONNECTED
+                    it.connectionState.value == ConnectionState.CONNECTED
                 }.singleOrNull() === device })
         }
 
